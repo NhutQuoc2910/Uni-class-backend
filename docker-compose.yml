@@ -5,6 +5,9 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    networks:
+      - default
+      - admin-edge
     ports:
       - "8080:8080"
     env_file:
@@ -29,3 +32,7 @@ services:
 
 volumes:
   edulens-uploads:
+
+networks:
+  admin-edge:
+    name: ${UNICLASS_EDGE_NETWORK:-uniclass-edge}
