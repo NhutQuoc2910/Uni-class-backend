@@ -1,5 +1,6 @@
 package vn.edu.uit.edulens.repository;
 
+import java.util.Collection;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -20,4 +21,16 @@ public interface ClassMemberRepository extends JpaRepository<ClassMember, UUID> 
 
     @Query("SELECT DISTINCT cm.student.fcmToken FROM ClassMember cm WHERE cm.courseClass.id = :classId AND cm.student.fcmToken IS NOT NULL AND TRIM(cm.student.fcmToken) <> ''")
     List<String> findFcmTokensByCourseClassId(@Param("classId") UUID classId);
+    @Query("""
+            select m.courseClass.id as classId, count(m.id) as memberCount
+            from ClassMember m
+            where m.courseClass.id in :classIds
+            group by m.courseClass.id
+            """)
+    List<ClassMemberCount> countByClassIds(@Param("classIds") Collection<UUID> classIds);
+
+    interface ClassMemberCount {
+        UUID getClassId();
+        long getMemberCount();
+    }
 }

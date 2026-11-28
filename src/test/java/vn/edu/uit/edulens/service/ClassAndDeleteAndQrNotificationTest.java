@@ -481,7 +481,7 @@ class ClassAndDeleteAndQrNotificationTest {
 
         assertEquals(ErrorCode.INVALID_INPUT, ex.getErrorCode());
         assertTrue(ex.getMessage().contains("Không thể xóa lớp học đã có sinh viên tham gia"));
-        verify(courseClassRepository, never()).delete(any());
+        verify(courseClassRepository, never()).delete(any(CourseClass.class));
         verify(classScheduleRepository, never()).deleteAllByCourseClassId(any());
         verify(materialRepository, never()).deleteAllByCourseClassId(any());
     }
@@ -496,7 +496,7 @@ class ClassAndDeleteAndQrNotificationTest {
         );
 
         assertEquals(ErrorCode.ACCESS_DENIED, ex.getErrorCode());
-        verify(courseClassRepository, never()).delete(any());
+        verify(courseClassRepository, never()).delete(any(CourseClass.class));
         verify(classScheduleRepository, never()).deleteAllByCourseClassId(any());
         verify(materialRepository, never()).deleteAllByCourseClassId(any());
     }
