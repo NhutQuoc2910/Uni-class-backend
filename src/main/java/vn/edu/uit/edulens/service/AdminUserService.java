@@ -1,0 +1,65 @@
+package vn.edu.uit.edulens.service;
+
+import jakarta.persistence.criteria.Predicate;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import vn.edu.uit.edulens.dto.response.admin.AdminPageResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminUserResponse;
+import vn.edu.uit.edulens.entity.User;
+import vn.edu.uit.edulens.entity.enums.Role;
+import vn.edu.uit.edulens.entity.enums.UserStatus;
+import vn.edu.uit.edulens.exception.AppException;
+import vn.edu.uit.edulens.exception.ErrorCode;
+import vn.edu.uit.edulens.repository.UserRepository;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class AdminUserService {
+
+    private static final List<Role> MANAGED_ROLES = List.of(Role.ROLE_STUDENT, Role.ROLE_LECTURER);
+
+    private final UserRepository users;
+
+    @Transactional(readOnly = true)
+    public AdminPageResponse<AdminUserResponse> listUsers(String q, Role role, UserStatus status, int page, int size) {
+        if (role != null && !MANAGED_ROLES.contains(role)) {
+            throw new AppException(ErrorCode.INVALID_INPUT, "Vai trò tài khoản không hợp lệ");
+        }
+
+        Specification<User> filters = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(root.get("role").in(role == null ? MANAGED_ROLES : List.of(role)));
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (q != null && !q.isBlank()) {
+                String search = AdminQuery.likePattern(q);
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("fullName")), search, '!'),
+                        cb.like(cb.lower(root.get("email")), search, '!'),
+                        cb.like(cb.lower(root.get("studentId")), search, '!')
+                ));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+
+        return AdminPageResponse.from(users.findAll(filters, AdminQuery.page(page, size, "fullName"))
+                .map(AdminUserResponse::from));
+    }
+
+    @Transactional
+    public AdminUserResponse updateStatus(UUID id, UserStatus status) {
+        User user = users.findById(id).orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        if (!MANAGED_ROLES.contains(user.getRole())) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Chỉ có thể đổi trạng thái sinh viên và giảng viên");
+        }
+        user.setStatus(status);
+        return AdminUserResponse.from(user);
+    }
+}
