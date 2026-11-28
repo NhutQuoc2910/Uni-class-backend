@@ -31,6 +31,7 @@ public enum ErrorCode {
     INVALID_FILE_TYPE(40017, "Định dạng tệp không được hỗ trợ", HttpStatus.BAD_REQUEST),
     FILE_TOO_LARGE(40018, "Kích thước tệp vượt quá giới hạn", HttpStatus.BAD_REQUEST),
     UNAUTHORIZED(40100, "Bạn chưa đăng nhập hoặc phiên đăng nhập đã hết hạn", HttpStatus.UNAUTHORIZED),
+    ATTENDANCE_SESSION_OPEN(40901, "Vui lòng chốt phiên điểm danh đang mở trước khi lưu trữ lớp", HttpStatus.CONFLICT),
     FORBIDDEN(40300, "Bạn không có quyền thực hiện thao tác này", HttpStatus.FORBIDDEN),
     ACCESS_DENIED(40300, "Bạn không có quyền thực hiện thao tác này", HttpStatus.FORBIDDEN),
     INVALID_INPUT(40000, "Dữ liệu gửi lên không hợp lệ", HttpStatus.BAD_REQUEST),

@@ -17,6 +17,7 @@ import vn.edu.uit.edulens.security.CustomUserDetailsService;
 import vn.edu.uit.edulens.security.JwtAuthenticationFilter;
 import vn.edu.uit.edulens.security.JwtTokenProvider;
 import vn.edu.uit.edulens.service.AdminAttendanceStatsService;
+import vn.edu.uit.edulens.service.AdminClassArchiveService;
 import vn.edu.uit.edulens.service.AdminClassQueryService;
 
 import java.util.List;
@@ -37,6 +38,7 @@ class AdminClassQueryControllerTest {
     @Autowired private MockMvc mvc;
     @MockBean private JwtTokenProvider tokens;
     @MockBean private CustomUserDetailsService users;
+    @MockBean private AdminClassArchiveService archive;
     @MockBean private CourseClassRepository classes;
     @MockBean private ClassMemberRepository members;
     @MockBean private AttendanceSessionRepository sessions;

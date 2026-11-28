@@ -309,7 +309,7 @@ public class RealtimeAndNotificationIntegrationTest {
                     .radiusMeters(50.0)
                     .build();
 
-            when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+            when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
             when(attendanceSessionRepository.findFirstByCourseClassIdAndStatus(classId, SessionStatus.OPEN)).thenReturn(Optional.empty());
             when(attendanceSessionRepository.save(any(AttendanceSession.class))).thenAnswer(i -> i.getArgument(0));
 

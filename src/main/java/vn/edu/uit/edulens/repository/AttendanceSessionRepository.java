@@ -17,6 +17,7 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
     List<AttendanceSession> findByCourseClassIdOrderByCreatedAtDesc(UUID classId);
     Optional<AttendanceSession> findFirstByCourseClassIdAndStatus(UUID classId, SessionStatus status);
     Optional<AttendanceSession> findFirstByStatusOrderByCreatedAtDesc(SessionStatus status);
+    boolean existsByCourseClassIdAndStatus(UUID classId, SessionStatus status);
     long countByCourseClassIdAndStatus(UUID classId, SessionStatus status);
     @Query("""
             select s.courseClass.id as classId, count(distinct s.id) as closedSessionCount,

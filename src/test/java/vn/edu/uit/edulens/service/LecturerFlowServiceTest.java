@@ -329,7 +329,7 @@ class LecturerFlowServiceTest {
     @Test
     @DisplayName("openSession, getLiveSession & closeSession: Mở phiên QR, theo dõi trực tiếp và chốt phiên")
     void qrAttendanceSessionLifecycle_Success() {
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
         when(attendanceSessionRepository.findFirstByCourseClassIdAndStatus(classId, SessionStatus.OPEN))
                 .thenReturn(Optional.empty());
         when(attendanceSessionRepository.save(any(AttendanceSession.class))).thenAnswer(inv -> inv.getArgument(0));

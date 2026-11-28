@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import vn.edu.uit.edulens.dto.request.AttendanceCheckInRequest;
 import vn.edu.uit.edulens.dto.request.OpenQrSessionRequest;
 import vn.edu.uit.edulens.dto.response.AttendanceCheckInResponse;
@@ -70,7 +72,7 @@ public class AttendanceService {
 
     @Transactional
     public LiveAttendanceSessionResponse openSession(UUID classId, OpenQrSessionRequest request) {
-        CourseClass cc = courseClassRepository.findById(classId)
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
 
         if (cc.getStatus() == ClassStatus.ARCHIVED) {
@@ -126,24 +128,38 @@ public class AttendanceService {
         AttendanceSession saved = attendanceSessionRepository.save(session);
         AttendanceSession effective = saved != null ? saved : session;
 
-        if (firebaseService != null) {
-            try {
-                firebaseService.notifyClassStudents(
-                        classId,
-                        "Điểm danh: " + cc.getName(),
-                        "Phiên điểm danh đã được mở. Vui lòng quét mã QR để điểm danh.",
-                        Map.of(
-                                "type", "ATTENDANCE_SESSION_OPEN",
-                                "classId", classId.toString(),
-                                "sessionId", effective.getId().toString()
-                        )
-                );
-            } catch (Exception e) {
-                log.warn("Failed to notify students of opened attendance session: {}", e.getMessage());
-            }
-        }
-
+        notifySessionOpenedAfterCommit(classId, cc.getName(), effective.getId());
         return buildLiveSessionResponse(effective);
+    }
+
+    private void notifySessionOpenedAfterCommit(UUID classId, String className, UUID sessionId) {
+        if (firebaseService == null) {
+            return;
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            notifySessionOpened(classId, className, sessionId);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                notifySessionOpened(classId, className, sessionId);
+            }
+        });
+    }
+
+    private void notifySessionOpened(UUID classId, String className, UUID sessionId) {
+        try {
+            firebaseService.notifyClassStudents(
+                    classId,
+                    "Điểm danh: " + className,
+                    "Phiên điểm danh đã được mở. Vui lòng quét mã QR để điểm danh.",
+                    Map.of("type", "ATTENDANCE_SESSION_OPEN",
+                            "classId", classId.toString(), "sessionId", sessionId.toString())
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify students of opened attendance session: {}", e.getMessage());
+        }
     }
 
     @Transactional(readOnly = true)
