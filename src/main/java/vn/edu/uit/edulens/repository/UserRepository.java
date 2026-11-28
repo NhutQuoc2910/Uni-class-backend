@@ -5,6 +5,7 @@ import org.springframework.stereotype.Repository;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.Role;
 
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -16,4 +17,5 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     boolean existsByEmail(String email);
     boolean existsByPhone(String phone);
     long countByRole(Role role);
+    long countByRoleIn(Collection<Role> roles);
 }

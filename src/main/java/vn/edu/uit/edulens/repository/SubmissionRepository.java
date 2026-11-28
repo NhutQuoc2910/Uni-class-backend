@@ -15,4 +15,5 @@ public interface SubmissionRepository extends JpaRepository<Submission, UUID> {
     boolean existsByAssignmentIdAndStudentId(UUID assignmentId, UUID studentId);
     boolean existsByAssignmentIdAndScoreIsNull(UUID assignmentId);
     boolean existsByAssignmentId(UUID assignmentId);
+    long countByFileUrlNot(String fileUrl);
 }
