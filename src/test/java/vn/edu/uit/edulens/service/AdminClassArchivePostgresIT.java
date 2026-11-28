@@ -137,6 +137,32 @@ class AdminClassArchivePostgresIT {
                 Role.ROLE_STUDENT, UserStatus.ACTIVE, 0, 20).items()).hasSize(1);
     }
 
+    @Test
+    void concurrentProfileUpdateCannotRestoreLockedAccount() {
+        UUID id = newUser(Role.ROLE_STUDENT).getId();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            transactions.executeWithoutResult(transaction -> {
+                User profile = users.findById(id).orElseThrow();
+                assertThat(profile.getStatus()).isEqualTo(UserStatus.ACTIVE);
+                try {
+                    executor.submit(() -> adminUsers.updateStatus(id, UserStatus.LOCKED)).get(10, TimeUnit.SECONDS);
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(exception);
+                } catch (Exception exception) {
+                    throw new AssertionError(exception);
+                }
+                profile.setFullName("Hồ sơ cập nhật cùng lúc");
+            });
+        } finally {
+            executor.shutdownNow();
+        }
+        User result = users.findById(id).orElseThrow();
+        assertThat(result.getFullName()).isEqualTo("Hồ sơ cập nhật cùng lúc");
+        assertThat(result.getStatus()).isEqualTo(UserStatus.LOCKED);
+    }
+
     private ErrorCode runConcurrently(Runnable first, Runnable second) throws Exception {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
