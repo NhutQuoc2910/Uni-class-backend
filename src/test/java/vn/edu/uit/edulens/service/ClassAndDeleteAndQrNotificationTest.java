@@ -173,7 +173,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 classService.deleteMaterial(classId, materialId, otherLecturerId)
         );
         assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
-        verify(materialRepository, never()).delete(any());
+        verify(materialRepository, never()).delete(any(Material.class));
     }
 
     @Test
@@ -198,7 +198,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 classService.deleteMaterial(classId, materialId, lecturerId)
         );
         assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
-        verify(materialRepository, never()).delete(any());
+        verify(materialRepository, never()).delete(any(Material.class));
     }
 
     // ==========================================
@@ -239,7 +239,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 assignmentService.deleteAssignment(classId, assignmentId, otherLecturerId)
         );
         assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
-        verify(assignmentRepository, never()).delete(any());
+        verify(assignmentRepository, never()).delete(any(Assignment.class));
     }
 
     @Test

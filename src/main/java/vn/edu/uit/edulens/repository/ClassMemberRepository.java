@@ -107,7 +107,9 @@ public interface ClassMemberRepository extends JpaRepository<ClassMember, UUID> 
                     order by (1.0 * (count(sess.id) - count(rec.id))) / count(sess.id) desc,
                              (count(sess.id) - count(rec.id)) desc,
                              lower(st.fullName) asc,
-                             lower(c.code) asc
+                             lower(c.code) asc,
+                             st.id asc,
+                             c.id asc
                     """,
             countQuery = """
                     select count(m.id)

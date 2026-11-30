@@ -45,7 +45,7 @@ spring:
             enable: true
 
 server:
-  port: ${PORT:8080}
+  port: ${PORT:8081}
   error:
     include-message: always
 

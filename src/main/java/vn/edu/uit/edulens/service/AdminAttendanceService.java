@@ -149,8 +149,18 @@ public class AdminAttendanceService {
 
         Page<AttendanceSession> resultPage = sessions.findAll(
                 buildSessionSpec(q, semester, classId, status), paging);
-        List<AttendanceSession> rows = resultPage.getContent();
+        Instant now = clock.instant();
+        List<AdminAttendanceSessionItem> hydrated = hydrateSessionItems(resultPage.getContent(), now);
+        Page<AdminAttendanceSessionItem> mapped = new PageImpl<>(
+                hydrated, paging, resultPage.getTotalElements());
 
+        return AdminSemesterPageResponse.from(mapped, classes.findAvailableSemesters());
+    }
+
+    List<AdminAttendanceSessionItem> hydrateSessionItems(List<AttendanceSession> rows, Instant now) {
+        if (rows.isEmpty()) {
+            return List.of();
+        }
         Map<UUID, AttendanceSessionRepository.SessionAttendanceTotals> closedBySession = new HashMap<>();
         List<UUID> closedIds = rows.stream()
                 .filter(s -> s.getStatus() == SessionStatus.CLOSED)
@@ -179,8 +189,7 @@ public class AdminAttendanceService {
                     .forEach(item -> openMemberCountByClass.put(item.getClassId(), item.getMemberCount()));
         }
 
-        Instant now = clock.instant();
-        Page<AdminAttendanceSessionItem> mapped = resultPage.map(session -> {
+        return rows.stream().map(session -> {
             if (session.getStatus() == SessionStatus.CLOSED) {
                 var totals = closedBySession.get(session.getId());
                 long present = totals != null ? totals.getPresentCount() : 0L;
@@ -190,9 +199,7 @@ public class AdminAttendanceService {
             long present = openPresentBySession.getOrDefault(session.getId(), 0L);
             long expected = openMemberCountByClass.getOrDefault(session.getCourseClass().getId(), 0L);
             return toSessionItem(session, present, expected, isStale(session, now));
-        });
-
-        return AdminSemesterPageResponse.from(mapped, classes.findAvailableSemesters());
+        }).toList();
     }
 
     @Transactional(readOnly = true)
@@ -325,36 +332,38 @@ public class AdminAttendanceService {
         String pattern = (q == null || q.isBlank()) ? "" : AdminQuery.likePattern(q);
         Page<AdminStudentAbsenceAlertItem> result = members
                 .findHighAbsenceStudents(activeClassIds, pattern, paging)
-                .map(row -> {
-                    long eligible = row.getEligibleSessionCount();
-                    long present = row.getPresentCount();
-                    long absent = Math.max(0L, eligible - present);
-                    return new AdminStudentAbsenceAlertItem(
-                            row.getStudentId(),
-                            row.getFullName(),
-                            row.getEmail(),
-                            AdminClassQueryService.normalizeCode(row.getStudentCode()),
-                            row.getClassId(),
-                            row.getClassCode(),
-                            row.getClassName(),
-                            row.getSemester(),
-                            present,
-                            eligible,
-                            absent,
-                            eligible == 0L ? null : roundOneDecimal(absent, eligible)
-                    );
-                });
+                .map(this::toStudentAbsenceAlertItem);
         return AdminSemesterPageResponse.from(result, availableSemesters);
     }
 
-    private List<CourseClass> resolveScopedClasses(String semester) {
+    AdminStudentAbsenceAlertItem toStudentAbsenceAlertItem(ClassMemberRepository.HighAbsenceStudentProjection row) {
+        long eligible = row.getEligibleSessionCount();
+        long present = row.getPresentCount();
+        long absent = Math.max(0L, eligible - present);
+        return new AdminStudentAbsenceAlertItem(
+                row.getStudentId(),
+                row.getFullName(),
+                row.getEmail(),
+                AdminClassQueryService.normalizeCode(row.getStudentCode()),
+                row.getClassId(),
+                row.getClassCode(),
+                row.getClassName(),
+                row.getSemester(),
+                present,
+                eligible,
+                absent,
+                eligible == 0L ? null : roundOneDecimal(absent, eligible)
+        );
+    }
+
+    List<CourseClass> resolveScopedClasses(String semester) {
         String normalized = (semester == null || semester.isBlank()) ? null : semester.strip();
         return normalized == null
                 ? classes.findAllWithLecturer()
                 : classes.findWithLecturerBySemester(normalized);
     }
 
-    private Specification<AttendanceSession> buildSessionSpec(
+    Specification<AttendanceSession> buildSessionSpec(
             String q, String semester, UUID classId, SessionStatus status
     ) {
         return (root, query, cb) -> {
@@ -433,7 +442,7 @@ public class AdminAttendanceService {
         );
     }
 
-    private List<LowAttendanceClassSummary> buildLowAttendanceAlerts(
+    List<LowAttendanceClassSummary> buildLowAttendanceAlerts(
             List<AttendanceSessionRepository.ClosedAttendanceTotals> closedTotals,
             Map<UUID, CourseClass> classMap
     ) {

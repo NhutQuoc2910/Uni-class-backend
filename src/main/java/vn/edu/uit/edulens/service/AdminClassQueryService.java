@@ -3,6 +3,7 @@ package vn.edu.uit.edulens.service;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -174,8 +175,14 @@ public class AdminClassQueryService {
         return Math.round(1000.0 * numerator / denominator) / 10.0;
     }
 
+    static final Sort CLASS_SORT = Sort.by("code", "id");
+
     private Page<CourseClass> findClasses(String q, String semester, ClassStatus status, int page, int size) {
-        Specification<CourseClass> filters = (root, query, cb) -> {
+        return classes.findAll(buildClassSpec(q, semester, status), AdminQuery.page(page, size, "code"));
+    }
+
+    Specification<CourseClass> buildClassSpec(String q, String semester, ClassStatus status) {
+        return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             if (semester != null && !semester.isBlank()) {
                 predicates.add(cb.equal(root.get("semester"), semester.strip()));
@@ -192,6 +199,5 @@ public class AdminClassQueryService {
             }
             return cb.and(predicates.toArray(Predicate[]::new));
         };
-        return classes.findAll(filters, AdminQuery.page(page, size, "code"));
     }
 }

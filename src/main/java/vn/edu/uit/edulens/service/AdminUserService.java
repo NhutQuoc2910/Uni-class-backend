@@ -2,6 +2,7 @@ package vn.edu.uit.edulens.service;
 
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +27,7 @@ import java.util.UUID;
 public class AdminUserService {
 
     private static final List<Role> MANAGED_ROLES = List.of(Role.ROLE_STUDENT, Role.ROLE_LECTURER);
+    static final Sort USER_SORT = Sort.by("fullName", "id");
 
     private final UserRepository users;
     private final ClassMemberRepository classMembers;
@@ -33,11 +35,16 @@ public class AdminUserService {
 
     @Transactional(readOnly = true)
     public AdminPageResponse<AdminUserResponse> listUsers(String q, Role role, UserStatus status, int page, int size) {
+        return AdminPageResponse.from(users.findAll(buildUserSpec(q, role, status), AdminQuery.page(page, size, "fullName"))
+                .map(AdminUserResponse::from));
+    }
+
+    Specification<User> buildUserSpec(String q, Role role, UserStatus status) {
         if (role != null && !MANAGED_ROLES.contains(role)) {
             throw new AppException(ErrorCode.INVALID_INPUT, "Vai trò tài khoản không hợp lệ");
         }
 
-        Specification<User> filters = (root, query, cb) -> {
+        return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(root.get("role").in(role == null ? MANAGED_ROLES : List.of(role)));
             if (status != null) {
@@ -54,9 +61,6 @@ public class AdminUserService {
             }
             return cb.and(predicates.toArray(Predicate[]::new));
         };
-
-        return AdminPageResponse.from(users.findAll(filters, AdminQuery.page(page, size, "fullName"))
-                .map(AdminUserResponse::from));
     }
 
     @Transactional(readOnly = true)
