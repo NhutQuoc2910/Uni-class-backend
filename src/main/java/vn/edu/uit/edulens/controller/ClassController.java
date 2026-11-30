@@ -177,10 +177,12 @@ public class ClassController {
     @Operation(summary = "Giảng viên mở phiên điểm danh QR động cho lớp học")
     @PostMapping("/{classId}/attendance-sessions")
     public ResponseEntity<ApiResponse<LiveAttendanceSessionResponse>> openAttendanceSession(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID classId,
             @RequestBody(required = false) OpenQrSessionRequest request
     ) {
-        LiveAttendanceSessionResponse session = attendanceService.openSession(classId, request);
+        UUID lecturerId = userDetails != null ? userDetails.getId() : null;
+        LiveAttendanceSessionResponse session = attendanceService.openSession(classId, request, lecturerId);
         return ResponseEntity.ok(ApiResponse.success("Mở phiên điểm danh thành công", session));
     }
 

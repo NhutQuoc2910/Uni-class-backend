@@ -170,7 +170,7 @@ class AssignmentAndAttendanceServiceTest {
     @Test
     @DisplayName("checkIn: Điểm danh 3 lớp thành công (QR OPEN + WiFi BSSID khớp + GPS trong bán kính + Device hợp lệ)")
     void checkIn_ThreeLayerSuccess() {
-        when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(openSession));
+        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
         when(attendanceRecordRepository.findBySessionIdAndDeviceId(sessionId, "ANDROID-DEV-001")).thenReturn(Optional.empty());
         when(attendanceRecordRepository.findBySessionIdAndStudentId(sessionId, studentId)).thenReturn(Optional.empty());
         when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
@@ -202,7 +202,7 @@ class AssignmentAndAttendanceServiceTest {
     @DisplayName("checkIn: Ném lỗi QR_EXPIRED khi phiên điểm danh đã đóng")
     void checkIn_ClosedSession_ThrowsQrExpired() {
         openSession.setStatus(SessionStatus.CLOSED);
-        when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(openSession));
+        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
 
         AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
                 .sessionId(sessionId.toString())
@@ -219,7 +219,7 @@ class AssignmentAndAttendanceServiceTest {
     @Test
     @DisplayName("checkIn: Ném lỗi WIFI_MISMATCH khi BSSID không khớp phòng học")
     void checkIn_WrongWifiBssid_ThrowsWifiMismatch() {
-        when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(openSession));
+        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
 
         AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
                 .sessionId(sessionId.toString())
@@ -236,7 +236,7 @@ class AssignmentAndAttendanceServiceTest {
     @Test
     @DisplayName("checkIn: Ném lỗi GPS_OUT_OF_RANGE khi khoảng cách vượt quá bán kính 50m")
     void checkIn_GpsTooFar_ThrowsGpsOutOfRange() {
-        when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(openSession));
+        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
 
         AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
                 .sessionId(sessionId.toString())
@@ -253,7 +253,7 @@ class AssignmentAndAttendanceServiceTest {
     @Test
     @DisplayName("checkIn: Ném lỗi DEVICE_ALREADY_USED khi thiết bị đã điểm danh hộ tài khoản khác")
     void checkIn_DeviceUsedByAnotherStudent_ThrowsDeviceAlreadyUsed() {
-        when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(openSession));
+        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
 
         AttendanceRecord otherStudentRecord = AttendanceRecord.builder()
                 .id(UUID.randomUUID())
@@ -279,7 +279,7 @@ class AssignmentAndAttendanceServiceTest {
     @Test
     @DisplayName("checkIn: Payload rotating QR hợp lệ UNICLASS:<classCode>:<sessionId>:<timestampMs> điểm danh thành công")
     void checkIn_RotatingQr_ValidTimestamp_Success() {
-        when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(openSession));
+        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
         when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
         when(attendanceRecordRepository.findBySessionIdAndDeviceId(sessionId, "ANDROID-DEV-001"))
                 .thenReturn(Optional.empty());
@@ -344,7 +344,7 @@ class AssignmentAndAttendanceServiceTest {
     @Test
     @DisplayName("checkIn: Payload static QR UNICLASS:<classCode>:<sessionId> điểm danh thành công")
     void checkIn_StaticStructuredQr_Success() {
-        when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(openSession));
+        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
         when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
         when(attendanceRecordRepository.findBySessionIdAndDeviceId(sessionId, "ANDROID-DEV-001"))
                 .thenReturn(Optional.empty());

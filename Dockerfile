@@ -32,6 +32,7 @@ COPY --chown=edulens:edulens --from=build /app/target/*.jar app.jar
 
 USER edulens:edulens
 
+ENV PORT=8080
 EXPOSE 8080
 
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-Djava.security.egd=file:/dev/./urandom", "-jar", "app.jar"]

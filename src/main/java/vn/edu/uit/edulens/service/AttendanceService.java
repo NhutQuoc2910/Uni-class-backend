@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import vn.edu.uit.edulens.dto.request.AttendanceCheckInRequest;
 import vn.edu.uit.edulens.dto.request.OpenQrSessionRequest;
 import vn.edu.uit.edulens.dto.response.AttendanceCheckInResponse;
@@ -69,10 +71,11 @@ public class AttendanceService {
     }
 
     @Transactional
-    public LiveAttendanceSessionResponse openSession(UUID classId, OpenQrSessionRequest request) {
-        CourseClass cc = courseClassRepository.findById(classId)
+    public LiveAttendanceSessionResponse openSession(UUID classId, OpenQrSessionRequest request, UUID lecturerId) {
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
 
+        verifyClassOwner(cc, lecturerId);
         if (cc.getStatus() == ClassStatus.ARCHIVED) {
             throw new AppException(ErrorCode.CLASS_ARCHIVED);
         }
@@ -90,8 +93,12 @@ public class AttendanceService {
                 ? request.getRadiusMeters()
                 : 50.0;
 
-        Optional<AttendanceSession> existingOpenOpt =
-                attendanceSessionRepository.findFirstByCourseClassIdAndStatus(classId, SessionStatus.OPEN);
+        // Acquire PESSIMISTIC_WRITE on the very first session read so Hibernate L1 cache cannot return stale OPEN state.
+        Optional<AttendanceSession> existingOpenOpt = attendanceSessionRepository
+                .findForUpdateByCourseClassIdAndStatusOrderByCreatedAtDesc(classId, SessionStatus.OPEN)
+                .stream()
+                .filter(s -> s.getStatus() == SessionStatus.OPEN)
+                .findFirst();
 
         AttendanceSession session;
         if (existingOpenOpt.isPresent()) {
@@ -126,54 +133,96 @@ public class AttendanceService {
         AttendanceSession saved = attendanceSessionRepository.save(session);
         AttendanceSession effective = saved != null ? saved : session;
 
-        if (firebaseService != null) {
-            try {
-                firebaseService.notifyClassStudents(
-                        classId,
-                        "Điểm danh: " + cc.getName(),
-                        "Phiên điểm danh đã được mở. Vui lòng quét mã QR để điểm danh.",
-                        Map.of(
-                                "type", "ATTENDANCE_SESSION_OPEN",
-                                "classId", classId.toString(),
-                                "sessionId", effective.getId().toString()
-                        )
-                );
-            } catch (Exception e) {
-                log.warn("Failed to notify students of opened attendance session: {}", e.getMessage());
-            }
-        }
+        notifySessionOpenedAfterCommit(classId, cc.getName(), effective.getId());
+        return toLiveSessionResponse(effective);
+    }
 
-        return buildLiveSessionResponse(effective);
+    private void notifySessionOpenedAfterCommit(UUID classId, String className, UUID sessionId) {
+        if (firebaseService == null) {
+            return;
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            notifySessionOpened(classId, className, sessionId);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                notifySessionOpened(classId, className, sessionId);
+            }
+        });
+    }
+
+    private void notifySessionOpened(UUID classId, String className, UUID sessionId) {
+        try {
+            firebaseService.notifyClassStudents(
+                    classId,
+                    "Điểm danh: " + className,
+                    "Phiên điểm danh đã được mở. Vui lòng quét mã QR để điểm danh.",
+                    Map.of("type", "ATTENDANCE_SESSION_OPEN",
+                            "classId", classId.toString(), "sessionId", sessionId.toString())
+            );
+        } catch (Exception e) {
+            log.warn("Failed to notify students of opened attendance session: {}", e.getMessage());
+        }
     }
 
     @Transactional(readOnly = true)
-    public LiveAttendanceSessionResponse getLiveSession(UUID sessionId) {
+    public LiveAttendanceSessionResponse getLiveSession(UUID sessionId, UUID lecturerId) {
         AttendanceSession session = attendanceSessionRepository.findById(sessionId)
                 .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
-        return buildLiveSessionResponse(session);
+        verifyClassOwner(session.getCourseClass(), lecturerId);
+        return toLiveSessionResponse(session);
     }
 
     @Transactional
-    public LiveAttendanceSessionResponse closeSession(UUID sessionId) {
-        AttendanceSession session = attendanceSessionRepository.findById(sessionId)
+    public LiveAttendanceSessionResponse closeSession(UUID sessionId, UUID lecturerId) {
+        AttendanceSession session = attendanceSessionRepository.findForUpdateById(sessionId)
                 .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
+        verifyClassOwner(session.getCourseClass(), lecturerId);
+
+        if (session.getStatus() == SessionStatus.CLOSED) {
+            return toLiveSessionResponse(session);
+        }
 
         session.setStatus(SessionStatus.CLOSED);
         session.setClosedAt(Instant.now());
 
-        AttendanceSession saved = attendanceSessionRepository.save(session);
+        AttendanceSession saved = attendanceSessionRepository.saveAndFlush(session);
         AttendanceSession effective = saved != null ? saved : session;
-        LiveAttendanceSessionResponse liveSession = buildLiveSessionResponse(effective);
-
-        if (messagingTemplate != null) {
-            try {
-                messagingTemplate.convertAndSend("/topic/attendance-sessions/" + effective.getId() + "/live", liveSession);
-            } catch (Exception e) {
-                log.warn("Failed to broadcast live attendance close update: {}", e.getMessage());
-            }
-        }
-
+        LiveAttendanceSessionResponse liveSession = toLiveSessionResponse(effective);
+        broadcastLiveSessionAfterCommit(effective.getId(), liveSession);
         return liveSession;
+    }
+
+    public void broadcastLiveSessionAfterCommit(UUID sessionId, LiveAttendanceSessionResponse liveSession) {
+        if (messagingTemplate == null) {
+            return;
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            sendLiveSessionUpdate(sessionId, liveSession);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                sendLiveSessionUpdate(sessionId, liveSession);
+            }
+        });
+    }
+
+    private void sendLiveSessionUpdate(UUID sessionId, LiveAttendanceSessionResponse liveSession) {
+        try {
+            messagingTemplate.convertAndSend("/topic/attendance-sessions/" + sessionId + "/live", liveSession);
+        } catch (Exception e) {
+            log.warn("Failed to broadcast live attendance update for session {}: {}", sessionId, e.getMessage());
+        }
+    }
+
+    private void verifyClassOwner(CourseClass cc, UUID lecturerId) {
+        if (lecturerId == null || cc == null || cc.getLecturer() == null || !lecturerId.equals(cc.getLecturer().getId())) {
+            throw new AppException(ErrorCode.FORBIDDEN);
+        }
     }
 
     @Transactional
@@ -267,7 +316,7 @@ public class AttendanceService {
 
         if (messagingTemplate != null) {
             try {
-                LiveAttendanceSessionResponse liveSession = buildLiveSessionResponse(session);
+                LiveAttendanceSessionResponse liveSession = toLiveSessionResponse(session);
                 messagingTemplate.convertAndSend("/topic/attendance-sessions/" + session.getId() + "/live", liveSession);
             } catch (Exception e) {
                 log.warn("Failed to broadcast live attendance update for session {}: {}", session.getId(), e.getMessage());
@@ -303,7 +352,7 @@ public class AttendanceService {
                 .build();
     }
 
-    private LiveAttendanceSessionResponse buildLiveSessionResponse(AttendanceSession session) {
+    public LiveAttendanceSessionResponse toLiveSessionResponse(AttendanceSession session) {
         CourseClass cc = session.getCourseClass();
         UUID classId = cc != null ? cc.getId() : null;
         int totalStudents = classId != null ? (int) classMemberRepository.countByCourseClassId(classId) : 0;
@@ -433,7 +482,7 @@ public class AttendanceService {
             throw new AppException(ErrorCode.SESSION_NOT_FOUND);
         }
 
-        return attendanceSessionRepository.findById(sessionUuid)
+        return attendanceSessionRepository.findForUpdateById(sessionUuid)
                 .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
     }
 

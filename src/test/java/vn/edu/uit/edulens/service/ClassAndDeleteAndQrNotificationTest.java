@@ -173,7 +173,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 classService.deleteMaterial(classId, materialId, otherLecturerId)
         );
         assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
-        verify(materialRepository, never()).delete(any());
+        verify(materialRepository, never()).delete(any(Material.class));
     }
 
     @Test
@@ -198,7 +198,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 classService.deleteMaterial(classId, materialId, lecturerId)
         );
         assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
-        verify(materialRepository, never()).delete(any());
+        verify(materialRepository, never()).delete(any(Material.class));
     }
 
     // ==========================================
@@ -239,7 +239,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 assignmentService.deleteAssignment(classId, assignmentId, otherLecturerId)
         );
         assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
-        verify(assignmentRepository, never()).delete(any());
+        verify(assignmentRepository, never()).delete(any(Assignment.class));
     }
 
     @Test
@@ -481,7 +481,7 @@ class ClassAndDeleteAndQrNotificationTest {
 
         assertEquals(ErrorCode.INVALID_INPUT, ex.getErrorCode());
         assertTrue(ex.getMessage().contains("Không thể xóa lớp học đã có sinh viên tham gia"));
-        verify(courseClassRepository, never()).delete(any());
+        verify(courseClassRepository, never()).delete(any(CourseClass.class));
         verify(classScheduleRepository, never()).deleteAllByCourseClassId(any());
         verify(materialRepository, never()).deleteAllByCourseClassId(any());
     }
@@ -496,7 +496,7 @@ class ClassAndDeleteAndQrNotificationTest {
         );
 
         assertEquals(ErrorCode.ACCESS_DENIED, ex.getErrorCode());
-        verify(courseClassRepository, never()).delete(any());
+        verify(courseClassRepository, never()).delete(any(CourseClass.class));
         verify(classScheduleRepository, never()).deleteAllByCourseClassId(any());
         verify(materialRepository, never()).deleteAllByCourseClassId(any());
     }

@@ -311,7 +311,7 @@ public class AuthContractAndRbacSecurityTest {
                     .wifiBssid("00:11:22:33:44:55")
                     .build();
 
-            when(attendanceService.openSession(eq(classId), any()))
+            when(attendanceService.openSession(eq(classId), any(), eq(lecturerDetails.getId())))
                     .thenReturn(LiveAttendanceSessionResponse.builder().sessionId(sessionId).status("OPEN").build());
 
             // Student -> 403
@@ -479,9 +479,9 @@ public class AuthContractAndRbacSecurityTest {
     class AttendanceControllerRbacTests {
 
         @Test
-        @DisplayName("GET /api/v1/attendance-sessions/{sessionId}/live - Student 403 Forbidden, Lecturer 200 OK")
+        @DisplayName("GET /api/v1/attendance-sessions/{sessionId}/live - Student 403 Forbidden, Owner Lecturer 200 OK, Non-owner 403")
         void testGetLiveSessionRbac() throws Exception {
-            when(attendanceService.getLiveSession(eq(sessionId)))
+            when(attendanceService.getLiveSession(eq(sessionId), eq(lecturerDetails.getId())))
                     .thenReturn(LiveAttendanceSessionResponse.builder().sessionId(sessionId).status("OPEN").build());
 
             // Student -> 403
@@ -495,12 +495,20 @@ public class AuthContractAndRbacSecurityTest {
                             .with(user(lecturerDetails)))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.success").value(true));
+
+            // Non-owner lecturer -> 403
+            when(attendanceService.getLiveSession(eq(sessionId), eq(lecturerDetails.getId())))
+                    .thenThrow(new vn.edu.uit.edulens.exception.AppException(vn.edu.uit.edulens.exception.ErrorCode.FORBIDDEN));
+            mockMvc.perform(get("/api/v1/attendance-sessions/{sessionId}/live", sessionId)
+                            .with(user(lecturerDetails)))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(40300));
         }
 
         @Test
-        @DisplayName("PUT /api/v1/attendance-sessions/{sessionId}/close - Student 403 Forbidden, Lecturer 200 OK")
+        @DisplayName("PUT /api/v1/attendance-sessions/{sessionId}/close - Student 403 Forbidden, Owner Lecturer 200 OK, Non-owner 403")
         void testCloseSessionRbac() throws Exception {
-            when(attendanceService.closeSession(eq(sessionId)))
+            when(attendanceService.closeSession(eq(sessionId), eq(lecturerDetails.getId())))
                     .thenReturn(LiveAttendanceSessionResponse.builder().sessionId(sessionId).status("CLOSED").build());
 
             // Student -> 403
@@ -514,6 +522,14 @@ public class AuthContractAndRbacSecurityTest {
                             .with(user(lecturerDetails)))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.success").value(true));
+
+            // Non-owner lecturer -> 403
+            when(attendanceService.closeSession(eq(sessionId), eq(lecturerDetails.getId())))
+                    .thenThrow(new vn.edu.uit.edulens.exception.AppException(vn.edu.uit.edulens.exception.ErrorCode.FORBIDDEN));
+            mockMvc.perform(put("/api/v1/attendance-sessions/{sessionId}/close", sessionId)
+                            .with(user(lecturerDetails)))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(40300));
         }
     }
 

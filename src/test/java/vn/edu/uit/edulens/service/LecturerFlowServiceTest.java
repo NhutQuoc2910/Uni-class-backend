@@ -329,9 +329,9 @@ class LecturerFlowServiceTest {
     @Test
     @DisplayName("openSession, getLiveSession & closeSession: Mở phiên QR, theo dõi trực tiếp và chốt phiên")
     void qrAttendanceSessionLifecycle_Success() {
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
-        when(attendanceSessionRepository.findFirstByCourseClassIdAndStatus(classId, SessionStatus.OPEN))
-                .thenReturn(Optional.empty());
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
+        when(attendanceSessionRepository.findForUpdateByCourseClassIdAndStatusOrderByCreatedAtDesc(classId, SessionStatus.OPEN))
+                .thenReturn(List.of());
         when(attendanceSessionRepository.save(any(AttendanceSession.class))).thenAnswer(inv -> inv.getArgument(0));
         when(classMemberRepository.countByCourseClassId(classId)).thenReturn(38L);
         when(attendanceRecordRepository.findBySessionId(any())).thenReturn(List.of());
@@ -343,7 +343,7 @@ class LecturerFlowServiceTest {
                 .radiusMeters(50.0)
                 .build();
 
-        LiveAttendanceSessionResponse opened = attendanceService.openSession(classId, openReq);
+        LiveAttendanceSessionResponse opened = attendanceService.openSession(classId, openReq, lecturerId);
         assertNotNull(opened.getSessionId());
         assertEquals("OPEN", opened.getStatus());
         assertEquals(38, opened.getTotalStudents());
@@ -372,15 +372,40 @@ class LecturerFlowServiceTest {
                 .build();
 
         when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(sessionEntity));
+        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(sessionEntity));
+        when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(inv -> inv.getArgument(0));
         when(attendanceRecordRepository.findBySessionId(sessionId)).thenReturn(List.of(rec1));
 
-        LiveAttendanceSessionResponse live = attendanceService.getLiveSession(sessionId);
+        LiveAttendanceSessionResponse live = attendanceService.getLiveSession(sessionId, lecturerId);
         assertEquals(1, live.getPresentCount());
         assertEquals(37, live.getAbsentCount());
         assertEquals("Nguyễn Văn An", live.getAttendees().get(0).getStudentName());
 
-        LiveAttendanceSessionResponse closed = attendanceService.closeSession(sessionId);
+        LiveAttendanceSessionResponse closed = attendanceService.closeSession(sessionId, lecturerId);
         assertEquals("CLOSED", closed.getStatus());
         assertNotNull(sessionEntity.getClosedAt());
+    }
+
+    @Test
+    @DisplayName("openSession, getLiveSession & closeSession: Từ chối giảng viên không phụ trách lớp")
+    void attendanceSessionActionsRejectNonOwnerLecturer() {
+        UUID otherLecturerId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        AttendanceSession sessionEntity = AttendanceSession.builder()
+                .id(sessionId)
+                .courseClass(activeClass)
+                .status(SessionStatus.OPEN)
+                .createdAt(Instant.now())
+                .build();
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
+        when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(sessionEntity));
+        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(sessionEntity));
+
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,
+                () -> attendanceService.openSession(classId, null, otherLecturerId)).getErrorCode());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,
+                () -> attendanceService.getLiveSession(sessionId, otherLecturerId)).getErrorCode());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,
+                () -> attendanceService.closeSession(sessionId, otherLecturerId)).getErrorCode());
     }
 }

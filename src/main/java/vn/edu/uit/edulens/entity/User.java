@@ -2,6 +2,7 @@ package vn.edu.uit.edulens.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.DynamicUpdate;
 import vn.edu.uit.edulens.entity.enums.OtpPurpose;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.UserStatus;
@@ -10,6 +11,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
+@DynamicUpdate
 @Table(name = "users")
 @Getter
 @Setter

@@ -1,5 +1,9 @@
 package vn.edu.uit.edulens.repository;
 
+import java.util.Collection;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,11 +17,156 @@ import java.util.UUID;
 @Repository
 public interface ClassMemberRepository extends JpaRepository<ClassMember, UUID> {
     List<ClassMember> findByCourseClassId(UUID classId);
+
+    @EntityGraph(attributePaths = "student")
+    List<ClassMember> findWithStudentByCourseClassId(UUID classId);
     List<ClassMember> findByStudentId(UUID studentId);
     Optional<ClassMember> findByCourseClassIdAndStudentId(UUID classId, UUID studentId);
     boolean existsByCourseClassIdAndStudentId(UUID classId, UUID studentId);
     long countByCourseClassId(UUID classId);
+    long countByStudentId(UUID studentId);
 
     @Query("SELECT DISTINCT cm.student.fcmToken FROM ClassMember cm WHERE cm.courseClass.id = :classId AND cm.student.fcmToken IS NOT NULL AND TRIM(cm.student.fcmToken) <> ''")
     List<String> findFcmTokensByCourseClassId(@Param("classId") UUID classId);
+    @Query("""
+            select m.courseClass.id as classId, count(m.id) as memberCount
+            from ClassMember m
+            where m.courseClass.id in :classIds
+            group by m.courseClass.id
+            """)
+    List<ClassMemberCount> countByClassIds(@Param("classIds") Collection<UUID> classIds);
+
+    interface ClassMemberCount {
+        UUID getClassId();
+        long getMemberCount();
+    }
+
+    @Query("""
+            select count(m.id)
+            from ClassMember m
+            where m.courseClass.id in :activeClassIds
+              and (
+                  select count(s1.id) from AttendanceSession s1
+                  where s1.courseClass.id = m.courseClass.id
+                    and s1.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
+                    and m.joinedAt <= s1.createdAt
+              ) > 0
+              and 5L * (
+                  (select count(s2.id) from AttendanceSession s2
+                   where s2.courseClass.id = m.courseClass.id
+                     and s2.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
+                     and m.joinedAt <= s2.createdAt)
+                  -
+                  (select count(r2.id) from AttendanceRecord r2
+                   where r2.session.courseClass.id = m.courseClass.id
+                     and r2.session.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
+                     and m.joinedAt <= r2.session.createdAt
+                     and r2.student.id = m.student.id
+                     and r2.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT)
+              ) > (
+                  select count(s3.id) from AttendanceSession s3
+                  where s3.courseClass.id = m.courseClass.id
+                    and s3.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
+                    and m.joinedAt <= s3.createdAt
+              )
+            """)
+    long countHighAbsenceStudentsByActiveClassIds(@Param("activeClassIds") Collection<UUID> activeClassIds);
+
+    @Query(
+            value = """
+                    select st.id as studentId,
+                           st.fullName as fullName,
+                           st.email as email,
+                           st.studentId as studentCode,
+                           c.id as classId,
+                           c.code as classCode,
+                           c.name as className,
+                           c.semester as semester,
+                           count(rec.id) as presentCount,
+                           count(sess.id) as eligibleSessionCount
+                    from ClassMember m
+                    join m.student st
+                    join m.courseClass c
+                    join AttendanceSession sess on sess.courseClass.id = c.id
+                         and sess.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
+                         and m.joinedAt <= sess.createdAt
+                    left join AttendanceRecord rec on rec.session.id = sess.id
+                         and rec.student.id = st.id
+                         and rec.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT
+                    where c.id in :activeClassIds
+                      and (
+                           :pattern = ''
+                           or lower(st.fullName) like :pattern escape '!'
+                           or lower(st.email) like :pattern escape '!'
+                           or lower(coalesce(st.studentId, '')) like :pattern escape '!'
+                           or lower(c.code) like :pattern escape '!'
+                           or lower(c.name) like :pattern escape '!'
+                      )
+                    group by m.id, st.id, st.fullName, st.email, st.studentId, c.id, c.code, c.name, c.semester
+                    having 5L * (count(sess.id) - count(rec.id)) > count(sess.id)
+                    order by (1.0 * (count(sess.id) - count(rec.id))) / count(sess.id) desc,
+                             (count(sess.id) - count(rec.id)) desc,
+                             lower(st.fullName) asc,
+                             lower(c.code) asc,
+                             st.id asc,
+                             c.id asc
+                    """,
+            countQuery = """
+                    select count(m.id)
+                    from ClassMember m
+                    join m.student st
+                    join m.courseClass c
+                    where c.id in :activeClassIds
+                      and (
+                           :pattern = ''
+                           or lower(st.fullName) like :pattern escape '!'
+                           or lower(st.email) like :pattern escape '!'
+                           or lower(coalesce(st.studentId, '')) like :pattern escape '!'
+                           or lower(c.code) like :pattern escape '!'
+                           or lower(c.name) like :pattern escape '!'
+                      )
+                      and (
+                          select count(s1.id) from AttendanceSession s1
+                          where s1.courseClass.id = c.id
+                            and s1.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
+                            and m.joinedAt <= s1.createdAt
+                      ) > 0
+                      and 5L * (
+                          (select count(s2.id) from AttendanceSession s2
+                           where s2.courseClass.id = c.id
+                             and s2.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
+                             and m.joinedAt <= s2.createdAt)
+                          -
+                          (select count(r2.id) from AttendanceRecord r2
+                           where r2.session.courseClass.id = c.id
+                             and r2.session.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
+                             and m.joinedAt <= r2.session.createdAt
+                             and r2.student.id = st.id
+                             and r2.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT)
+                      ) > (
+                          select count(s3.id) from AttendanceSession s3
+                          where s3.courseClass.id = c.id
+                            and s3.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
+                            and m.joinedAt <= s3.createdAt
+                      )
+                    """
+    )
+    Page<HighAbsenceStudentProjection> findHighAbsenceStudents(
+            @Param("activeClassIds") Collection<UUID> activeClassIds,
+            @Param("pattern") String pattern,
+            Pageable pageable
+    );
+
+    interface HighAbsenceStudentProjection {
+        UUID getStudentId();
+        String getFullName();
+        String getEmail();
+        String getStudentCode();
+        UUID getClassId();
+        String getClassCode();
+        String getClassName();
+        String getSemester();
+        long getPresentCount();
+        long getEligibleSessionCount();
+    }
 }
