@@ -59,6 +59,7 @@ class AdminClassArchivePostgresIT {
 
     @Autowired private TransactionTemplate transactions;
     @Autowired private AdminClassArchiveService archive;
+    @Autowired private ClassService classService;
     @Autowired private AttendanceService attendance;
     @Autowired private AdminClassQueryService queries;
     @Autowired private AdminOverviewService overview;
@@ -125,6 +126,10 @@ class AdminClassArchivePostgresIT {
         submissions.save(Submission.builder().assignment(assignment).student(late)
                 .fileUrl("graded-by-lecturer").score(7.0).build());
         assertThat(overview.getOverview().submissionCount()).isEqualTo(countBefore + 1);
+        var enrolledStats = submissions.summarizeEnrolledActualSubmissionsByClassIds(
+                java.util.List.of(course.getId()), "graded-by-lecturer");
+        assertThat(enrolledStats.getEnrolledCount()).isEqualTo(1L);
+        assertThat(enrolledStats.getOnTimeCount()).isGreaterThanOrEqualTo(0L);
 
         attendance.closeSession(open.getId());
         archive.archive(course.getId());
@@ -163,6 +168,36 @@ class AdminClassArchivePostgresIT {
         assertThat(result.getStatus()).isEqualTo(UserStatus.LOCKED);
     }
 
+    @Test
+    void restoreReopensArchivedClassForStudentJoinAndLecturerOpenSession() {
+        CourseClass course = newCourse();
+        User enrolled = newUser(Role.ROLE_STUDENT);
+        User newcomer = newUser(Role.ROLE_STUDENT);
+        members.save(ClassMember.builder().courseClass(course).student(enrolled)
+                .joinedAt(Instant.parse("2026-11-01T08:00:00Z")).build());
+        AttendanceSession closed = newSession(course, Instant.parse("2026-11-01T08:00:00Z"), SessionStatus.CLOSED);
+        record(closed, enrolled);
+
+        archive.archive(course.getId());
+        assertThrows(AppException.class, () -> classService.joinClass(newcomer.getId(), course.getInviteCode()));
+        assertThrows(AppException.class, () -> attendance.openSession(course.getId(), null));
+
+        var restored = archive.restore(course.getId());
+        assertThat(restored.status()).isEqualTo(ClassStatus.ACTIVE);
+        assertThat(archive.restore(course.getId()).status()).isEqualTo(ClassStatus.ACTIVE);
+
+        classService.joinClass(newcomer.getId(), course.getInviteCode());
+        var live = attendance.openSession(course.getId(), null);
+        assertThat(live.getSessionId()).isNotNull();
+
+        var detail = queries.getClassDetail(course.getId());
+        assertThat(detail.memberCount()).isEqualTo(2);
+        assertThat(detail.members()).allSatisfy(member -> assertThat(member.studentCode()).isNull());
+        assertThat(detail.attendance().closedSessionCount()).isEqualTo(1);
+        assertThat(detail.attendance().presentCount()).isEqualTo(1);
+        assertThat(detail.openSessionCount()).isEqualTo(1);
+    }
+
     private ErrorCode runConcurrently(Runnable first, Runnable second) throws Exception {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
@@ -196,7 +231,8 @@ class AdminClassArchivePostgresIT {
     private CourseClass newCourse() {
         String unique = UUID.randomUUID().toString();
         return classes.save(CourseClass.builder().name("Lớp thử").code(unique).semester("HK1")
-                .inviteCode(unique.substring(0, 12)).lecturer(newUser(Role.ROLE_LECTURER)).build());
+                .inviteCode(unique.substring(0, 12).toUpperCase(java.util.Locale.ROOT))
+                .lecturer(newUser(Role.ROLE_LECTURER)).build());
     }
 
     private User newUser(Role role) {

@@ -9,6 +9,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import vn.edu.uit.edulens.config.SecurityConfig;
 import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.User;
+import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
@@ -54,6 +55,32 @@ class AdminClassArchiveControllerTest {
             mvc.perform(put(path).with(user("admin").roles("ADMIN")))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.status").value("ARCHIVED"));
+        }
+    }
+
+    @Test
+    void restoreRequiresAdminAndIsIdempotent() throws Exception {
+        UUID id = UUID.randomUUID();
+        UUID missingId = UUID.randomUUID();
+        String path = "/api/v1/admin/classes/" + id + "/restore";
+        CourseClass course = CourseClass.builder().id(id).code("NT118")
+                .status(ClassStatus.ARCHIVED)
+                .lecturer(User.builder().fullName("Người dạy").build()).build();
+        when(classes.findForUpdateById(id)).thenReturn(Optional.of(course));
+        when(classes.findForUpdateById(missingId)).thenReturn(Optional.empty());
+        when(members.countByCourseClassId(id)).thenReturn(5L);
+
+        mvc.perform(put(path)).andExpect(status().isUnauthorized());
+        mvc.perform(put(path).with(user("student").roles("STUDENT"))).andExpect(status().isForbidden());
+        mvc.perform(put(path).with(user("lecturer").roles("LECTURER"))).andExpect(status().isForbidden());
+        mvc.perform(put("/api/v1/admin/classes/" + missingId + "/restore").with(user("admin").roles("ADMIN")))
+                .andExpect(status().isNotFound());
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(put(path).with(user("admin").roles("ADMIN")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+                    .andExpect(jsonPath("$.data.memberCount").value(5));
         }
     }
 }

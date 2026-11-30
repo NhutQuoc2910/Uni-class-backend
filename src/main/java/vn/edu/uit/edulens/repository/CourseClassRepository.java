@@ -21,6 +21,7 @@ import java.util.UUID;
 public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>, JpaSpecificationExecutor<CourseClass> {
     Optional<CourseClass> findByInviteCode(String inviteCode);
     List<CourseClass> findByLecturerId(UUID lecturerId);
+    long countByLecturerId(UUID lecturerId);
     boolean existsByInviteCode(String inviteCode);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from CourseClass c where c.id = :id")
@@ -32,4 +33,12 @@ public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>,
 
     @Query("select distinct c.semester from CourseClass c order by c.semester desc")
     List<String> findAvailableSemesters();
+
+    @EntityGraph(attributePaths = "lecturer")
+    @Query("select c from CourseClass c")
+    List<CourseClass> findAllWithLecturer();
+
+    @EntityGraph(attributePaths = "lecturer")
+    @Query("select c from CourseClass c where c.semester = :semester")
+    List<CourseClass> findWithLecturerBySemester(@Param("semester") String semester);
 }

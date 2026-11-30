@@ -6,12 +6,15 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.dto.response.admin.AdminPageResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminUserDetailResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminUserResponse;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.UserStatus;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
+import vn.edu.uit.edulens.repository.ClassMemberRepository;
+import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 
 import java.util.ArrayList;
@@ -25,6 +28,8 @@ public class AdminUserService {
     private static final List<Role> MANAGED_ROLES = List.of(Role.ROLE_STUDENT, Role.ROLE_LECTURER);
 
     private final UserRepository users;
+    private final ClassMemberRepository classMembers;
+    private final CourseClassRepository courseClasses;
 
     @Transactional(readOnly = true)
     public AdminPageResponse<AdminUserResponse> listUsers(String q, Role role, UserStatus status, int page, int size) {
@@ -43,7 +48,8 @@ public class AdminUserService {
                 predicates.add(cb.or(
                         cb.like(cb.lower(root.get("fullName")), search, '!'),
                         cb.like(cb.lower(root.get("email")), search, '!'),
-                        cb.like(cb.lower(root.get("studentId")), search, '!')
+                        cb.like(cb.lower(root.get("studentId")), search, '!'),
+                        cb.like(cb.lower(root.get("lecturerId")), search, '!')
                 ));
             }
             return cb.and(predicates.toArray(Predicate[]::new));
@@ -51,6 +57,17 @@ public class AdminUserService {
 
         return AdminPageResponse.from(users.findAll(filters, AdminQuery.page(page, size, "fullName"))
                 .map(AdminUserResponse::from));
+    }
+
+    @Transactional(readOnly = true)
+    public AdminUserDetailResponse getUserDetail(UUID id) {
+        User user = users.findById(id).orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        if (!MANAGED_ROLES.contains(user.getRole())) {
+            throw new AppException(ErrorCode.USER_NOT_FOUND);
+        }
+        long enrolledClassCount = user.getRole() == Role.ROLE_STUDENT ? classMembers.countByStudentId(id) : 0L;
+        long teachingClassCount = user.getRole() == Role.ROLE_LECTURER ? courseClasses.countByLecturerId(id) : 0L;
+        return AdminUserDetailResponse.from(user, enrolledClassCount, teachingClassCount);
     }
 
     @Transactional

@@ -35,4 +35,14 @@ public class AdminClassArchiveService {
         }
         return AdminClassResponse.from(course, members.countByCourseClassId(classId));
     }
+
+    @Transactional
+    public AdminClassResponse restore(UUID classId) {
+        CourseClass course = classes.findForUpdateById(classId)
+                .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
+        if (course.getStatus() != ClassStatus.ACTIVE) {
+            course.setStatus(ClassStatus.ACTIVE);
+        }
+        return AdminClassResponse.from(course, members.countByCourseClassId(classId));
+    }
 }

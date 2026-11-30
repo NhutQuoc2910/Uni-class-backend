@@ -13,6 +13,9 @@ import vn.edu.uit.edulens.security.JwtAuthenticationFilter;
 import vn.edu.uit.edulens.security.JwtTokenProvider;
 import vn.edu.uit.edulens.service.AdminOverviewService;
 
+import java.util.List;
+
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -31,14 +34,32 @@ class AdminOverviewControllerTest {
     @MockBean private AdminOverviewService service;
 
     @Test
-    void overviewRequiresAdmin() throws Exception {
-        when(service.getOverview()).thenReturn(new AdminOverviewResponse(2, 3, 4, 1));
+    void overviewRequiresAdminAndPassesOptionalSemester() throws Exception {
+        AdminOverviewResponse sample = new AdminOverviewResponse(
+                2, 3, 4, 1,
+                1, 1, 2, 0,
+                2, 1, 5,
+                List.of(), List.of(),
+                85.5, 17, 20, 2, 1,
+                List.of(), List.of(),
+                4, 2, 1, 1, 50.0,
+                1, 0, 1, 100.0,
+                List.of(), 0, List.of()
+        );
+        when(service.getOverview(null)).thenReturn(sample);
+        when(service.getOverview("HK1")).thenReturn(sample);
+
         mvc.perform(get(URL)).andExpect(status().isUnauthorized());
         mvc.perform(get(URL).with(user("student").roles("STUDENT"))).andExpect(status().isForbidden());
         mvc.perform(get(URL).with(user("lecturer").roles("LECTURER"))).andExpect(status().isForbidden());
         mvc.perform(get(URL).with(user("admin").roles("ADMIN")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.userCount").value(2))
-                .andExpect(jsonPath("$.data.submissionCount").value(1));
+                .andExpect(jsonPath("$.data.submissionCount").value(1))
+                .andExpect(jsonPath("$.data.overallAttendanceRate").value(85.5));
+
+        mvc.perform(get(URL).with(user("admin").roles("ADMIN")).param("semester", "HK1"))
+                .andExpect(status().isOk());
+        verify(service).getOverview("HK1");
     }
 }

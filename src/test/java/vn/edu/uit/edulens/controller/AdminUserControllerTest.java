@@ -16,6 +16,8 @@ import vn.edu.uit.edulens.config.SecurityConfig;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.UserStatus;
+import vn.edu.uit.edulens.repository.ClassMemberRepository;
+import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.PendingRegistrationRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 import vn.edu.uit.edulens.security.CustomUserDetailsService;
@@ -50,24 +52,37 @@ class AdminUserControllerTest {
     @Autowired private JwtTokenProvider tokens;
     @Autowired private PasswordEncoder passwords;
     @MockBean private UserRepository users;
+    @MockBean private ClassMemberRepository classMembers;
+    @MockBean private CourseClassRepository courseClasses;
     @MockBean private PendingRegistrationRepository registrations;
     @MockBean private EmailService email;
 
     private User admin;
     private User student;
+    private User lecturer;
     private String adminToken;
     private String studentToken;
+    private String lecturerToken;
 
     @BeforeEach
     void giveUsersSignedTokens() {
         admin = newUser("admin", Role.ROLE_ADMIN);
         student = newUser("student", Role.ROLE_STUDENT);
+        student.setStudentId("24520118");
+        student.setFaculty("Kỹ thuật Phần mềm");
+        student.setCohort("K19");
         student.setPasswordHash(passwords.encode("test-student-password"));
+        lecturer = newUser("lecturer", Role.ROLE_LECTURER);
+        lecturer.setLecturerId("GV009");
+        lecturer.setFaculty("Khoa học Máy tính");
+        lecturer.setAcademicDegree("Thạc sĩ");
         when(users.findById(admin.getId())).thenReturn(Optional.of(admin));
         when(users.findById(student.getId())).thenReturn(Optional.of(student));
+        when(users.findById(lecturer.getId())).thenReturn(Optional.of(lecturer));
         when(users.findByEmailOrPhone(student.getEmail(), student.getEmail())).thenReturn(Optional.of(student));
         adminToken = "Bearer " + tokens.generateToken(admin);
         studentToken = "Bearer " + tokens.generateToken(student);
+        lecturerToken = "Bearer " + tokens.generateToken(lecturer);
     }
 
     @Test
@@ -122,6 +137,46 @@ class AdminUserControllerTest {
         mvc.perform(put(USERS + "/" + student.getId() + "/status").header("Authorization", adminToken)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"WRONG\"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void listUsersReturnsLecturerIdAndDetailEnforcesRoleAndExcludesAdmin() throws Exception {
+        when(users.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(lecturer, student)));
+        when(classMembers.countByStudentId(student.getId())).thenReturn(3L);
+        when(courseClasses.countByLecturerId(lecturer.getId())).thenReturn(2L);
+
+        mvc.perform(get(USERS).header("Authorization", adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].lecturerId").value("GV009"))
+                .andExpect(jsonPath("$.data.items[1].studentId").value("24520118"))
+                .andExpect(jsonPath("$.data.items[1].lecturerId").doesNotExist());
+
+        mvc.perform(get(USERS + "/" + lecturer.getId()).header("Authorization", adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.lecturerId").value("GV009"))
+                .andExpect(jsonPath("$.data.faculty").value("Khoa học Máy tính"))
+                .andExpect(jsonPath("$.data.academicDegree").value("Thạc sĩ"))
+                .andExpect(jsonPath("$.data.teachingClassCount").value(2))
+                .andExpect(jsonPath("$.data.enrolledClassCount").value(0));
+
+        mvc.perform(get(USERS + "/" + student.getId()).header("Authorization", adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.studentId").value("24520118"))
+                .andExpect(jsonPath("$.data.cohort").value("K19"))
+                .andExpect(jsonPath("$.data.enrolledClassCount").value(3));
+
+        mvc.perform(get(USERS + "/" + admin.getId()).header("Authorization", adminToken))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(USERS + "/" + UUID.randomUUID()).header("Authorization", adminToken))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(USERS + "/" + student.getId()).header("Authorization", studentToken))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(USERS + "/" + student.getId()).header("Authorization", lecturerToken))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(USERS + "/" + student.getId()))
+                .andExpect(status().isUnauthorized());
     }
 
     private void changeStatus(UUID userId, String statusName) throws Exception {

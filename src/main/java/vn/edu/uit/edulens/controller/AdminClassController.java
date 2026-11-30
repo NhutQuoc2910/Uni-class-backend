@@ -41,6 +41,11 @@ public class AdminClassController {
         return ApiResponse.success("Đã lưu trữ lớp học", classArchiveService.archive(id));
     }
 
+    @PutMapping("/{id}/restore")
+    public ApiResponse<AdminClassResponse> restore(@PathVariable UUID id) {
+        return ApiResponse.success("Đã khôi phục lớp học", classArchiveService.restore(id));
+    }
+
     @GetMapping("/{id}")
     public ApiResponse<AdminClassDetailResponse> detail(@PathVariable UUID id) {
         return ApiResponse.success(classQueryService.getClassDetail(id));

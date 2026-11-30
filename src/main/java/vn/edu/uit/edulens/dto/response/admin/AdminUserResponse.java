@@ -7,11 +7,11 @@ import vn.edu.uit.edulens.entity.enums.UserStatus;
 import java.util.UUID;
 
 public record AdminUserResponse(
-        UUID id, String fullName, String email, String studentId, Role role, UserStatus status
+        UUID id, String fullName, String email, String studentId, String lecturerId, Role role, UserStatus status
 ) {
     public static AdminUserResponse from(User user) {
         return new AdminUserResponse(
                 user.getId(), user.getFullName(), user.getEmail(),
-                user.getStudentId(), user.getRole(), user.getStatus());
+                user.getStudentId(), user.getLecturerId(), user.getRole(), user.getStatus());
     }
 }

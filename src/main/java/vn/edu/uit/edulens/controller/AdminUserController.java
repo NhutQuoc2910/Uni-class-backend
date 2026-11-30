@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.edu.uit.edulens.dto.request.admin.UpdateAdminUserStatusRequest;
 import vn.edu.uit.edulens.dto.response.ApiResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminPageResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminUserDetailResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminUserResponse;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.UserStatus;
@@ -35,6 +36,11 @@ public class AdminUserController {
             @RequestParam(defaultValue = "20") int size
     ) {
         return ApiResponse.success(userService.listUsers(q, role, status, page, size));
+    }
+
+    @GetMapping("/{id}")
+    public ApiResponse<AdminUserDetailResponse> getUserDetail(@PathVariable UUID id) {
+        return ApiResponse.success(userService.getUserDetail(id));
     }
 
     @PutMapping("/{id}/status")

@@ -8,18 +8,34 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.dto.response.admin.AdminAttendanceResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminClassDetailResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminClassMemberItem;
 import vn.edu.uit.edulens.dto.response.admin.AdminClassResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminClassScheduleItem;
 import vn.edu.uit.edulens.dto.response.admin.AdminSemesterPageResponse;
+import vn.edu.uit.edulens.entity.AttendanceSession;
+import vn.edu.uit.edulens.entity.ClassMember;
+import vn.edu.uit.edulens.entity.ClassSchedule;
 import vn.edu.uit.edulens.entity.CourseClass;
+import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
+import vn.edu.uit.edulens.entity.enums.SessionStatus;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
+import vn.edu.uit.edulens.repository.AssignmentRepository;
+import vn.edu.uit.edulens.repository.AttendanceRecordRepository;
+import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
+import vn.edu.uit.edulens.repository.ClassScheduleRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
+import vn.edu.uit.edulens.repository.MaterialRepository;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -30,6 +46,11 @@ public class AdminClassQueryService {
     private final CourseClassRepository classes;
     private final ClassMemberRepository members;
     private final AdminAttendanceStatsService attendance;
+    private final AssignmentRepository assignments;
+    private final MaterialRepository materials;
+    private final AttendanceSessionRepository sessions;
+    private final ClassScheduleRepository schedules;
+    private final AttendanceRecordRepository records;
 
     @Transactional(readOnly = true)
     public AdminSemesterPageResponse<AdminClassResponse> listClasses(
@@ -49,8 +70,54 @@ public class AdminClassQueryService {
     @Transactional(readOnly = true)
     public AdminClassDetailResponse getClassDetail(UUID id) {
         CourseClass course = classes.findById(id).orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-        AdminClassResponse row = AdminClassResponse.from(course, members.countByCourseClassId(id));
-        return AdminClassDetailResponse.from(row, course.getRoom(), attendance.summarize(List.of(course)).get(id));
+        List<ClassMember> memberEntities = members.findWithStudentByCourseClassId(id);
+        AdminClassResponse row = AdminClassResponse.from(course, memberEntities.size());
+        AdminAttendanceResponse stats = attendance.summarize(List.of(course)).get(id);
+
+        long assignmentCount = assignments.countByCourseClassId(id);
+        long materialCount = materials.countByCourseClassId(id);
+        long openSessionCount = sessions.countByCourseClassIdAndStatus(id, SessionStatus.OPEN);
+
+        List<AdminClassScheduleItem> scheduleItems = schedules.findByCourseClassId(id).stream()
+                .sorted(Comparator.comparing(ClassSchedule::getDayOfWeek, Comparator.nullsLast(Integer::compareTo))
+                        .thenComparing(ClassSchedule::getStartTime, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(ClassSchedule::getId, Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(AdminClassScheduleItem::from)
+                .toList();
+
+        List<AttendanceSession> closedSessions = sessions.findByCourseClassIdOrderByCreatedAtDesc(id).stream()
+                .filter(s -> s.getStatus() == SessionStatus.CLOSED)
+                .toList();
+
+        Map<UUID, Set<UUID>> presentByStudent = new HashMap<>();
+        if (!closedSessions.isEmpty()) {
+            for (AttendanceRecordRepository.PresentSessionStudent rowRecord : records.findPresentSessionStudentsByClassId(id)) {
+                presentByStudent
+                        .computeIfAbsent(rowRecord.getStudentId(), ignored -> new HashSet<>())
+                        .add(rowRecord.getSessionId());
+            }
+        }
+
+        List<AdminClassMemberItem> memberItems = memberEntities.stream()
+                .filter(m -> m.getStudent() != null)
+                .sorted(Comparator.comparing((ClassMember m) -> m.getStudent().getFullName(),
+                                Comparator.nullsLast(String::compareToIgnoreCase))
+                        .thenComparing(m -> m.getStudent().getId()))
+                .map(member -> toMemberItem(member, closedSessions, presentByStudent))
+                .toList();
+
+        return AdminClassDetailResponse.from(
+                row,
+                course.getRoom(),
+                stats,
+                course.getInviteCode(),
+                course.getCreatedAt(),
+                assignmentCount,
+                materialCount,
+                openSessionCount,
+                scheduleItems,
+                memberItems
+        );
     }
 
     @Transactional(readOnly = true)
@@ -59,6 +126,52 @@ public class AdminClassQueryService {
         Map<UUID, AdminAttendanceResponse> totals = attendance.summarize(courses.getContent());
         return AdminSemesterPageResponse.from(
                 courses.map(course -> totals.get(course.getId())), classes.findAvailableSemesters());
+    }
+
+    private AdminClassMemberItem toMemberItem(
+            ClassMember member,
+            List<AttendanceSession> closedSessions,
+            Map<UUID, Set<UUID>> presentByStudent
+    ) {
+        User student = member.getStudent();
+        Set<UUID> presentSessionIds = presentByStudent.getOrDefault(student.getId(), Set.of());
+        long eligible = 0;
+        long present = 0;
+        for (AttendanceSession session : closedSessions) {
+            if (member.getJoinedAt() != null && session.getCreatedAt() != null
+                    && !member.getJoinedAt().isAfter(session.getCreatedAt())) {
+                eligible++;
+                if (presentSessionIds.contains(session.getId())) {
+                    present++;
+                }
+            }
+        }
+        long absent = eligible - present;
+        Double absenceRate = eligible == 0 ? null : roundOneDecimal(absent, eligible);
+        boolean warning = isAbsenceWarning(absent, eligible);
+        return new AdminClassMemberItem(
+                student.getId(),
+                student.getFullName(),
+                student.getEmail(),
+                normalizeCode(student.getStudentId()),
+                member.getJoinedAt(),
+                present,
+                eligible,
+                absenceRate,
+                warning
+        );
+    }
+
+    static String normalizeCode(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    static boolean isAbsenceWarning(long absentCount, long expectedCount) {
+        return expectedCount > 0 && 5L * absentCount > expectedCount;
+    }
+
+    static double roundOneDecimal(long numerator, long denominator) {
+        return Math.round(1000.0 * numerator / denominator) / 10.0;
     }
 
     private Page<CourseClass> findClasses(String q, String semester, ClassStatus status, int page, int size) {
