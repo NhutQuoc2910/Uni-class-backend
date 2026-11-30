@@ -10,19 +10,27 @@ import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
+import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
 
+    private static final Pattern ATTENDANCE_LIVE_TOPIC =
+            Pattern.compile("^/topic/attendance-sessions/([^/]+)/live$");
+
     private final JwtTokenProvider jwtTokenProvider;
     private final CustomUserDetailsService customUserDetailsService;
+    private final AttendanceSessionRepository attendanceSessionRepository;
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
@@ -78,12 +86,65 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
                 throw new AccessDeniedException("WebSocket authentication failed: " + ex.getMessage());
             }
         } else if (StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
-            if (accessor.getUser() == null) {
-                log.warn("WebSocket SUBSCRIBE rejected: unauthenticated subscription to destination {}", accessor.getDestination());
-                throw new AccessDeniedException("Authentication required to subscribe to destination: " + accessor.getDestination());
-            }
+            authorizeSubscribe(accessor);
+        } else if (StompCommand.SEND.equals(accessor.getCommand())) {
+            authorizeClientSend(accessor);
         }
 
         return message;
+    }
+
+    private void authorizeSubscribe(StompHeaderAccessor accessor) {
+        if (!(accessor.getUser() instanceof Authentication authentication)) {
+            log.warn("WebSocket SUBSCRIBE rejected: unauthenticated subscription to destination {}", accessor.getDestination());
+            throw new AccessDeniedException("Authentication required to subscribe to destination: " + accessor.getDestination());
+        }
+        String destination = accessor.getDestination();
+        if (!StringUtils.hasText(destination) || destination.contains("*") || destination.contains("?")) {
+            log.warn("WebSocket SUBSCRIBE rejected: wildcard or empty destination {}", destination);
+            throw new AccessDeniedException("Wildcard or invalid subscription destination is not permitted");
+        }
+        if (destination.startsWith("/topic/")) {
+            Matcher matcher = ATTENDANCE_LIVE_TOPIC.matcher(destination);
+            if (!matcher.matches()) {
+                log.warn("WebSocket SUBSCRIBE rejected: unsupported topic destination {}", destination);
+                throw new AccessDeniedException("Subscription to topic is not permitted: " + destination);
+            }
+            UUID sessionId;
+            try {
+                sessionId = UUID.fromString(matcher.group(1));
+            } catch (IllegalArgumentException ex) {
+                throw new AccessDeniedException("Invalid attendance session identifier");
+            }
+            if (!(authentication.getPrincipal() instanceof CustomUserDetails userDetails)) {
+                throw new AccessDeniedException("Authenticated user principal required");
+            }
+            boolean isAdmin = hasAuthority(authentication, "ROLE_ADMIN");
+            boolean isOwningLecturer = hasAuthority(authentication, "ROLE_LECTURER")
+                    && attendanceSessionRepository.existsByIdAndCourseClassLecturerId(sessionId, userDetails.getId());
+            if (!isAdmin && !isOwningLecturer) {
+                log.warn("WebSocket SUBSCRIBE rejected: user {} does not own session {}", userDetails.getId(), sessionId);
+                throw new AccessDeniedException("Not authorized to subscribe to attendance session: " + sessionId);
+            }
+        }
+    }
+
+    private void authorizeClientSend(StompHeaderAccessor accessor) {
+        if (!(accessor.getUser() instanceof Authentication)) {
+            throw new AccessDeniedException("Authentication required for WebSocket SEND");
+        }
+        String destination = accessor.getDestination();
+        if (StringUtils.hasText(destination)
+                && (destination.equals("/topic") || destination.startsWith("/topic/")
+                || destination.contains("*") || destination.contains("?"))) {
+            log.warn("WebSocket SEND rejected: client cannot publish to {}", destination);
+            throw new AccessDeniedException("Publishing to broker topic destinations is not permitted");
+        }
+    }
+
+    private boolean hasAuthority(Authentication authentication, String authority) {
+        return authentication.getAuthorities() != null
+                && authentication.getAuthorities().stream()
+                .anyMatch(granted -> authority.equals(granted.getAuthority()));
     }
 }

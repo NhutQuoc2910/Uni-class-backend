@@ -39,9 +39,11 @@ public class AttendanceController {
     @Operation(summary = "Giảng viên theo dõi trực tiếp danh sách sinh viên đã điểm danh trong phiên")
     @GetMapping({"/attendance-sessions/{sessionId}/live", "/attendance/sessions/{sessionId}/live"})
     public ResponseEntity<ApiResponse<LiveAttendanceSessionResponse>> getLiveSession(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID sessionId
     ) {
-        LiveAttendanceSessionResponse live = attendanceService.getLiveSession(sessionId);
+        UUID lecturerId = userDetails != null ? userDetails.getId() : null;
+        LiveAttendanceSessionResponse live = attendanceService.getLiveSession(sessionId, lecturerId);
         return ResponseEntity.ok(ApiResponse.success(live));
     }
 
@@ -49,9 +51,11 @@ public class AttendanceController {
     @Operation(summary = "Giảng viên chốt và đóng phiên điểm danh")
     @PutMapping({"/attendance-sessions/{sessionId}/close", "/attendance/sessions/{sessionId}/close"})
     public ResponseEntity<ApiResponse<LiveAttendanceSessionResponse>> closeSession(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID sessionId
     ) {
-        LiveAttendanceSessionResponse closed = attendanceService.closeSession(sessionId);
+        UUID lecturerId = userDetails != null ? userDetails.getId() : null;
+        LiveAttendanceSessionResponse closed = attendanceService.closeSession(sessionId, lecturerId);
         return ResponseEntity.ok(ApiResponse.success("Đã chốt phiên điểm danh", closed));
     }
 }

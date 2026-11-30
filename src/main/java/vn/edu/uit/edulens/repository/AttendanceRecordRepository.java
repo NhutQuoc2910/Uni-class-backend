@@ -1,11 +1,13 @@
 package vn.edu.uit.edulens.repository;
 
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import vn.edu.uit.edulens.entity.AttendanceRecord;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,6 +15,9 @@ import java.util.UUID;
 @Repository
 public interface AttendanceRecordRepository extends JpaRepository<AttendanceRecord, UUID> {
     List<AttendanceRecord> findBySessionId(UUID sessionId);
+
+    @EntityGraph(attributePaths = "student")
+    List<AttendanceRecord> findWithStudentBySessionId(UUID sessionId);
     List<AttendanceRecord> findByStudentId(UUID studentId);
     Optional<AttendanceRecord> findBySessionIdAndStudentId(UUID sessionId, UUID studentId);
     Optional<AttendanceRecord> findBySessionIdAndDeviceId(UUID sessionId, String deviceId);
@@ -53,8 +58,23 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
             """)
     long countPresentMembersInSession(@Param("sessionId") UUID sessionId);
 
+    @Query("""
+            select r.session.id as sessionId, count(r.id) as presentCount
+            from AttendanceRecord r
+            join ClassMember m on m.courseClass.id = r.session.courseClass.id and m.student.id = r.student.id
+            where r.session.id in :sessionIds
+              and r.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT
+            group by r.session.id
+            """)
+    List<SessionPresentCount> countPresentMembersBySessionIds(@Param("sessionIds") Collection<UUID> sessionIds);
+
     interface PresentSessionStudent {
         UUID getSessionId();
         UUID getStudentId();
+    }
+
+    interface SessionPresentCount {
+        UUID getSessionId();
+        long getPresentCount();
     }
 }

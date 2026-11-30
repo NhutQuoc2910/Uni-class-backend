@@ -74,16 +74,20 @@ class AdminClassArchivePostgresIT {
 
     @Test
     void openAndArchiveCannotLeaveArchivedClassWithNewOpenSession() throws Exception {
-        UUID opensFirst = newCourse().getId();
-        UUID archivesFirst = newCourse().getId();
+        CourseClass opensCourse = newCourse();
+        CourseClass archivesCourse = newCourse();
+        UUID opensFirst = opensCourse.getId();
+        UUID opensLecturer = opensCourse.getLecturer().getId();
+        UUID archivesFirst = archivesCourse.getId();
+        UUID archivesLecturer = archivesCourse.getLecturer().getId();
 
-        assertThat(runConcurrently(() -> attendance.openSession(opensFirst, null),
+        assertThat(runConcurrently(() -> attendance.openSession(opensFirst, null, opensLecturer),
                 () -> archive.archive(opensFirst))).isEqualTo(ErrorCode.ATTENDANCE_SESSION_OPEN);
         assertThat(classes.findById(opensFirst).orElseThrow().getStatus()).isEqualTo(ClassStatus.ACTIVE);
         assertThat(sessions.countByCourseClassIdAndStatus(opensFirst, SessionStatus.OPEN)).isEqualTo(1);
 
         assertThat(runConcurrently(() -> archive.archive(archivesFirst),
-                () -> attendance.openSession(archivesFirst, null))).isEqualTo(ErrorCode.CLASS_ARCHIVED);
+                () -> attendance.openSession(archivesFirst, null, archivesLecturer))).isEqualTo(ErrorCode.CLASS_ARCHIVED);
         assertThat(classes.findById(archivesFirst).orElseThrow().getStatus()).isEqualTo(ClassStatus.ARCHIVED);
         assertThat(sessions.countByCourseClassIdAndStatus(archivesFirst, SessionStatus.OPEN)).isZero();
     }
@@ -131,7 +135,7 @@ class AdminClassArchivePostgresIT {
         assertThat(enrolledStats.getEnrolledCount()).isEqualTo(1L);
         assertThat(enrolledStats.getOnTimeCount()).isGreaterThanOrEqualTo(0L);
 
-        attendance.closeSession(open.getId());
+        attendance.closeSession(open.getId(), course.getLecturer().getId());
         archive.archive(course.getId());
         archive.archive(course.getId());
         assertThat(records.findBySessionId(first.getId())).hasSize(3);
@@ -180,14 +184,14 @@ class AdminClassArchivePostgresIT {
 
         archive.archive(course.getId());
         assertThrows(AppException.class, () -> classService.joinClass(newcomer.getId(), course.getInviteCode()));
-        assertThrows(AppException.class, () -> attendance.openSession(course.getId(), null));
+        assertThrows(AppException.class, () -> attendance.openSession(course.getId(), null, course.getLecturer().getId()));
 
         var restored = archive.restore(course.getId());
         assertThat(restored.status()).isEqualTo(ClassStatus.ACTIVE);
         assertThat(archive.restore(course.getId()).status()).isEqualTo(ClassStatus.ACTIVE);
 
         classService.joinClass(newcomer.getId(), course.getInviteCode());
-        var live = attendance.openSession(course.getId(), null);
+        var live = attendance.openSession(course.getId(), null, course.getLecturer().getId());
         assertThat(live.getSessionId()).isNotNull();
 
         var detail = queries.getClassDetail(course.getId());

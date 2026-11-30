@@ -1,0 +1,75 @@
+package vn.edu.uit.edulens.controller;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import vn.edu.uit.edulens.dto.response.ApiResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminAttendanceSessionDetailResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminAttendanceSessionItem;
+import vn.edu.uit.edulens.dto.response.admin.AdminAttendanceSummaryResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminSemesterPageResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminStudentAbsenceAlertItem;
+import vn.edu.uit.edulens.dto.response.admin.LowAttendanceClassSummary;
+import vn.edu.uit.edulens.entity.enums.SessionStatus;
+import vn.edu.uit.edulens.service.AdminAttendanceService;
+
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/admin/attendance")
+@RequiredArgsConstructor
+public class AdminQrAttendanceController {
+
+    private final AdminAttendanceService attendanceService;
+
+    @GetMapping("/summary")
+    public ApiResponse<AdminAttendanceSummaryResponse> summary(@RequestParam(required = false) String semester) {
+        return ApiResponse.success(attendanceService.getSummary(semester));
+    }
+
+    @GetMapping("/sessions")
+    public ApiResponse<AdminSemesterPageResponse<AdminAttendanceSessionItem>> sessions(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID classId,
+            @RequestParam(required = false) SessionStatus status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ApiResponse.success(attendanceService.listSessions(q, semester, classId, status, page, size));
+    }
+
+    @GetMapping("/sessions/{id}")
+    public ApiResponse<AdminAttendanceSessionDetailResponse> sessionDetail(@PathVariable UUID id) {
+        return ApiResponse.success(attendanceService.getSessionDetail(id));
+    }
+
+    @PutMapping("/sessions/{id}/close")
+    public ApiResponse<AdminAttendanceSessionItem> closeSession(@PathVariable UUID id) {
+        return ApiResponse.success("Đã đóng phiên điểm danh", attendanceService.closeSession(id));
+    }
+
+    @GetMapping("/alerts/classes")
+    public ApiResponse<AdminSemesterPageResponse<LowAttendanceClassSummary>> classAlerts(
+            @RequestParam(required = false) String semester,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ApiResponse.success(attendanceService.listLowAttendanceClasses(semester, page, size));
+    }
+
+    @GetMapping("/alerts/students")
+    public ApiResponse<AdminSemesterPageResponse<AdminStudentAbsenceAlertItem>> studentAlerts(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID classId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ApiResponse.success(attendanceService.listHighAbsenceStudents(q, semester, classId, page, size));
+    }
+}

@@ -38,6 +38,7 @@ import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
+import vn.edu.uit.edulens.entity.enums.UserStatus;
 import vn.edu.uit.edulens.repository.AttendanceRecordRepository;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.AssignmentRepository;
@@ -45,6 +46,7 @@ import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.MaterialRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
+import vn.edu.uit.edulens.security.CustomUserDetails;
 import vn.edu.uit.edulens.security.CustomUserDetailsService;
 import vn.edu.uit.edulens.security.JwtTokenProvider;
 import vn.edu.uit.edulens.security.WebSocketAuthChannelInterceptor;
@@ -72,13 +74,31 @@ public class RealtimeAndNotificationIntegrationTest {
         @Mock
         private CustomUserDetailsService userDetailsService;
         @Mock
+        private AttendanceSessionRepository attendanceSessionRepository;
+        @Mock
         private MessageChannel channel;
+
+        private CustomUserDetails principalFor(Role role, UUID id) {
+            return new CustomUserDetails(User.builder()
+                    .id(id)
+                    .email(role.name().toLowerCase() + "@uniclass.app")
+                    .passwordHash("hash")
+                    .fullName(role.name())
+                    .role(role)
+                    .status(UserStatus.ACTIVE)
+                    .build());
+        }
+
+        private Authentication authFor(CustomUserDetails details) {
+            return new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                    details, null, details.getAuthorities());
+        }
 
         @Test
         @DisplayName("WebSocketConfig registers /ws endpoints and message brokers correctly")
         void testWebSocketConfigRegistration() {
             WebSocketAuthChannelInterceptor interceptor =
-                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService);
+                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService, attendanceSessionRepository);
             WebSocketConfig config = new WebSocketConfig(interceptor);
 
             StompEndpointRegistry endpointRegistry = mock(StompEndpointRegistry.class);
@@ -103,7 +123,7 @@ public class RealtimeAndNotificationIntegrationTest {
         @DisplayName("WebSocketAuthChannelInterceptor authenticates valid JWT on CONNECT")
         void testInterceptorValidJwt() {
             WebSocketAuthChannelInterceptor authInterceptor =
-                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService);
+                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService, attendanceSessionRepository);
 
             UUID userId = UUID.randomUUID();
             String token = "valid-token-xyz";
@@ -135,7 +155,7 @@ public class RealtimeAndNotificationIntegrationTest {
         @DisplayName("WebSocketAuthChannelInterceptor rejects CONNECT without Authorization header")
         void testInterceptorMissingAuthHeader() {
             WebSocketAuthChannelInterceptor authInterceptor =
-                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService);
+                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService, attendanceSessionRepository);
 
             StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
             Message<?> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
@@ -147,7 +167,7 @@ public class RealtimeAndNotificationIntegrationTest {
         @DisplayName("WebSocketAuthChannelInterceptor rejects CONNECT with invalid JWT")
         void testInterceptorInvalidJwt() {
             WebSocketAuthChannelInterceptor authInterceptor =
-                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService);
+                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService, attendanceSessionRepository);
 
             when(jwtTokenProvider.validateToken("bad-token")).thenReturn(false);
 
@@ -162,29 +182,94 @@ public class RealtimeAndNotificationIntegrationTest {
         @DisplayName("WebSocketAuthChannelInterceptor rejects unauthenticated SUBSCRIBE")
         void testInterceptorRejectsUnauthenticatedSubscribe() {
             WebSocketAuthChannelInterceptor authInterceptor =
-                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService);
+                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService, attendanceSessionRepository);
 
             StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
-            accessor.setDestination("/topic/attendance-sessions/123/live");
+            accessor.setDestination("/topic/attendance-sessions/" + UUID.randomUUID() + "/live");
             Message<?> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
             assertThrows(AccessDeniedException.class, () -> authInterceptor.preSend(message, channel));
         }
 
         @Test
-        @DisplayName("WebSocketAuthChannelInterceptor allows authenticated SUBSCRIBE")
-        void testInterceptorAllowsAuthenticatedSubscribe() {
+        @DisplayName("WebSocketAuthChannelInterceptor allows owning lecturer and admin SUBSCRIBE, rejects student and non-owner")
+        void testInterceptorAllowsAuthenticatedSubscribeByOwnership() {
             WebSocketAuthChannelInterceptor authInterceptor =
-                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService);
+                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService, attendanceSessionRepository);
 
-            Authentication auth = mock(Authentication.class);
-            StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            UUID sessionUuid = UUID.randomUUID();
+            UUID ownerLecturerId = UUID.randomUUID();
+            UUID otherLecturerId = UUID.randomUUID();
+            String topic = "/topic/attendance-sessions/" + sessionUuid + "/live";
+
+            when(attendanceSessionRepository.existsByIdAndCourseClassLecturerId(sessionUuid, ownerLecturerId))
+                    .thenReturn(true);
+            when(attendanceSessionRepository.existsByIdAndCourseClassLecturerId(sessionUuid, otherLecturerId))
+                    .thenReturn(false);
+
+            // Owning lecturer -> allowed
+            StompHeaderAccessor ownerSub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            ownerSub.setUser(authFor(principalFor(Role.ROLE_LECTURER, ownerLecturerId)));
+            ownerSub.setDestination(topic);
+            assertNotNull(authInterceptor.preSend(MessageBuilder.createMessage(new byte[0], ownerSub.getMessageHeaders()), channel));
+
+            // Admin -> allowed
+            StompHeaderAccessor adminSub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            adminSub.setUser(authFor(principalFor(Role.ROLE_ADMIN, UUID.randomUUID())));
+            adminSub.setDestination(topic);
+            assertNotNull(authInterceptor.preSend(MessageBuilder.createMessage(new byte[0], adminSub.getMessageHeaders()), channel));
+
+            // Non-owner lecturer -> rejected
+            StompHeaderAccessor otherSub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            otherSub.setUser(authFor(principalFor(Role.ROLE_LECTURER, otherLecturerId)));
+            otherSub.setDestination(topic);
+            assertThrows(AccessDeniedException.class, () -> authInterceptor.preSend(
+                    MessageBuilder.createMessage(new byte[0], otherSub.getMessageHeaders()), channel));
+
+            // Student -> rejected
+            StompHeaderAccessor studentSub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            studentSub.setUser(authFor(principalFor(Role.ROLE_STUDENT, UUID.randomUUID())));
+            studentSub.setDestination(topic);
+            assertThrows(AccessDeniedException.class, () -> authInterceptor.preSend(
+                    MessageBuilder.createMessage(new byte[0], studentSub.getMessageHeaders()), channel));
+
+            // Invalid UUID -> rejected
+            StompHeaderAccessor invalidSub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            invalidSub.setUser(authFor(principalFor(Role.ROLE_ADMIN, UUID.randomUUID())));
+            invalidSub.setDestination("/topic/attendance-sessions/not-a-uuid/live");
+            assertThrows(AccessDeniedException.class, () -> authInterceptor.preSend(
+                    MessageBuilder.createMessage(new byte[0], invalidSub.getMessageHeaders()), channel));
+        }
+
+        @Test
+        @DisplayName("WebSocketAuthChannelInterceptor rejects wildcard SUBSCRIBE patterns on /topic")
+        void testInterceptorRejectsWildcardSubscribe() {
+            WebSocketAuthChannelInterceptor authInterceptor =
+                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService, attendanceSessionRepository);
+
+            Authentication auth = authFor(principalFor(Role.ROLE_ADMIN, UUID.randomUUID()));
+            for (String wildcard : List.of("/topic/**", "/topic/attendance-sessions/*/live", "/topic/attendance-sessions/**")) {
+                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+                accessor.setUser(auth);
+                accessor.setDestination(wildcard);
+                Message<?> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+                assertThrows(AccessDeniedException.class, () -> authInterceptor.preSend(message, channel));
+            }
+        }
+
+        @Test
+        @DisplayName("WebSocketAuthChannelInterceptor rejects client SEND to /topic destinations")
+        void testInterceptorRejectsClientSendToTopic() {
+            WebSocketAuthChannelInterceptor authInterceptor =
+                    new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService, attendanceSessionRepository);
+
+            Authentication auth = authFor(principalFor(Role.ROLE_LECTURER, UUID.randomUUID()));
+            StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
             accessor.setUser(auth);
-            accessor.setDestination("/topic/attendance-sessions/123/live");
+            accessor.setDestination("/topic/attendance-sessions/" + UUID.randomUUID() + "/live");
             Message<?> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
-            Message<?> result = authInterceptor.preSend(message, channel);
-            assertNotNull(result);
+            assertThrows(AccessDeniedException.class, () -> authInterceptor.preSend(message, channel));
         }
     }
 
@@ -211,6 +296,7 @@ public class RealtimeAndNotificationIntegrationTest {
         private AttendanceService attendanceService;
 
         private UUID studentId;
+        private UUID lecturerId;
         private UUID classId;
         private UUID sessionId;
         private CourseClass courseClass;
@@ -220,6 +306,7 @@ public class RealtimeAndNotificationIntegrationTest {
         @BeforeEach
         void setUp() {
             studentId = UUID.randomUUID();
+            lecturerId = UUID.randomUUID();
             classId = UUID.randomUUID();
             sessionId = UUID.randomUUID();
 
@@ -230,10 +317,17 @@ public class RealtimeAndNotificationIntegrationTest {
                     .fcmToken("fcm-student-token")
                     .build();
 
+            User ownerLecturer = User.builder()
+                    .id(lecturerId)
+                    .fullName("TS. Khoa")
+                    .role(Role.ROLE_LECTURER)
+                    .build();
+
             courseClass = CourseClass.builder()
                     .id(classId)
                     .name("Hệ điều hành")
                     .code("IT007.M11")
+                    .lecturer(ownerLecturer)
                     .status(ClassStatus.ACTIVE)
                     .build();
 
@@ -266,7 +360,7 @@ public class RealtimeAndNotificationIntegrationTest {
                     .deviceId("DEVICE-UUID-1234")
                     .build();
 
-            when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+            when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(session));
             when(attendanceRecordRepository.findBySessionIdAndDeviceId(sessionId, "DEVICE-UUID-1234")).thenReturn(Optional.empty());
             when(attendanceRecordRepository.findBySessionIdAndStudentId(sessionId, studentId)).thenReturn(Optional.empty());
             when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
@@ -285,18 +379,36 @@ public class RealtimeAndNotificationIntegrationTest {
         @Test
         @DisplayName("closeSession broadcasts CLOSED status via WebSocket")
         void testCloseSessionBroadcastsClosedStatus() {
-            when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
-            when(attendanceSessionRepository.save(any(AttendanceSession.class))).thenAnswer(i -> i.getArgument(0));
+            when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(session));
+            when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(i -> i.getArgument(0));
             when(classMemberRepository.countByCourseClassId(classId)).thenReturn(30L);
             when(attendanceRecordRepository.findBySessionId(sessionId)).thenReturn(Collections.emptyList());
 
-            LiveAttendanceSessionResponse resp = attendanceService.closeSession(sessionId);
+            LiveAttendanceSessionResponse resp = attendanceService.closeSession(sessionId, lecturerId);
 
             assertEquals(SessionStatus.CLOSED.name(), resp.getStatus());
             verify(messagingTemplate).convertAndSend(
                     eq("/topic/attendance-sessions/" + sessionId + "/live"),
                     any(LiveAttendanceSessionResponse.class)
             );
+        }
+
+        @Test
+        @DisplayName("closeSession on already CLOSED session preserves closedAt and skips duplicate STOMP broadcast")
+        void testCloseSessionAlreadyClosedPreservesClosedAtAndSkipsBroadcast() {
+            Instant originalClosedAt = Instant.parse("2026-11-30T10:00:00Z");
+            session.setStatus(SessionStatus.CLOSED);
+            session.setClosedAt(originalClosedAt);
+            when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(session));
+            when(classMemberRepository.countByCourseClassId(classId)).thenReturn(30L);
+            when(attendanceRecordRepository.findBySessionId(sessionId)).thenReturn(Collections.emptyList());
+
+            LiveAttendanceSessionResponse resp = attendanceService.closeSession(sessionId, lecturerId);
+
+            assertEquals(SessionStatus.CLOSED.name(), resp.getStatus());
+            assertEquals(originalClosedAt, session.getClosedAt());
+            verify(attendanceSessionRepository, never()).saveAndFlush(any());
+            verifyNoInteractions(messagingTemplate);
         }
 
         @Test
@@ -310,10 +422,11 @@ public class RealtimeAndNotificationIntegrationTest {
                     .build();
 
             when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
-            when(attendanceSessionRepository.findFirstByCourseClassIdAndStatus(classId, SessionStatus.OPEN)).thenReturn(Optional.empty());
+            when(attendanceSessionRepository.findForUpdateByCourseClassIdAndStatusOrderByCreatedAtDesc(classId, SessionStatus.OPEN))
+                    .thenReturn(List.of());
             when(attendanceSessionRepository.save(any(AttendanceSession.class))).thenAnswer(i -> i.getArgument(0));
 
-            attendanceService.openSession(classId, request);
+            attendanceService.openSession(classId, request, lecturerId);
 
             ArgumentCaptor<Map<String, String>> dataCaptor = ArgumentCaptor.forClass(Map.class);
             verify(firebaseService).notifyClassStudents(

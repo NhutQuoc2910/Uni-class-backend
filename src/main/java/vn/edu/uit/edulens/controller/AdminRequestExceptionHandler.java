@@ -11,7 +11,12 @@ import vn.edu.uit.edulens.dto.response.ApiResponse;
 import vn.edu.uit.edulens.exception.ErrorCode;
 
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(assignableTypes = {AdminUserController.class, AdminClassController.class, AdminAttendanceController.class})
+@RestControllerAdvice(assignableTypes = {
+        AdminUserController.class,
+        AdminClassController.class,
+        AdminAttendanceController.class,
+        AdminQrAttendanceController.class
+})
 class AdminRequestExceptionHandler {
 
     @ExceptionHandler({MethodArgumentTypeMismatchException.class, HttpMessageNotReadableException.class})

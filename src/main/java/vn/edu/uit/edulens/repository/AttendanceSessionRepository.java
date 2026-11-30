@@ -1,7 +1,12 @@
 package vn.edu.uit.edulens.repository;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import java.time.Instant;
@@ -16,11 +21,35 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface AttendanceSessionRepository extends JpaRepository<AttendanceSession, UUID> {
+public interface AttendanceSessionRepository extends JpaRepository<AttendanceSession, UUID>, JpaSpecificationExecutor<AttendanceSession> {
+    @Override
+    @EntityGraph(attributePaths = {"courseClass", "courseClass.lecturer"})
+    Page<AttendanceSession> findAll(Specification<AttendanceSession> specification, Pageable pageable);
+
+    long countByCourseClassIdInAndStatusAndCreatedAtLessThanEqual(
+            Collection<UUID> classIds,
+            SessionStatus status,
+            Instant cutoff
+    );
     List<AttendanceSession> findByCourseClassIdOrderByCreatedAtDesc(UUID classId);
     Optional<AttendanceSession> findFirstByCourseClassIdAndStatus(UUID classId, SessionStatus status);
     Optional<AttendanceSession> findFirstByStatusOrderByCreatedAtDesc(SessionStatus status);
     boolean existsByCourseClassIdAndStatus(UUID classId, SessionStatus status);
+    boolean existsByIdAndCourseClassLecturerId(UUID id, UUID lecturerId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from AttendanceSession s where s.id = :id")
+    Optional<AttendanceSession> findForUpdateById(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from AttendanceSession s where s.courseClass.id = :classId and s.status = :status order by s.createdAt desc")
+    List<AttendanceSession> findForUpdateByCourseClassIdAndStatusOrderByCreatedAtDesc(
+            @Param("classId") UUID classId,
+            @Param("status") SessionStatus status
+    );
+
+    @EntityGraph(attributePaths = {"courseClass", "courseClass.lecturer"})
+    Optional<AttendanceSession> findWithClassAndLecturerById(UUID id);
     long countByCourseClassIdAndStatus(UUID classId, SessionStatus status);
     long countByCourseClassIdInAndStatus(Collection<UUID> classIds, SessionStatus status);
 

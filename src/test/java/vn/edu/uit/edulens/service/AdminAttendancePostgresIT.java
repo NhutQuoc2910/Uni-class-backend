@@ -1,0 +1,351 @@
+package vn.edu.uit.edulens.service;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
+import vn.edu.uit.edulens.dto.request.AttendanceCheckInRequest;
+import vn.edu.uit.edulens.dto.request.OpenQrSessionRequest;
+import vn.edu.uit.edulens.dto.response.LiveAttendanceSessionResponse;
+import vn.edu.uit.edulens.entity.AttendanceRecord;
+import vn.edu.uit.edulens.entity.AttendanceSession;
+import vn.edu.uit.edulens.entity.ClassMember;
+import vn.edu.uit.edulens.entity.CourseClass;
+import vn.edu.uit.edulens.entity.User;
+import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
+import vn.edu.uit.edulens.entity.enums.ClassStatus;
+import vn.edu.uit.edulens.entity.enums.Role;
+import vn.edu.uit.edulens.entity.enums.SessionStatus;
+import vn.edu.uit.edulens.exception.AppException;
+import vn.edu.uit.edulens.exception.ErrorCode;
+import vn.edu.uit.edulens.repository.AttendanceRecordRepository;
+import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
+import vn.edu.uit.edulens.repository.ClassMemberRepository;
+import vn.edu.uit.edulens.repository.CourseClassRepository;
+import vn.edu.uit.edulens.repository.UserRepository;
+
+import java.time.Instant;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+
+@SpringBootTest(properties = {
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "firebase.config-path=disabled-for-admin-postgres-tests.json",
+        "app.demo.seed-enabled=false"
+})
+class AdminAttendancePostgresIT {
+
+    @DynamicPropertySource
+    static void useDisposableDatabase(DynamicPropertyRegistry registry) {
+        String url = System.getenv("ADMIN_TEST_DB_URL");
+        if (url == null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/uniclass_admin_test")) {
+            throw new IllegalStateException("Use the disposable localhost database uniclass_admin_test");
+        }
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> System.getenv("ADMIN_TEST_DB_USERNAME"));
+        registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));
+    }
+
+    @Autowired private TransactionTemplate transactions;
+    @Autowired private AdminAttendanceService adminAttendance;
+    @Autowired private AdminClassArchiveService archive;
+    @Autowired private AttendanceService attendance;
+    @Autowired private CourseClassRepository classes;
+    @Autowired private AttendanceSessionRepository sessions;
+    @Autowired private AttendanceRecordRepository records;
+    @Autowired private ClassMemberRepository members;
+    @Autowired private UserRepository users;
+
+    @MockBean private SimpMessagingTemplate messagingTemplate;
+
+    @BeforeEach
+    void resetMocks() {
+        clearInvocations(messagingTemplate);
+    }
+
+    @Test
+    void concurrentAdminAndLecturerClosePreservesOriginalClosedAtAndEmitsOneStompAfterCommitInBothOrders() throws Exception {
+        // Order A: Admin locks & closes first, Lecturer runs concurrently and waits for lock
+        CourseClass c1 = newCourse();
+        AttendanceSession s1 = openSession(c1, "AA:BB:CC:11:22:33", 10.87, 106.80, 45.0);
+        UUID lecturer1 = c1.getLecturer().getId();
+
+        var secondCloseA = runLockedPair(
+                () -> {
+                    var res = adminAttendance.closeSession(s1.getId());
+                    verifyNoInteractions(messagingTemplate); // Not broadcast before commit!
+                    return res;
+                },
+                () -> attendance.closeSession(s1.getId(), lecturer1)
+        );
+
+        AttendanceSession persisted1 = sessions.findById(s1.getId()).orElseThrow();
+        assertThat(persisted1.getStatus()).isEqualTo(SessionStatus.CLOSED);
+        assertThat(persisted1.getClosedAt()).isNotNull();
+        assertThat(secondCloseA.getStatus()).isEqualTo("CLOSED");
+        verify(messagingTemplate, times(1)).convertAndSend(
+                eq("/topic/attendance-sessions/" + s1.getId() + "/live"),
+                any(LiveAttendanceSessionResponse.class));
+
+        clearInvocations(messagingTemplate);
+
+        // Order B: Lecturer locks & closes first, Admin runs concurrently and waits for lock
+        CourseClass c2 = newCourse();
+        AttendanceSession s2 = openSession(c2, "AA:BB:CC:11:22:44", 10.87, 106.80, 45.0);
+        UUID lecturer2 = c2.getLecturer().getId();
+
+        var secondCloseB = runLockedPair(
+                () -> {
+                    var res = attendance.closeSession(s2.getId(), lecturer2);
+                    verifyNoInteractions(messagingTemplate); // Not broadcast before commit!
+                    return res;
+                },
+                () -> adminAttendance.closeSession(s2.getId())
+        );
+
+        AttendanceSession persisted2 = sessions.findById(s2.getId()).orElseThrow();
+        assertThat(persisted2.getStatus()).isEqualTo(SessionStatus.CLOSED);
+        assertThat(secondCloseB.closedAt()).isEqualTo(persisted2.getClosedAt());
+        verify(messagingTemplate, times(1)).convertAndSend(
+                eq("/topic/attendance-sessions/" + s2.getId() + "/live"),
+                any(LiveAttendanceSessionResponse.class));
+    }
+
+    @Test
+    void concurrentCloseAndOpenSessionNeverMutatesClosedSessionInBothOrders() throws Exception {
+        // Order A: Admin locks & closes existing OPEN session while Lecturer calls openSession with new config
+        CourseClass c1 = newCourse();
+        UUID lecturer1 = c1.getLecturer().getId();
+        AttendanceSession original = openSession(c1, "11:22:33:44:55:66", 10.1000, 106.1000, 30.0);
+        OpenQrSessionRequest newConfig = OpenQrSessionRequest.builder()
+                .wifiBssid("99:88:77:66:55:44").latitude(10.9900).longitude(106.9900).radiusMeters(80.0).build();
+
+        LiveAttendanceSessionResponse reopened = runLockedPair(
+                () -> adminAttendance.closeSession(original.getId()),
+                () -> attendance.openSession(c1.getId(), newConfig, lecturer1)
+        );
+
+        AttendanceSession persistedOriginal = sessions.findById(original.getId()).orElseThrow();
+        assertThat(persistedOriginal.getStatus()).isEqualTo(SessionStatus.CLOSED);
+        assertThat(persistedOriginal.getClosedAt()).isNotNull();
+        assertThat(persistedOriginal.getWifiBssid()).isEqualTo("11:22:33:44:55:66");
+        assertThat(persistedOriginal.getLatitude()).isEqualTo(10.1000);
+        assertThat(persistedOriginal.getLongitude()).isEqualTo(106.1000);
+        assertThat(persistedOriginal.getRadiusMeters()).isEqualTo(30.0);
+
+        assertThat(reopened.getSessionId()).isNotEqualTo(original.getId());
+        assertThat(reopened.getStatus()).isEqualTo("OPEN");
+        assertThat(reopened.getWifiBssid()).isEqualTo("99:88:77:66:55:44");
+
+        // Order B: Lecturer locks CourseClass -> AttendanceSession to update config first, then Admin closes cleanly
+        CourseClass c2 = newCourse();
+        UUID lecturer2 = c2.getLecturer().getId();
+        AttendanceSession s2 = openSession(c2, "00:00:00:00:00:01", 10.2000, 106.2000, 25.0);
+        OpenQrSessionRequest updatedConfig = OpenQrSessionRequest.builder()
+                .wifiBssid("22:33:44:55:66:77").latitude(10.5000).longitude(106.5000).radiusMeters(60.0).build();
+
+        var closedAfterUpdate = runLockedPair(
+                () -> attendance.openSession(c2.getId(), updatedConfig, lecturer2),
+                () -> adminAttendance.closeSession(s2.getId())
+        );
+
+        assertThat(closedAfterUpdate.sessionId()).isEqualTo(s2.getId());
+        assertThat(closedAfterUpdate.status()).isEqualTo(SessionStatus.CLOSED);
+        AttendanceSession persistedS2 = sessions.findById(s2.getId()).orElseThrow();
+        assertThat(persistedS2.getWifiBssid()).isEqualTo("22:33:44:55:66:77");
+        assertThat(persistedS2.getStatus()).isEqualTo(SessionStatus.CLOSED);
+    }
+
+    @Test
+    void concurrentAdminCloseAndStudentCheckInSerializeOnSessionRowInBothOrders() throws Exception {
+        // Order A: Admin locks & closes first -> concurrent checkIn fails QR_EXPIRED and inserts 0 records
+        CourseClass c1 = newCourse();
+        User st1 = newUser(Role.ROLE_STUDENT);
+        members.save(ClassMember.builder().courseClass(c1).student(st1).joinedAt(Instant.now().minusSeconds(60)).build());
+        AttendanceSession s1 = openSession(c1, "00:11:22:33:44:55", 10.8700, 106.8031, 50.0);
+        AttendanceCheckInRequest req1 = AttendanceCheckInRequest.builder()
+                .sessionId(s1.getId().toString()).wifiBssid("00:11:22:33:44:55")
+                .latitude(10.8700).longitude(106.8031).deviceId("DEV-A1").build();
+
+        ErrorCode checkInError = runLockedPair(
+                () -> adminAttendance.closeSession(s1.getId()),
+                () -> {
+                    try {
+                        attendance.checkIn(st1.getId(), req1);
+                        return null;
+                    } catch (AppException error) {
+                        return error.getErrorCode();
+                    }
+                }
+        );
+
+        assertThat(checkInError).isEqualTo(ErrorCode.QR_EXPIRED);
+        assertThat(records.findBySessionId(s1.getId())).isEmpty();
+
+        // Order B: checkIn locks session first & commits record before Admin closes -> close reflects the check-in
+        CourseClass c2 = newCourse();
+        User st2 = newUser(Role.ROLE_STUDENT);
+        Instant joinedAt = Instant.now().minusSeconds(60);
+        members.save(ClassMember.builder().courseClass(c2).student(st2).joinedAt(joinedAt).build());
+        AttendanceSession s2 = openSession(c2, "00:11:22:33:44:55", 10.8700, 106.8031, 50.0);
+        AttendanceCheckInRequest req2 = AttendanceCheckInRequest.builder()
+                .sessionId(s2.getId().toString()).wifiBssid("00:11:22:33:44:55")
+                .latitude(10.8700).longitude(106.8031).deviceId("DEV-B1").build();
+
+        var closedItem = runLockedPair(
+                () -> attendance.checkIn(st2.getId(), req2),
+                () -> adminAttendance.closeSession(s2.getId())
+        );
+
+        assertThat(closedItem.status()).isEqualTo(SessionStatus.CLOSED);
+        assertThat(closedItem.presentCount()).isEqualTo(1L);
+        assertThat(closedItem.expectedCount()).isEqualTo(1L);
+    }
+
+    @Test
+    void closingOpenSessionUnblocksArchiveAndStudentAlertsQueryWorksOnPostgres() {
+        CourseClass course = newCourse();
+        Instant base = Instant.parse("2026-11-01T08:00:00Z");
+        User exact20 = newUser(Role.ROLE_STUDENT);
+        User warningOver20 = newUser(Role.ROLE_STUDENT);
+        User droppedStudent = newUser(Role.ROLE_STUDENT);
+
+        members.save(ClassMember.builder().courseClass(course).student(exact20).joinedAt(base.minusSeconds(60)).build());
+        members.save(ClassMember.builder().courseClass(course).student(warningOver20).joinedAt(base.minusSeconds(60)).build());
+        ClassMember droppedMember = members.save(
+                ClassMember.builder().courseClass(course).student(droppedStudent).joinedAt(base.minusSeconds(60)).build());
+
+        // 5 closed sessions: exact20 attends 4 (20.00% absent -> safe); warningOver20 attends 3 (40.00% absent -> alert)
+        for (int i = 0; i < 5; i++) {
+            AttendanceSession closed = sessions.save(AttendanceSession.builder()
+                    .courseClass(course).status(SessionStatus.CLOSED)
+                    .createdAt(base.plusSeconds(i * 3600L)).closedAt(base.plusSeconds(i * 3600L + 600)).build());
+            if (i < 4) {
+                presentRecord(closed, exact20, "D1-" + i);
+            }
+            if (i < 3) {
+                presentRecord(closed, warningOver20, "D2-" + i);
+            }
+        }
+
+        // 1 OPEN session: droppedStudent scans then leaves class
+        AttendanceSession open = openSession(course, "00:11:22:33:44:55", 10.87, 106.8031, 50.0);
+        presentRecord(open, droppedStudent, "DROP-1");
+        presentRecord(open, exact20, "EXACT-OPEN");
+        members.delete(droppedMember);
+
+        var sessionPage = adminAttendance.listSessions(course.getCode(), course.getSemester(), course.getId(), SessionStatus.OPEN, 0, 20);
+        assertThat(sessionPage.items()).hasSize(1);
+        assertThat(sessionPage.items().get(0).presentCount()).isEqualTo(1L);
+        assertThat(sessionPage.items().get(0).expectedCount()).isEqualTo(2L);
+        assertThat(sessionPage.items().get(0).attendanceRate()).isEqualTo(50.0);
+
+        var studentAlerts = adminAttendance.listHighAbsenceStudents(null, course.getSemester(), course.getId(), 0, 20);
+        assertThat(studentAlerts.items()).hasSize(1);
+        assertThat(studentAlerts.items().get(0).studentId()).isEqualTo(warningOver20.getId());
+        assertThat(studentAlerts.items().get(0).absentCount()).isEqualTo(2L);
+        assertThat(studentAlerts.items().get(0).eligibleSessionCount()).isEqualTo(5L);
+
+        assertThat(sessions.existsByIdAndCourseClassLecturerId(open.getId(), course.getLecturer().getId())).isTrue();
+        assertThat(sessions.existsByIdAndCourseClassLecturerId(open.getId(), exact20.getId())).isFalse();
+
+        // Closing the open session unblocks archive
+        assertThrows(AppException.class, () -> archive.archive(course.getId()));
+        adminAttendance.closeSession(open.getId());
+        assertThat(archive.archive(course.getId()).status()).isEqualTo(ClassStatus.ARCHIVED);
+    }
+
+    private <T> T runLockedPair(Callable<?> firstInTx, Callable<T> secondConcurrent) throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<T> secondFuture = transactions.execute(status -> {
+                try {
+                    firstInTx.call();
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+                CountDownLatch started = new CountDownLatch(1);
+                Future<T> attempt = executor.submit(() -> {
+                    started.countDown();
+                    return secondConcurrent.call();
+                });
+                try {
+                    assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                }
+                assertThrows(TimeoutException.class, () -> attempt.get(300, TimeUnit.MILLISECONDS));
+                return attempt;
+            });
+            return secondFuture.get(10, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private CourseClass newCourse() {
+        String unique = UUID.randomUUID().toString();
+        User lecturer = newUser(Role.ROLE_LECTURER);
+        return classes.save(CourseClass.builder()
+                .name("Lớp QR Test")
+                .code("QR-" + unique.substring(0, 8))
+                .semester("HK_QR")
+                .inviteCode(unique.substring(0, 12).toUpperCase(Locale.ROOT))
+                .lecturer(lecturer)
+                .status(ClassStatus.ACTIVE)
+                .build());
+    }
+
+    private User newUser(Role role) {
+        return users.save(User.builder()
+                .fullName("Người dùng " + UUID.randomUUID().toString().substring(0, 6))
+                .email(UUID.randomUUID() + "@uniclass.app")
+                .passwordHash("disposable-test-fixture")
+                .role(role)
+                .build());
+    }
+
+    private AttendanceSession openSession(CourseClass course, String bssid, double lat, double lon, double radius) {
+        return sessions.save(AttendanceSession.builder()
+                .courseClass(course)
+                .wifiBssid(bssid)
+                .latitude(lat)
+                .longitude(lon)
+                .radiusMeters(radius)
+                .status(SessionStatus.OPEN)
+                .createdAt(Instant.now().minusSeconds(30))
+                .build());
+    }
+
+    private void presentRecord(AttendanceSession session, User student, String deviceId) {
+        records.save(AttendanceRecord.builder()
+                .session(session)
+                .student(student)
+                .deviceId(deviceId)
+                .status(AttendanceStatus.PRESENT)
+                .scannedAt(Instant.now())
+                .build());
+    }
+}
