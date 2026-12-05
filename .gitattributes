@@ -1,1 +1,2 @@
 mvnw text eol=lf
+docker/postgres/*.sh text eol=lf
