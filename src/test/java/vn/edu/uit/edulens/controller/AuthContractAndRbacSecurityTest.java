@@ -216,7 +216,7 @@ public class AuthContractAndRbacSecurityTest {
         @Test
         @DisplayName("GET /api/v1/classes/{classId}/members - Student 403 Forbidden, Lecturer 200 OK")
         void testGetClassMembersRbac() throws Exception {
-            when(classService.getClassMembers(eq(classId))).thenReturn(Collections.emptyList());
+            when(classService.getClassMembers(eq(classId), eq(lecturerDetails.getId()))).thenReturn(Collections.emptyList());
 
             // Student -> 403
             mockMvc.perform(get("/api/v1/classes/{classId}/members", classId)
@@ -256,7 +256,7 @@ public class AuthContractAndRbacSecurityTest {
                     .fileType("pdf")
                     .build();
 
-            when(classService.createMaterial(eq(classId), any()))
+            when(classService.createMaterial(eq(classId), eq(lecturerDetails.getId()), any()))
                     .thenReturn(new ClassDetailResponse.MaterialItem(UUID.randomUUID(), req.getTitle(), req.getFileUrl(), req.getFileType(), "2026-10-31"));
 
             // Student -> 403
@@ -284,7 +284,7 @@ public class AuthContractAndRbacSecurityTest {
                     .deadline("2026-11-15T23:59:59")
                     .build();
 
-            when(assignmentService.createAssignment(eq(classId), any()))
+            when(assignmentService.createAssignment(eq(classId), eq(lecturerDetails.getId()), any()))
                     .thenReturn(new ClassDetailResponse.ClassAssignmentItem(assignmentId, req.getTitle(), "desc", req.getDeadline(), null, false, null, null));
 
             // Student -> 403
@@ -334,7 +334,7 @@ public class AuthContractAndRbacSecurityTest {
         @Test
         @DisplayName("GET /api/v1/classes/{classId}/statistics - Student 403 Forbidden, Lecturer 200 OK")
         void testGetClassStatisticsRbac() throws Exception {
-            when(classService.getClassStatistics(eq(classId)))
+            when(classService.getClassStatistics(eq(classId), eq(lecturerDetails.getId())))
                     .thenReturn(ClassStatisticsResponse.builder().classId(classId).enrolledCount(45).build());
 
             // Student -> 403
@@ -429,7 +429,7 @@ public class AuthContractAndRbacSecurityTest {
         @Test
         @DisplayName("GET /api/v1/assignments/{assignmentId}/submissions - Student 403 Forbidden, Lecturer 200 OK")
         void testGetAssignmentSubmissionsRbac() throws Exception {
-            when(assignmentService.getAssignmentSubmissions(eq(assignmentId)))
+            when(assignmentService.getAssignmentSubmissions(eq(assignmentId), eq(lecturerDetails.getId())))
                     .thenReturn(AssignmentSubmissionListResponse.builder().assignmentId(assignmentId).submissions(Collections.emptyList()).build());
 
             // Student -> 403
@@ -453,7 +453,7 @@ public class AuthContractAndRbacSecurityTest {
                     .feedback("Làm bài tốt")
                     .build();
 
-            when(assignmentService.gradeSubmission(eq(assignmentId), eq(studentId), any()))
+            when(assignmentService.gradeSubmission(eq(assignmentId), eq(studentId), eq(lecturerDetails.getId()), any()))
                     .thenReturn(AssignmentSubmissionListResponse.builder().assignmentId(assignmentId).submissions(Collections.emptyList()).build());
 
             // Student -> 403

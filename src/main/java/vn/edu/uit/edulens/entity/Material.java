@@ -26,7 +26,7 @@ public class Material {
     @Column(nullable = false)
     private String title;
 
-    @Column(name = "file_url", nullable = false)
+    @Column(name = "file_url", nullable = false, columnDefinition = "TEXT")
     private String fileUrl;
 
     @Column(name = "file_type", length = 50)

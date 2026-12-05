@@ -49,10 +49,8 @@ class LecturerFlowServiceTest {
     @Mock
     private AttendanceRecordRepository attendanceRecordRepository;
 
-    @InjectMocks
     private ClassService classService;
 
-    @InjectMocks
     private AssignmentService assignmentService;
 
     @InjectMocks
@@ -67,8 +65,17 @@ class LecturerFlowServiceTest {
     private User student2;
     private CourseClass activeClass;
 
+    @Mock
+    private FileAccessService fileAccess;
+
     @BeforeEach
     void setUp() {
+        ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
+        classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
+                materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
+                attendanceRecordRepository, null, classAccess, fileAccess);
+        assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
+                courseClassRepository, classMemberRepository, classAccess, fileAccess);
         lecturerId = UUID.randomUUID();
         classId = UUID.randomUUID();
         student1Id = UUID.randomUUID();
@@ -180,7 +187,7 @@ class LecturerFlowServiceTest {
         when(submissionRepository.findByAssignmentIdAndStudentId(a1.getId(), student1Id)).thenReturn(Optional.of(sub1));
         when(submissionRepository.findByAssignmentIdAndStudentId(a1.getId(), student2Id)).thenReturn(Optional.empty());
 
-        List<ClassMemberItemResponse> members = classService.getClassMembers(classId);
+        List<ClassMemberItemResponse> members = classService.getClassMembers(classId, lecturerId);
 
         assertEquals(2, members.size());
         ClassMemberItemResponse m1 = members.get(0);
@@ -198,7 +205,7 @@ class LecturerFlowServiceTest {
         assertNull(m2.getAverageScore());
 
         when(classMemberRepository.findByCourseClassIdAndStudentId(classId, student2Id)).thenReturn(Optional.of(cm2));
-        classService.removeClassMember(classId, student2Id);
+        classService.removeClassMember(classId, student2Id, lecturerId);
         verify(classMemberRepository, times(1)).delete(cm2);
     }
 
@@ -214,13 +221,13 @@ class LecturerFlowServiceTest {
                 .fileType("PDF")
                 .build();
 
-        ClassDetailResponse.MaterialItem item = classService.createMaterial(classId, req);
+        ClassDetailResponse.MaterialItem item = classService.createMaterial(classId, lecturerId, req);
         assertNotNull(item);
         assertEquals("Slide Chương 3 - Navigation", item.getTitle());
         assertEquals("PDF", item.getFileType());
 
         activeClass.setStatus(ClassStatus.ARCHIVED);
-        AppException ex = assertThrows(AppException.class, () -> classService.createMaterial(classId, req));
+        AppException ex = assertThrows(AppException.class, () -> classService.createMaterial(classId, lecturerId, req));
         assertEquals(ErrorCode.CLASS_ARCHIVED, ex.getErrorCode());
     }
 
@@ -248,7 +255,7 @@ class LecturerFlowServiceTest {
         when(submissionRepository.findByAssignmentIdAndStudentId(a1.getId(), student1Id)).thenReturn(Optional.of(sub1));
         when(submissionRepository.findByAssignmentIdAndStudentId(a1.getId(), student2Id)).thenReturn(Optional.of(sub2));
 
-        ClassStatisticsResponse stats = classService.getClassStatistics(classId);
+        ClassStatisticsResponse stats = classService.getClassStatistics(classId, lecturerId);
 
         assertEquals(2, stats.getEnrolledCount());
         assertEquals(50, stats.getAttendanceRate());
@@ -274,7 +281,7 @@ class LecturerFlowServiceTest {
                 .deadline("2026-11-15T23:59:00Z")
                 .build();
 
-        ClassDetailResponse.ClassAssignmentItem createdAssign = assignmentService.createAssignment(classId, createReq);
+        ClassDetailResponse.ClassAssignmentItem createdAssign = assignmentService.createAssignment(classId, lecturerId, createReq);
         assertNotNull(createdAssign);
         assertEquals("Bài tập 2: Thiết kế UI", createdAssign.getTitle());
 
@@ -303,7 +310,7 @@ class LecturerFlowServiceTest {
         when(submissionRepository.findByAssignmentId(assignmentId)).thenReturn(List.of(onTimeSub));
         when(submissionRepository.findByAssignmentIdAndStudentId(assignmentId, student2Id)).thenReturn(Optional.empty());
 
-        AssignmentSubmissionListResponse listBefore = assignmentService.getAssignmentSubmissions(assignmentId);
+        AssignmentSubmissionListResponse listBefore = assignmentService.getAssignmentSubmissions(assignmentId, lecturerId);
         assertEquals(2, listBefore.getTotalStudents());
         assertEquals(1, listBefore.getSubmittedCount());
         assertEquals(1, listBefore.getOnTimeCount());
@@ -320,7 +327,7 @@ class LecturerFlowServiceTest {
                 .publishAll(true)
                 .build();
 
-        AssignmentSubmissionListResponse listAfter = assignmentService.gradeSubmission(assignmentId, student1Id, gradeReq);
+        AssignmentSubmissionListResponse listAfter = assignmentService.gradeSubmission(assignmentId, student1Id, lecturerId, gradeReq);
         assertEquals(1, listAfter.getGradedCount());
         assertEquals(9.5, listAfter.getSubmissions().get(0).getScore());
         assertEquals("Thiết kế xuất sắc, đúng chuẩn Material 3", listAfter.getSubmissions().get(0).getFeedback());

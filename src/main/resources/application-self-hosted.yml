@@ -1,0 +1,17 @@
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 8
+      data-source-properties:
+        prepareThreshold: 5
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+jwt:
+  secret: ${JWT_SECRET}
+  otp-hmac-secret: ${OTP_HMAC_SECRET}
+
+app:
+  demo:
+    require-configured-passwords: true

@@ -6,10 +6,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class AdminUrlValidatorTest {
 
-    private final AdminUrlValidator validator = new AdminUrlValidator(
-            "https://demo.supabase.co",
-            "uniclass-files"
-    );
+    private final AdminUrlValidator validator = new AdminUrlValidator("https://api.uniclass.example");
+
+    @Test
+    void canonicalizesStorageUrlOnlyForTrustedOrigin() {
+        String path = "/api/v1/storage/files/materials/slide-01.pdf";
+        assertThat(validator.inspect("https://api.uniclass.example" + path))
+                .isEqualTo(new AdminUrlValidator.UrlInspection(path, false));
+        String untrusted = "https://api.uniclass.example:8443" + path;
+        assertThat(validator.inspect(untrusted))
+                .isEqualTo(new AdminUrlValidator.UrlInspection(untrusted, true));
+    }
 
     @Test
     void acceptsValidInternalStorageFileAsTrusted() {
@@ -21,14 +28,14 @@ class AdminUrlValidatorTest {
     }
 
     @Test
-    void acceptsConfiguredSupabasePublicFileAsTrusted() {
+    void preservesSupabaseLinksAsExternal() {
         String supabaseUrl = "https://demo.supabase.co/storage/v1/object/public/uniclass-files/assignments/de-thi.pdf";
 
         AdminUrlValidator.UrlInspection result = validator.inspect(supabaseUrl);
 
         assertThat(result).isNotNull();
         assertThat(result.safeUrl()).isEqualTo(supabaseUrl);
-        assertThat(result.externalLink()).isFalse();
+        assertThat(result.externalLink()).isTrue();
     }
 
     @Test

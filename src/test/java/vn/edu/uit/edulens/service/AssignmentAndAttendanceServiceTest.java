@@ -49,13 +49,11 @@ class AssignmentAndAttendanceServiceTest {
     @Mock
     private MaterialRepository materialRepository;
 
-    @InjectMocks
     private AssignmentService assignmentService;
 
     @InjectMocks
     private AttendanceService attendanceService;
 
-    @InjectMocks
     private ClassService classService;
 
     private UUID studentId;
@@ -70,8 +68,17 @@ class AssignmentAndAttendanceServiceTest {
     private Assignment sampleAssignment;
     private AttendanceSession openSession;
 
+    @Mock
+    private FileAccessService fileAccess;
+
     @BeforeEach
     void setUp() {
+        ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
+        classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
+                materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
+                attendanceRecordRepository, null, classAccess, fileAccess);
+        assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
+                courseClassRepository, classMemberRepository, classAccess, fileAccess);
         studentId = UUID.randomUUID();
         otherStudentId = UUID.randomUUID();
         classId = UUID.randomUUID();
@@ -127,12 +134,33 @@ class AssignmentAndAttendanceServiceTest {
     }
 
     @Test
+    void removedStudentCannotReadOrResubmitTheirExistingSubmission() {
+        SubmitAssignmentRequest request = new SubmitAssignmentRequest("https://uit.edu.vn/report.pdf", "report.pdf");
+        Submission prior = Submission.builder().assignment(sampleAssignment).student(student)
+                .fileUrl("https://uit.edu.vn/prior.pdf").build();
+        when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(sampleAssignment));
+        when(submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId)).thenReturn(Optional.of(prior));
+        when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true, false, false);
+
+        assertTrue(assignmentService.getAssignmentDetail(assignmentId, studentId, Role.ROLE_STUDENT).isSubmitted());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,
+                () -> assignmentService.getAssignmentDetail(assignmentId, studentId, Role.ROLE_STUDENT)).getErrorCode());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,
+                () -> assignmentService.submitAssignment(assignmentId, studentId, request)).getErrorCode());
+        assertEquals("https://uit.edu.vn/prior.pdf", prior.getFileUrl());
+        verify(submissionRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("getAssignmentDetail & submitAssignment: Tạo bài nộp mới và cập nhật khi nộp lại")
     void assignmentDetailAndSubmit_NewAndResubmit_Success() {
+        when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true);
+        when(fileAccess.attachManagedFile(anyString(), eq(studentId), anySet(), nullable(String.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
         when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(sampleAssignment));
         when(submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId)).thenReturn(Optional.empty());
 
-        AssignmentDetailResponse initialDetail = assignmentService.getAssignmentDetail(assignmentId, studentId);
+        AssignmentDetailResponse initialDetail = assignmentService.getAssignmentDetail(assignmentId, studentId, Role.ROLE_STUDENT);
         assertFalse(initialDetail.isSubmitted());
         assertEquals("NT118.Q11", initialDetail.getClassCode());
         assertEquals("ThS. Trần Minh Khoa", initialDetail.getLecturerName());
@@ -141,11 +169,11 @@ class AssignmentAndAttendanceServiceTest {
         when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
         when(submissionRepository.save(any(Submission.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        SubmitAssignmentRequest firstReq = new SubmitAssignmentRequest("content://edulens/submissions/report_v1.pdf", "report_v1.pdf");
+        SubmitAssignmentRequest firstReq = new SubmitAssignmentRequest("https://uit.edu.vn/submissions/report_v1.pdf", "report_v1.pdf");
         AssignmentDetailResponse submittedDetail = assignmentService.submitAssignment(assignmentId, studentId, firstReq);
 
         assertTrue(submittedDetail.isSubmitted());
-        assertEquals("content://edulens/submissions/report_v1.pdf", submittedDetail.getSubmittedFileUrl());
+        assertEquals("https://uit.edu.vn/submissions/report_v1.pdf", submittedDetail.getSubmittedFileUrl());
         assertNotNull(submittedDetail.getSubmittedAt());
 
         // 2. Resubmission update
@@ -153,17 +181,17 @@ class AssignmentAndAttendanceServiceTest {
                 .id(UUID.randomUUID())
                 .assignment(sampleAssignment)
                 .student(student)
-                .fileUrl("content://edulens/submissions/report_v1.pdf")
+                .fileUrl("https://uit.edu.vn/submissions/report_v1.pdf")
                 .submittedAt(Instant.now().minus(1, ChronoUnit.HOURS))
                 .build();
         when(submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId))
                 .thenReturn(Optional.of(existingSub));
 
-        SubmitAssignmentRequest resubmitReq = new SubmitAssignmentRequest("content://edulens/submissions/report_v2_final.zip", "report_v2_final.zip");
+        SubmitAssignmentRequest resubmitReq = new SubmitAssignmentRequest("https://uit.edu.vn/submissions/report_v2_final.zip", "report_v2_final.zip");
         AssignmentDetailResponse resubmittedDetail = assignmentService.submitAssignment(assignmentId, studentId, resubmitReq);
 
         assertTrue(resubmittedDetail.isSubmitted());
-        assertEquals("content://edulens/submissions/report_v2_final.zip", resubmittedDetail.getSubmittedFileUrl());
+        assertEquals("https://uit.edu.vn/submissions/report_v2_final.zip", resubmittedDetail.getSubmittedFileUrl());
         verify(submissionRepository, times(2)).save(any(Submission.class));
     }
 
@@ -413,6 +441,7 @@ class AssignmentAndAttendanceServiceTest {
     @Test
     @DisplayName("getClassGrades: Tính điểm trung bình chính xác và ánh xạ nhận xét của giảng viên")
     void getClassGrades_ComputesAverageAndMapsFeedback() {
+        when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true);
         Assignment a1 = Assignment.builder()
                 .id(UUID.randomUUID())
                 .courseClass(sampleClass)
@@ -460,7 +489,7 @@ class AssignmentAndAttendanceServiceTest {
         when(submissionRepository.findByAssignmentIdAndStudentId(a2.getId(), studentId)).thenReturn(Optional.of(sub2));
         when(submissionRepository.findByAssignmentIdAndStudentId(a3.getId(), studentId)).thenReturn(Optional.empty());
 
-        ClassGradesResponse gradesResponse = classService.getClassGrades(classId, studentId);
+        ClassGradesResponse gradesResponse = classService.getClassGrades(classId, studentId, Role.ROLE_STUDENT);
 
         assertEquals(classId, gradesResponse.getClassId());
         assertEquals("NT118.Q11", gradesResponse.getClassCode());

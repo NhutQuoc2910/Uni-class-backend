@@ -27,6 +27,7 @@ public enum ErrorCode {
     DEVICE_ALREADY_USED(40013, "Thiết bị này đã được sử dụng để điểm danh cho tài khoản khác trong phiên này", HttpStatus.BAD_REQUEST),
     ALREADY_CHECKED_IN(40014, "Bạn đã điểm danh trong phiên học này rồi", HttpStatus.BAD_REQUEST),
     CLASS_ARCHIVED(40015, "Lớp học đã được lưu trữ, chỉ có thể xem", HttpStatus.BAD_REQUEST),
+    FILE_NOT_FOUND(40409, "Không tìm thấy tệp", HttpStatus.NOT_FOUND),
     FILE_UPLOAD_FAILED(40016, "Tải tệp lên thất bại", HttpStatus.BAD_REQUEST),
     INVALID_FILE_TYPE(40017, "Định dạng tệp không được hỗ trợ", HttpStatus.BAD_REQUEST),
     FILE_TOO_LARGE(40018, "Kích thước tệp vượt quá giới hạn", HttpStatus.BAD_REQUEST),

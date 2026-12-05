@@ -17,6 +17,7 @@ import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.Submission;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
+import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.AssignmentRepository;
@@ -38,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
@@ -52,6 +54,8 @@ public class AssignmentService {
     private final UserRepository userRepository;
     private final CourseClassRepository courseClassRepository;
     private final ClassMemberRepository classMemberRepository;
+    private final ClassAccessService classAccess;
+    private final FileAccessService fileAccess;
 
     @Autowired(required = false)
     private FirebaseService firebaseService;
@@ -61,19 +65,20 @@ public class AssignmentService {
     }
 
     @Transactional(readOnly = true)
-    public AssignmentDetailResponse getAssignmentDetail(UUID assignmentId, UUID studentId) {
+    public AssignmentDetailResponse getAssignmentDetail(UUID assignmentId, UUID userId, Role role) {
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
-        Optional<Submission> subOpt = studentId != null
-                ? submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId)
+        classAccess.requireClassRead(assignment.getCourseClass(), userId, role);
+        Optional<Submission> subOpt = role == Role.ROLE_STUDENT
+                ? submissionRepository.findByAssignmentIdAndStudentId(assignmentId, userId)
                 : Optional.empty();
 
         return buildAssignmentDetailResponse(assignment, subOpt);
     }
 
     @Transactional
-    public ClassDetailResponse.ClassAssignmentItem createAssignment(UUID classId, CreateAssignmentRequest request) {
+    public ClassDetailResponse.ClassAssignmentItem createAssignment(UUID classId, UUID lecturerId, CreateAssignmentRequest request) {
         if (request == null || request.getTitle() == null || request.getTitle().isBlank()) {
             throw new AppException(ErrorCode.INVALID_INPUT, "Tiêu đề bài tập không được để trống");
         }
@@ -81,11 +86,19 @@ public class AssignmentService {
         CourseClass cc = courseClassRepository.findById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
 
+        classAccess.requireLecturer(cc, lecturerId);
         if (cc.getStatus() == ClassStatus.ARCHIVED) {
             throw new AppException(ErrorCode.CLASS_ARCHIVED);
         }
 
         Instant deadlineInstant = parseDeadline(request.getDeadline());
+
+        String attachmentUrl = request.getAttachmentUrl();
+        if (attachmentUrl != null && !attachmentUrl.isBlank()) {
+            attachmentUrl = fileAccess.attachManagedFile(attachmentUrl, lecturerId, Set.of("assignments"));
+        } else {
+            attachmentUrl = null;
+        }
 
         Assignment assignment = Assignment.builder()
                 .id(UUID.randomUUID())
@@ -93,9 +106,7 @@ public class AssignmentService {
                 .title(request.getTitle().trim())
                 .description(request.getDescription() != null ? request.getDescription().trim() : null)
                 .deadline(deadlineInstant)
-                .attachmentUrl(request.getAttachmentUrl() != null && !request.getAttachmentUrl().isBlank()
-                        ? request.getAttachmentUrl().trim()
-                        : null)
+                .attachmentUrl(attachmentUrl)
                 .createdAt(Instant.now())
                 .build();
 
@@ -157,11 +168,12 @@ public class AssignmentService {
     }
 
     @Transactional(readOnly = true)
-    public AssignmentSubmissionListResponse getAssignmentSubmissions(UUID assignmentId) {
+    public AssignmentSubmissionListResponse getAssignmentSubmissions(UUID assignmentId, UUID lecturerId) {
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
         CourseClass cc = assignment.getCourseClass();
+        classAccess.requireLecturer(cc, lecturerId);
         String classCode = cc != null ? cc.getCode() : "";
         String deadlineStr = assignment.getDeadline() != null ? assignment.getDeadline().toString() : "";
 
@@ -253,6 +265,7 @@ public class AssignmentService {
     public AssignmentSubmissionListResponse gradeSubmission(
             UUID assignmentId,
             UUID studentId,
+            UUID lecturerId,
             GradeSubmissionRequest request
     ) {
         if (request == null || request.getScore() == null
@@ -263,6 +276,7 @@ public class AssignmentService {
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
+        classAccess.requireLecturer(assignment.getCourseClass(), lecturerId);
         Optional<Submission> existingOpt = submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId);
         Submission submission;
         if (existingOpt.isPresent()) {
@@ -270,6 +284,10 @@ public class AssignmentService {
         } else {
             User student = userRepository.findById(studentId)
                     .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+            if (student.getRole() != Role.ROLE_STUDENT) {
+                throw new AppException(ErrorCode.FORBIDDEN);
+            }
+            classAccess.requireCurrentStudent(assignment.getCourseClass().getId(), studentId);
             submission = Submission.builder()
                     .id(UUID.randomUUID())
                     .assignment(assignment)
@@ -284,7 +302,7 @@ public class AssignmentService {
         submission.setFeedback(request.getFeedback() != null ? request.getFeedback().trim() : null);
 
         submissionRepository.save(submission);
-        return getAssignmentSubmissions(assignmentId);
+        return getAssignmentSubmissions(assignmentId, lecturerId);
     }
 
     @Transactional
@@ -296,24 +314,32 @@ public class AssignmentService {
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
+        CourseClass course = assignment.getCourseClass();
+        classAccess.requireCurrentStudent(course.getId(), studentId);
         User student = userRepository.findById(studentId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        if (student.getRole() != Role.ROLE_STUDENT) {
+            throw new AppException(ErrorCode.FORBIDDEN);
+        }
+        if (course.getStatus() == ClassStatus.ARCHIVED) {
+            throw new AppException(ErrorCode.CLASS_ARCHIVED);
+        }
 
-        String trimmedUrl = request.getFileUrl().trim();
         Instant now = Instant.now();
-
         Optional<Submission> existingOpt = submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId);
+        String fileUrl = fileAccess.attachManagedFile(request.getFileUrl(), studentId, Set.of("assignments", "submissions"),
+                existingOpt.map(Submission::getFileUrl).orElse(null));
         Submission submission;
         if (existingOpt.isPresent()) {
             submission = existingOpt.get();
-            submission.setFileUrl(trimmedUrl);
+            submission.setFileUrl(fileUrl);
             submission.setSubmittedAt(now);
         } else {
             submission = Submission.builder()
                     .id(UUID.randomUUID())
                     .assignment(assignment)
                     .student(student)
-                    .fileUrl(trimmedUrl)
+                    .fileUrl(fileUrl)
                     .submittedAt(now)
                     .build();
         }

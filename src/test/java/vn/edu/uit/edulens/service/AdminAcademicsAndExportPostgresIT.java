@@ -58,7 +58,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest(properties = {
-        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.jpa.hibernate.ddl-auto=validate",
         "firebase.config-path=disabled-for-admin-postgres-tests.json",
         "app.demo.seed-enabled=false"
 })
@@ -94,11 +94,14 @@ class AdminAcademicsAndExportPostgresIT {
 
     @BeforeEach
     void cleanDatabase() {
-        jdbc.execute("""
-                TRUNCATE TABLE attendance_records, attendance_sessions, submissions,
-                assignments, materials, class_members, class_schedules,
-                schedule_exceptions, classes, users CASCADE
-                """);
+        transactions.executeWithoutResult(status -> {
+            for (String table : java.util.List.of(
+                    "attendance_records", "attendance_sessions", "submissions", "assignments",
+                    "materials", "class_members", "schedule_exceptions", "class_schedules",
+                    "classes", "stored_files", "users")) {
+                jdbc.execute("DELETE FROM " + table);
+            }
+        });
     }
 
     @Test

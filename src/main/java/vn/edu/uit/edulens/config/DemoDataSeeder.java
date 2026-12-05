@@ -33,6 +33,12 @@ public class DemoDataSeeder {
     @Value("${app.demo.seed-enabled:false}")
     private boolean seedEnabled = false;
 
+    @Value("${app.demo.account-password:}")
+    private String demoAccountPassword = "";
+
+    @Value("${app.demo.require-configured-passwords:false}")
+    private boolean requireConfiguredPasswords;
+
     public void setSeedEnabled(boolean seedEnabled) {
         this.seedEnabled = seedEnabled;
     }
@@ -51,8 +57,11 @@ public class DemoDataSeeder {
             return;
         }
 
+        if (requireConfiguredPasswords && demoAccountPassword.isBlank()) {
+            throw new IllegalStateException("Set DEMO_ACCOUNT_PASSWORD before seeding demo accounts");
+        }
         log.info("Starting demo data seeding...");
-        String encodedPassword = passwordEncoder.encode("Demo@123");
+        String encodedPassword = passwordEncoder.encode(demoAccountPassword.isBlank() ? "Demo@123" : demoAccountPassword);
 
         // 1. Users
         User lecturer = userRepository.save(User.builder()

@@ -59,8 +59,25 @@ jobs:
             git fetch origin main
             git reset --hard origin/main
 
+            self_hosted_env="$HOME/.config/uniclass/backend-self-hosted.env"
+            compose_backend() {
+              if [ -f "$self_hosted_env" ]; then
+                docker compose --env-file "$self_hosted_env" \
+                  -f docker-compose.yml -f compose.self-hosted.yml "$@"
+              else
+                docker compose "$@"
+              fi
+            }
+
             echo "==> Building and starting Docker containers..."
-            docker compose up -d --build
+            if [ -f "$self_hosted_env" ]; then
+              compose_backend config --quiet
+              compose_backend up -d --wait postgres
+              compose_backend run --rm migrate
+              compose_backend up -d --build edulens-backend
+            else
+              compose_backend up -d --build
+            fi
 
             echo "==> Cleaning up dangling Docker images..."
             docker image prune -f
@@ -75,5 +92,5 @@ jobs:
             done
 
             echo "==> ERROR: edulens-backend did not become healthy in time. Container logs:"
-            docker compose logs --tail=50 edulens-backend
+            compose_backend logs --tail=50 edulens-backend
             exit 1

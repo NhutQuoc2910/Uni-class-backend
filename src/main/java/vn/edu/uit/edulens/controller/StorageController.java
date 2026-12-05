@@ -4,9 +4,9 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.http.MediaTypeFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -14,6 +14,7 @@ import org.springframework.web.multipart.MultipartFile;
 import vn.edu.uit.edulens.dto.response.ApiResponse;
 import vn.edu.uit.edulens.dto.response.FileUploadResponse;
 import vn.edu.uit.edulens.security.CustomUserDetails;
+import vn.edu.uit.edulens.service.FileAccessService;
 import vn.edu.uit.edulens.service.StorageService;
 
 import java.util.UUID;
@@ -25,8 +26,9 @@ import java.util.UUID;
 public class StorageController {
 
     private final StorageService storageService;
+    private final FileAccessService fileAccess;
 
-    @Operation(summary = "Tải tệp lên hệ thống (Supabase Storage hoặc Local Storage)")
+    @Operation(summary = "Tải tệp lên hệ thống")
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<FileUploadResponse>> uploadFile(
             @RequestParam("file") MultipartFile file,
@@ -42,15 +44,17 @@ public class StorageController {
     @GetMapping("/files/{folder}/{fileName:.+}")
     public ResponseEntity<Resource> getFile(
             @PathVariable String folder,
-            @PathVariable String fileName
+            @PathVariable String fileName,
+            @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
+        FileAccessService.Download download = fileAccess.requireDownload(folder, fileName, userDetails);
         Resource resource = storageService.loadFileAsResource(folder, fileName);
-        MediaType mediaType = MediaTypeFactory.getMediaType(resource)
-                .orElse(MediaType.APPLICATION_OCTET_STREAM);
 
         return ResponseEntity.ok()
-                .contentType(mediaType)
-                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + resource.getFilename() + "\"")
+                .contentType(MediaType.parseMediaType(download.file().getContentType()))
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CACHE_CONTROL, download.publicAvatar() ? "no-store" : "private, no-store")
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename(fileName).build().toString())
                 .body(resource);
     }
 }

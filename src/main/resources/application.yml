@@ -62,11 +62,8 @@ firebase:
 
 # Storage configuration
 storage:
-  supabase:
-    url: ${SUPABASE_URL:}
-    key: ${SUPABASE_SERVICE_ROLE_KEY:}
-    bucket: ${SUPABASE_STORAGE_BUCKET:uniclass-files}
   local-dir: ${STORAGE_LOCAL_DIR:uploads}
+  trusted-origins: ${STORAGE_TRUSTED_ORIGINS:}
 
 # Application feature flags & configuration
 app:
@@ -74,6 +71,8 @@ app:
     allow-demo-bypass: ${ALLOW_DEMO_BYPASS:false}
   demo:
     seed-enabled: ${SEED_DEMO_DATA:false}
+    admin-password: ${DEMO_ADMIN_PASSWORD:}
+    account-password: ${DEMO_ACCOUNT_PASSWORD:}
 
 # Swagger UI / OpenAPI configuration
 springdoc:

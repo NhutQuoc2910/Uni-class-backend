@@ -56,6 +56,7 @@ class AdminUserControllerTest {
     @MockBean private CourseClassRepository courseClasses;
     @MockBean private PendingRegistrationRepository registrations;
     @MockBean private EmailService email;
+    @MockBean private vn.edu.uit.edulens.service.FileAccessService fileAccess;
 
     private User admin;
     private User student;

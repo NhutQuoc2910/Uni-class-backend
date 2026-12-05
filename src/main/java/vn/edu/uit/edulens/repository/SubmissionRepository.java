@@ -14,6 +14,9 @@ import java.util.UUID;
 
 @Repository
 public interface SubmissionRepository extends JpaRepository<Submission, UUID> {
+    @EntityGraph(attributePaths = "assignment.courseClass")
+    List<Submission> findAllByFileUrl(String fileUrl);
+
     List<Submission> findByAssignmentId(UUID assignmentId);
     @EntityGraph(attributePaths = "student")
     List<Submission> findWithStudentByAssignmentId(UUID assignmentId);
