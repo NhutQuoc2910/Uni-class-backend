@@ -30,8 +30,8 @@ compose_demo() {
 
 compose_demo config --quiet
 compose_demo up -d --wait postgres
-compose_demo run --rm migrate
-compose_demo run --rm migrate
+compose_demo run --rm -T migrate </dev/null
+compose_demo run --rm -T migrate </dev/null
 ```
 
 Lần thứ hai Flyway phải báo schema đã cập nhật. Role ứng dụng có quyền đọc/ghi bảng nghiệp vụ và Hibernate kiểm tra schema khi khởi động. Role migration sở hữu các bảng. Các mật khẩu bootstrap được dùng khi volume PostgreSQL còn trống. Xoay mật khẩu trên một volume đã tồn tại bằng quy trình đổi role PostgreSQL cùng lúc cập nhật cấu hình client.

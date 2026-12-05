@@ -73,7 +73,7 @@ jobs:
             if [ -f "$self_hosted_env" ]; then
               compose_backend config --quiet
               compose_backend up -d --wait postgres
-              compose_backend run --rm migrate
+              compose_backend run --rm -T migrate </dev/null
               compose_backend up -d --build edulens-backend
             else
               compose_backend up -d --build
