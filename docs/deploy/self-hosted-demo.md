@@ -61,4 +61,12 @@ Tạm dừng thao tác ghi trước khi lấy cặp backup. Xuất DB bằng `pg
 
 Nếu cần quay lui, chọn lại image, Compose và env đã ghi ở bước 1, gắn volume cũ rồi xác minh đăng nhập và dữ liệu. Khi DB demo đã có ghi, giữ cặp backup của DB demo cùng volume mới trước khi chuyển lại. Dùng `docker compose down` khi cần dừng môi trường thử mà vẫn giữ volume.
 
-Để rà tệp mồ côi, đối chiếu `stored_files.storage_key` và các đường dẫn trong volume với bốn cột URL nghiệp vụ. Khi tra tài liệu, bỏ qua `ANNOUNCEMENT` và `URGENT_ANNOUNCEMENT`. Kiểm tra lại người đang upload, tham chiếu và backup trước khi dọn thủ công.
+Xuất báo cáo tệp mồ côi từ thư mục backend. Báo cáo chỉ đọc và phân biệt tệp chưa từng được gắn (`never_attached`) với tệp đã mất liên kết (`detached`).
+
+```bash
+umask 077
+compose_demo exec -T postgres psql -X -v ON_ERROR_STOP=1 -U uniclass_app -d uniclass --csv \
+  < docker/postgres/report-orphan-files.sql > orphan-files.csv
+```
+
+Đối chiếu thêm danh sách tệp trong volume với `stored_files` để nhận diện tệp thiếu metadata. Trước khi dọn thủ công, kiểm tra lại cả hoạt động upload, tham chiếu và backup.
