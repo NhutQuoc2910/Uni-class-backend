@@ -12,7 +12,7 @@
 
 ## 2. Tech Stack
 
-- **Ngôn ngữ & Nền tảng:** Java 17+, Spring Boot 3.x.
+- **Ngôn ngữ & Nền tảng:** Java 21, Spring Boot 3.x.
 - **Bảo mật:** Spring Security 6, JWT Authentication, Role-based Access Control (`ROLE_STUDENT`, `ROLE_LECTURER`, `ROLE_ADMIN`).
 - **Thời gian thực:** Spring WebSocket, STOMP protocol.
 - **Cơ sở dữ liệu & Đám mây:**
