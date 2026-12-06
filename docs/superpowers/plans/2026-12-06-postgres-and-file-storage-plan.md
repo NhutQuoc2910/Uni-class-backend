@@ -121,6 +121,20 @@
 - [ ] Trên VPS, dựng PostgreSQL và job migration riêng trước khi chuyển Spring Boot sang DB demo. Chạy seed và upload tệp mẫu. Cập nhật Web Admin và cài bản Android mới trong cùng đợt. Từ Android Studio, bấm **Run** trên máy ảo và điện thoại nối USB, xác nhận app dùng địa chỉ HTTPS mặc định. Kiểm tra OpenAPI qua backend, login, STOMP, tải tài liệu và bài nộp, avatar, trường hợp rời lớp và một lần tạo lại container giữ dữ liệu. Đo RAM/đĩa và ghi kết quả trên thiết bị thật.
 - [ ] Nếu kiểm tra thất bại trước khi đưa demo vào dùng, khôi phục phiên bản backend/Web Admin và cấu hình cũ, gắn lại volume cũ, rồi xác minh API và luồng đăng nhập. Nếu DB demo đã có ghi, sao lưu riêng DB và volume demo trước khi quay lui và đối chiếu dữ liệu phát sinh cần giữ. Giữ các môi trường cũ qua nghiệm thu.
 
+## Kết quả triển khai ngày 06/12/2026
+
+- [x] Dựng PostgreSQL 16.16 trên VPS Azure hiện tại, chạy Flyway tới V2 và khởi tạo dữ liệu mẫu. Spring Boot chạy Java 17 với role ứng dụng. PostgreSQL dùng mạng Docker nội bộ.
+- [x] Phát hành backend và Web Admin sau khi bản ứng viên vượt qua kiểm tra tại VPS. Qua HTTPS công khai đã kiểm tra đăng nhập, tải đúng byte, avatar, lớp lưu trữ và quyền bị thu hồi. STOMP trả `CONNECTED` trên `/ws`.
+- [x] Upload qua Nginx thành công ở 24,5 MiB. Spring Boot từ chối tệp 26 MiB với HTTP 400, Nginx từ chối request 31 MiB với HTTP 413.
+- [x] Xác minh 190 ca backend và PostgreSQL, 247 ca Android, 69 ca Web Admin. Cả APK debug và bản build Web Admin đã được tạo.
+- [x] Sao lưu cặp database và volume trước khi chuyển tải tại `~/uniclass-releases/self-hosted-dded395/backup-pre-cutover.1syOdr`. Diễn tập khôi phục vào môi trường tách biệt, đọc lại tệp qua API và khớp SHA-256. Báo cáo mồ côi trên VPS có cả tệp đã mất liên kết và tệp chưa từng gắn.
+- [x] Lưu image, Compose và cấu hình cũ cùng script quay lui. Kiểm tra cấu hình Compose quay lui và giữ cả hai bộ volume.
+- [x] Cài APK debug trên máy ảo Android 7.0, đăng nhập qua HTTPS và đọc đúng byte tài liệu. Mở lại tệp sau khi sinh viên bị xóa khỏi lớp thì ứng dụng quay về danh sách đã bỏ lớp đó. APK bổ sung CA công khai ISRG Root X1 cho hostname demo trên Android 7 để xác minh chuỗi chứng chỉ. [Tương thích chứng chỉ Let’s Encrypt](https://letsencrypt.org/docs/certificate-compatibility/)
+- [ ] Bấm **Run** từ Android Studio trên điện thoại nối USB và xác minh đăng nhập, danh sách lớp và tải tài liệu. Trong phiên triển khai chưa có thiết bị USB được kết nối.
+
+> [!RISK]
+> Các nhánh triển khai vẫn ở worktree cục bộ. Lượt tự deploy từ `main` cũ có thể thay phiên bản trên VPS cho tới khi các thay đổi CI/CD được đưa vào `main`.
+
 ## Điều kiện để bắt đầu thực hiện
 
 > [!DECISION]
