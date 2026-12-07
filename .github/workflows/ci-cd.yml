@@ -239,6 +239,11 @@ jobs:
           ./docker/deploy/check-backend.sh verify-postgres-unchanged "$pg_cid" "$pg_started"
 
           new_cid="$(docker ps -q --filter 'label=com.docker.compose.project=uni-class-backend' --filter 'label=com.docker.compose.service=edulens-backend')"
+          if [ -z "$new_cid" ]; then
+            echo "ERROR: edulens-backend container is not running after up -d" >&2
+            be logs --tail=50 edulens-backend >&2 || true
+            exit 1
+          fi
           new_image_id="$(docker inspect --format '{{.Image}}' "$new_cid")"
           echo "DEPLOYED_SHA=${deploy_sha}"
           echo "DEPLOYED_IMAGE_ID=${new_image_id}"

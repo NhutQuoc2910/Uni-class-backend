@@ -73,6 +73,7 @@ cleanup() {
       down -v --remove-orphans >/dev/null 2>&1 || true
   fi
   docker volume rm -f "$PG_VOL" "$UP_VOL" "$DEMO_VOL" >/dev/null 2>&1 || true
+  docker rm -f "edulens-tdd-${TEST_ID}" "foreign-be-port-${TEST_ID}" >/dev/null 2>&1 || true
   docker network rm "$EDGE_NET" >/dev/null 2>&1 || true
   if [ -n "${TEST_ROLLBACK_TAG:-}" ]; then
     docker rmi "$TEST_ROLLBACK_TAG" >/dev/null 2>&1 || true
@@ -267,15 +268,44 @@ expect_fail_containing "insecure mode" env \
   "$CHECK_SCRIPT" preflight
 pass "preflight stops when env file permissions are wider than 0600"
 
-# Create network and only postgres volume first (uploads volume still missing!)
+# Create unlabeled network first + both volumes to verify preflight rejects non-Compose network label mismatch
 docker network create "$EDGE_NET" >/dev/null
 docker volume create "$PG_VOL" >/dev/null
+docker volume create "$UP_VOL" >/dev/null
+
+cat > "$TMP_ROOT/test-ports.yml" <<YAML
+services:
+  edulens-backend:
+    container_name: edulens-tdd-${TEST_ID}
+    ports: !override
+      - "127.0.0.1:28089:8080"
+YAML
+
+# 3b2. Unlabeled (or wrong-project) admin-edge network fails preflight before container swap
+expect_fail_containing "network $EDGE_NET" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+pass "preflight stops when shared network lacks matching Compose project/network labels"
+
+# Recreate network with matching Compose project/network labels and remove uploads volume for 3c
+docker network rm "$EDGE_NET" >/dev/null
+docker network create \
+  --label "com.docker.compose.project=${PG_PROJ}" \
+  --label "com.docker.compose.network=admin-edge" \
+  "$EDGE_NET" >/dev/null
+docker volume rm "$UP_VOL" >/dev/null
 
 # 3c. Missing physical uploads volume fails without auto-creating it
 expect_fail_containing "required Docker volume does not exist: $UP_VOL" env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   REQUIRE_RUNNING_POSTGRES=false \
   "$CHECK_SCRIPT" preflight
@@ -285,12 +315,54 @@ pass "preflight stops on missing physical uploads volume without auto-creating i
 # Create uploads volume now
 docker volume create "$UP_VOL" >/dev/null
 
+# 3c2. PORT != 8080 in backend env fails preflight
+cp "$TMP_ROOT/valid.env" "$TMP_ROOT/bad-port.env"
+printf 'PORT=8081\n' >> "$TMP_ROOT/bad-port.env"
+chmod 0600 "$TMP_ROOT/bad-port.env"
+expect_fail_containing "PORT must be '8080'" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/bad-port.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+pass "preflight stops when backend PORT is not 8080"
+
+# 3c3. Foreign container owning fixed container_name fails preflight with CHECK_FIXED_CONTAINER_NAME=true
+docker run -d --name "edulens-tdd-${TEST_ID}" nginx:1.28-alpine >/dev/null
+expect_fail_containing "belongs to" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  CHECK_FIXED_CONTAINER_NAME=true \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+docker rm -f "edulens-tdd-${TEST_ID}" >/dev/null
+pass "preflight stops when fixed backend container_name belongs to another project"
+
+# 3c4. Foreign container occupying backend published port fails preflight
+docker run -d --name "foreign-be-port-${TEST_ID}" -p 127.0.0.1:28089:80 nginx:1.28-alpine >/dev/null
+expect_fail_containing "port 127.0.0.1:28089" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  CHECK_FIXED_CONTAINER_NAME=true \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+docker rm -f "foreign-be-port-${TEST_ID}" >/dev/null
+pass "preflight stops when a foreign container occupies backend published port"
+
 # 3d. Wrong volume mount overlay (uniclass-demo-uploads) fails without creating demo volume
 expect_fail_containing "mount at /app/uploads resolves to" env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
-  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/bad-mount.yml" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml:$TMP_ROOT/bad-mount.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   REQUIRE_RUNNING_POSTGRES=false \
   "$CHECK_SCRIPT" preflight
@@ -302,6 +374,7 @@ expect_fail_containing "SEED_DEMO_DATA must be 'false'" env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/seed-on.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   REQUIRE_RUNNING_POSTGRES=false \
   "$CHECK_SCRIPT" preflight
@@ -312,8 +385,9 @@ expect_fail_containing "expected exactly 1 container for ${PG_PROJ}/postgres" en
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
-  CHECK_FIXED_CONTAINER_NAME=false \
+  CHECK_FIXED_CONTAINER_NAME=true \
   REQUIRE_RUNNING_POSTGRES=true \
   "$CHECK_SCRIPT" preflight
 pass "preflight stops when REQUIRE_RUNNING_POSTGRES=true and postgres is not running"
@@ -332,14 +406,15 @@ UNICLASS_ENV_FILE="$TMP_ROOT/valid.env" UNICLASS_EDGE_NETWORK="$EDGE_NET" \
 PG_CID_BEFORE=$(docker ps -q --filter "label=com.docker.compose.project=${PG_PROJ}" --filter "label=com.docker.compose.service=postgres")
 PG_STARTED_BEFORE=$(docker inspect --format '{{.State.StartedAt}}' "$PG_CID_BEFORE")
 
-# 3g. Valid configuration passes preflight with running Postgres and does NOT leak secrets
+# 3g. Valid configuration passes preflight with running Postgres (and CHECK_FIXED_CONTAINER_NAME=true) and does NOT leak secrets
 PREFLIGHT_RC=0
 PREFLIGHT_OUT=$(env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
-  CHECK_FIXED_CONTAINER_NAME=false \
+  CHECK_FIXED_CONTAINER_NAME=true \
   REQUIRE_RUNNING_POSTGRES=true \
   "$CHECK_SCRIPT" preflight 2>&1) || PREFLIGHT_RC=$?
 if [ "$PREFLIGHT_RC" -ne 0 ]; then
@@ -497,6 +572,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == "/array-401":
+            body = b"[]"
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif self.path == "/flaky-then-40100":
             n = int(state_file.read_text()) + 1
             state_file.write_text(str(n))
@@ -535,6 +617,20 @@ pass "verify-https-api rejects HTTP 502 upstream failure"
 expect_nonzero env VERIFY_RETRIES=2 VERIFY_DELAY_SEC=0 \
   "$CHECK_SCRIPT" verify-https-api "http://127.0.0.1:${MOCK_PORT}/wrong-401"
 pass "verify-https-api rejects HTTP 401 with unexpected JSON code"
+
+ARRAY_RC=0
+ARRAY_OUT=$(env VERIFY_RETRIES=2 VERIFY_DELAY_SEC=0 \
+  "$CHECK_SCRIPT" verify-https-api "http://127.0.0.1:${MOCK_PORT}/array-401" 2>&1) || ARRAY_RC=$?
+[ "$ARRAY_RC" -ne 0 ] || fail "verify-https-api accepted non-object JSON []"
+if ! printf '%s' "$ARRAY_OUT" | grep -Fq "HTTP 401 JSON root is not an object"; then
+  echo "$ARRAY_OUT" >&2
+  fail "verify-https-api did not emit clean non-object JSON diagnostic"
+fi
+if printf '%s' "$ARRAY_OUT" | grep -Eq "Traceback|AttributeError"; then
+  echo "$ARRAY_OUT" >&2
+  fail "verify-https-api crashed with Python traceback on non-object JSON []"
+fi
+pass "verify-https-api cleanly rejects non-object HTTP 401 JSON without AttributeError"
 
 env VERIFY_RETRIES=4 VERIFY_DELAY_SEC=0 \
   "$CHECK_SCRIPT" verify-https-api "http://127.0.0.1:${MOCK_PORT}/flaky-then-40100" >/dev/null

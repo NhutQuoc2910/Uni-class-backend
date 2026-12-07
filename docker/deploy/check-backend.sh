@@ -301,7 +301,7 @@ cmd_preflight() {
     "$EXPECTED_EDGE_NETWORK" \
     "$EXPECTED_POSTGRES_VOLUME" \
     "$EXPECTED_UPLOADS_VOLUME" <<'PY'
-import json, pathlib, sys
+import json, pathlib, subprocess, sys
 
 cfg_path, proj, db_name, edge_net, pg_vol, up_vol = sys.argv[1:7]
 cfg = json.loads(pathlib.Path(cfg_path).read_text(encoding="utf-8"))
@@ -361,6 +361,8 @@ if str(be_env.get("SEED_DEMO_DATA", "")).lower() != "false":
     raise SystemExit(f"ERROR: SEED_DEMO_DATA must be 'false', got {be_env.get('SEED_DEMO_DATA')!r}")
 if be_env.get("STORAGE_LOCAL_DIR") != "/app/uploads":
     raise SystemExit(f"ERROR: STORAGE_LOCAL_DIR must be '/app/uploads', got {be_env.get('STORAGE_LOCAL_DIR')!r}")
+if str(be_env.get("PORT") or "") != "8080":
+    raise SystemExit(f"ERROR: edulens-backend PORT must be '8080', got {be_env.get('PORT')!r}")
 for key in ("SPRING_DATASOURCE_PASSWORD", "JWT_SECRET", "OTP_HMAC_SECRET"):
     if not be_env.get(key):
         raise SystemExit(f"ERROR: edulens-backend required secret {key} is empty")
@@ -370,13 +372,52 @@ be_nets = be.get("networks") or {}
 for net_key in ("database", "admin-edge"):
     if net_key not in be_nets:
         raise SystemExit(f"ERROR: edulens-backend must join network {net_key!r}")
-resolved_edge = (networks.get("admin-edge") or {}).get("name")
+edge_cfg = networks.get("admin-edge") or {}
+resolved_edge = edge_cfg.get("name")
 if resolved_edge != edge_net:
     raise SystemExit(f"ERROR: admin-edge network resolves to {resolved_edge!r}, expected {edge_net!r}")
 
-print(be.get("container_name") or "")
+desired_ports = set()
+has_8080_target = False
+for p in be.get("ports") or []:
+    if str(p.get("target") or "") == "8080":
+        has_8080_target = True
+    pub = str(p.get("published") or "").strip()
+    hip = str(p.get("host_ip") or "0.0.0.0").strip() or "0.0.0.0"
+    if pub:
+        desired_ports.add((hip, pub))
+
+if not has_8080_target or not desired_ports:
+    raise SystemExit("ERROR: edulens-backend must publish container target port 8080")
+
+running_ids = subprocess.check_output(["docker", "ps", "-q"], text=True).split()
+if running_ids:
+    inspected = json.loads(subprocess.check_output(["docker", "inspect", *running_ids], text=True))
+    for c in inspected:
+        labels = (c.get("Config") or {}).get("Labels") or {}
+        c_proj = labels.get("com.docker.compose.project") or ""
+        c_svc = labels.get("com.docker.compose.service") or ""
+        if c_proj == proj and c_svc == "edulens-backend":
+            continue
+        ports_map = ((c.get("NetworkSettings") or {}).get("Ports")) or {}
+        for bindings in ports_map.values():
+            for b in bindings or []:
+                b_ip = b.get("HostIp") or "0.0.0.0"
+                b_port = str(b.get("HostPort") or "")
+                for d_ip, d_port in desired_ports:
+                    if b_port == d_port and (b_ip in ("0.0.0.0", "::", d_ip) or d_ip == "0.0.0.0"):
+                        raise SystemExit(
+                            f"ERROR: port {d_ip}:{d_port} is currently held by foreign container "
+                            f"{c.get('Name')} ({c_proj or 'non-compose'}/{c_svc or 'unknown'})"
+                        )
+
+print(f"{be.get('container_name') or ''}|{bool(edge_cfg.get('external'))}")
 PY
 )
+
+  local edge_is_external="False"
+  edge_is_external="${fixed_cname##*|}"
+  fixed_cname="${fixed_cname%|*}"
 
   if ! docker volume inspect "$EXPECTED_POSTGRES_VOLUME" >/dev/null 2>&1; then
     echo "ERROR: required Docker volume does not exist: $EXPECTED_POSTGRES_VOLUME" >&2
@@ -389,6 +430,22 @@ PY
   if ! docker network inspect "$EXPECTED_EDGE_NETWORK" >/dev/null 2>&1; then
     echo "ERROR: required shared Docker network does not exist: $EXPECTED_EDGE_NETWORK" >&2
     exit 1
+  fi
+  if [ "$edge_is_external" != "True" ]; then
+    python3 - "$EXPECTED_EDGE_NETWORK" "$BACKEND_PROJECT_NAME" <<'PY'
+import json, subprocess, sys
+
+net_name, proj = sys.argv[1:3]
+info = json.loads(subprocess.check_output(["docker", "network", "inspect", net_name], text=True))[0]
+labels = info.get("Labels") or {}
+n_proj = labels.get("com.docker.compose.project") or ""
+n_net = labels.get("com.docker.compose.network") or ""
+if n_proj != proj or n_net != "admin-edge":
+    raise SystemExit(
+        f"ERROR: network {net_name} has Compose labels project={n_proj!r}, network={n_net!r}; "
+        f"expected project={proj!r}, network='admin-edge'"
+    )
+PY
   fi
 
   check_disk_space "$BACKEND_REPO_DIR" "$MIN_FREE_DISK_KB"
@@ -683,7 +740,10 @@ try:
 except Exception as exc:
     print(f"HTTP 401 body is not valid JSON: {exc}")
     raise SystemExit(1)
-if not isinstance(payload, dict) or payload.get("success") is not False or payload.get("code") != 40100:
+if not isinstance(payload, dict):
+    print(f"HTTP 401 JSON root is not an object (got {type(payload).__name__})")
+    raise SystemExit(1)
+if payload.get("success") is not False or payload.get("code") != 40100:
     print(f"HTTP 401 JSON did not match Spring contract (success={payload.get('success')!r}, code={payload.get('code')!r})")
     raise SystemExit(1)
 print("HTTPS_API_OK: status=401 content-type=application/json success=false code=40100")
