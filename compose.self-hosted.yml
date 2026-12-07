@@ -61,7 +61,7 @@ services:
       STORAGE_TRUSTED_ORIGINS: ${STORAGE_TRUSTED_ORIGINS:-}
       STORAGE_LOCAL_DIR: /app/uploads
     volumes:
-      - uniclass-demo-uploads:/app/uploads
+      - uniclass-uploads:/app/uploads
     networks:
       - default
       - admin-edge
@@ -69,7 +69,7 @@ services:
 
 volumes:
   uniclass-postgres:
-  uniclass-demo-uploads:
+  uniclass-uploads:
 
 networks:
   database:
