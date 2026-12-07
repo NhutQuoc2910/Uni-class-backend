@@ -9,16 +9,15 @@ on:
       - main
   workflow_dispatch:
 
-concurrency:
-  group: backend-cicd-${{ github.ref }}
-  cancel-in-progress: false
+permissions:
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
   test:
-    name: Run Maven Tests
+    name: Run Maven, PostgreSQL 16 IT, and Deploy Preflight Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -32,65 +31,243 @@ jobs:
           java-version: "21"
           cache: maven
 
-      - name: Make mvnw executable and run tests
+      - name: Run Maven unit tests
         run: |
-          chmod +x ./mvnw
-          ./mvnw test -B
+          chmod +x ./mvnw ./docker/deploy/check-backend.sh ./docker/deploy/check-backend.test.sh
+          ./mvnw -B test
+
+      - name: Run deployment script regression suite
+        run: |
+          ./docker/deploy/check-backend.test.sh
+
+      - name: Run PostgreSQL 16 integration tests and build image
+        id: pg_ci
+        run: |
+          set -euo pipefail
+          umask 077
+          ci_proj="uniclass-ci-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          ci_net="uniclass-ci-edge-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          ci_env="${RUNNER_TEMP}/backend-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.env"
+          pg_admin_pw="$(openssl rand -hex 16)"
+          db_app_pw="$(openssl rand -hex 16)"
+          db_mig_pw="$(openssl rand -hex 16)"
+          jwt_secret="$(openssl rand -hex 32)"
+          otp_secret="$(openssl rand -hex 32)"
+
+          {
+            printf 'CI_PG_PROJECT=%s\n' "$ci_proj"
+            printf 'CI_EDGE_NETWORK=%s\n' "$ci_net"
+            printf 'CI_ENV_FILE=%s\n' "$ci_env"
+          } >> "$GITHUB_ENV"
+
+          cat > "$ci_env" <<EOF
+          POSTGRES_DB=uniclass_admin_test
+          POSTGRES_ADMIN_PASSWORD=${pg_admin_pw}
+          DB_PASSWORD=${db_app_pw}
+          DB_MIGRATION_PASSWORD=${db_mig_pw}
+          JWT_SECRET=${jwt_secret}
+          OTP_HMAC_SECRET=${otp_secret}
+          SEED_DEMO_DATA=false
+          UNICLASS_EDGE_NETWORK=${ci_net}
+          ADMIN_TEST_DB_PORT=15433
+          EOF
+          chmod 0600 "$ci_env"
+
+          ci_compose() {
+            UNICLASS_ENV_FILE="$ci_env" \
+              docker compose --env-file "$ci_env" -p "$ci_proj" \
+              -f docker-compose.yml -f compose.self-hosted.yml -f compose.postgres-test.yml "$@"
+          }
+
+          echo "==> Validating merged Compose configuration..."
+          ci_compose --profile migration config --quiet
+
+          echo "==> Starting disposable PostgreSQL 16 and running Flyway migrations..."
+          ci_compose up -d --wait postgres
+          ci_compose run --rm -T --no-deps -e REDGATE_DISABLE_TELEMETRY=true migrate migrate </dev/null
+
+          echo "==> Verifying missing ADMIN_TEST_DB_URL fails instead of passing silently..."
+          if env -u ADMIN_TEST_DB_URL ./mvnw -B '-Dtest=SchemaBootstrapPostgresIT' test >/dev/null 2>&1; then
+            echo "ERROR: *PostgresIT unexpectedly succeeded without ADMIN_TEST_DB_URL" >&2
+            exit 1
+          fi
+
+          echo "==> Running all *PostgresIT classes against PostgreSQL 16 (role uniclass_app)..."
+          rm -rf target/surefire-reports
+          ADMIN_TEST_DB_URL="jdbc:postgresql://127.0.0.1:15433/uniclass_admin_test" \
+          ADMIN_TEST_DB_USERNAME="uniclass_app" \
+          ADMIN_TEST_DB_PASSWORD="${db_app_pw}" \
+            ./mvnw -B '-Dtest=*PostgresIT' test
+
+          ./docker/deploy/check-backend.sh verify-surefire-it
+
+          echo "==> Building backend Docker image from checked-out SHA..."
+          ci_compose build edulens-backend
+
+      - name: Clean up CI PostgreSQL resources
+        if: always()
+        run: |
+          set -u
+          if [ -n "${CI_ENV_FILE:-}" ] && [ -f "${CI_ENV_FILE}" ] && [ -n "${CI_PG_PROJECT:-}" ]; then
+            UNICLASS_ENV_FILE="${CI_ENV_FILE}" \
+              docker compose --env-file "${CI_ENV_FILE}" -p "${CI_PG_PROJECT}" \
+              -f docker-compose.yml -f compose.self-hosted.yml -f compose.postgres-test.yml \
+              down -v --remove-orphans || true
+          fi
+          if [ -n "${CI_EDGE_NETWORK:-}" ]; then
+            docker network rm "${CI_EDGE_NETWORK}" >/dev/null 2>&1 || true
+          fi
+          if [ -n "${CI_ENV_FILE:-}" ]; then
+            rm -f "${CI_ENV_FILE}" || true
+          fi
 
   deploy:
     name: Deploy to Azure VPS
     needs: test
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    concurrency:
+      group: backend-vps
+      cancel-in-progress: false
 
     steps:
-      - name: Deploy via SSH and run Docker Compose
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          port: 22
-          command_timeout: 15m
-          script: |
-            set -e
-            cd ~/Uni-class-backend
-            echo "==> Syncing latest code from origin/main..."
-            git fetch origin main
-            git reset --hard origin/main
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-            self_hosted_env="$HOME/.config/uniclass/backend-self-hosted.env"
-            compose_backend() {
-              if [ -f "$self_hosted_env" ]; then
-                docker compose --env-file "$self_hosted_env" \
-                  -f docker-compose.yml -f compose.self-hosted.yml "$@"
-              else
-                docker compose "$@"
-              fi
-            }
-
-            echo "==> Building and starting Docker containers..."
-            if [ -f "$self_hosted_env" ]; then
-              compose_backend config --quiet
-              compose_backend up -d --wait postgres
-              compose_backend run --rm -T migrate </dev/null
-              compose_backend up -d --build edulens-backend
-            else
-              compose_backend up -d --build
+      - name: Deploy backend via SSH
+        id: ssh_deploy
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          DEPLOY_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          for required_secret in VPS_HOST VPS_USER VPS_SSH_KEY VPS_KNOWN_HOSTS; do
+            if [ -z "${!required_secret:-}" ]; then
+              echo "ERROR: missing required secret ${required_secret}" >&2
+              exit 1
             fi
+          done
 
-            echo "==> Cleaning up dangling Docker images..."
-            docker image prune -f
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
 
-            echo "==> Waiting for edulens-backend healthcheck on port 8080..."
-            for i in $(seq 1 20); do
-              if curl -fsS http://localhost:8080/v3/api-docs >/dev/null 2>&1; then
-                echo "==> edulens-backend is UP and healthy!"
-                exit 0
-              fi
-              sleep 3
-            done
+          out_file="$ssh_dir/deploy.out"
+          ssh -i "$ssh_dir/key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            "$VPS_USER@$VPS_HOST" bash -s -- "$DEPLOY_SHA" <<'DEPLOY' | tee "$out_file"
+          set -euo pipefail
+          deploy_sha="$1"
+          cd "$HOME/Uni-class-backend"
 
-            echo "==> ERROR: edulens-backend did not become healthy in time. Container logs:"
-            compose_backend logs --tail=50 edulens-backend
+          # Bootstrap git cleanliness and SHA guard before fast-forward so even the first
+          # sync from an older checkout refuses dirty/diverged trees and skips superseded SHAs.
+          if [ "$(git branch --show-current)" != "main" ]; then
+            echo "ERROR: VPS backend checkout is not on branch 'main'" >&2
             exit 1
+          fi
+          if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
+            echo "ERROR: VPS backend checkout has uncommitted or untracked changes" >&2
+            exit 1
+          fi
+
+          git fetch origin main
+          remote_sha="$(git rev-parse FETCH_HEAD)"
+          local_sha="$(git rev-parse HEAD)"
+
+          if ! git merge-base --is-ancestor "$local_sha" "$remote_sha"; then
+            echo "ERROR: VPS backend checkout ($local_sha) diverged from origin/main ($remote_sha)" >&2
+            exit 1
+          fi
+          if ! git cat-file -e "${deploy_sha}^{commit}" 2>/dev/null; then
+            echo "ERROR: deploy SHA $deploy_sha is not a valid commit object" >&2
+            exit 1
+          fi
+          if [ "$remote_sha" != "$deploy_sha" ]; then
+            if git merge-base --is-ancestor "$deploy_sha" "$remote_sha"; then
+              echo "SKIP_SUPERSEDED_SHA: $deploy_sha superseded by $remote_sha"
+              exit 0
+            fi
+            echo "ERROR: deploy SHA $deploy_sha is not on origin/main ($remote_sha)" >&2
+            exit 1
+          fi
+
+          git merge --ff-only "$deploy_sha"
+          test "$(git rev-parse HEAD)" = "$deploy_sha"
+          chmod +x ./docker/deploy/check-backend.sh
+
+          self_hosted_env="$HOME/.config/uniclass/backend-self-hosted.env"
+          be() {
+            UNICLASS_ENV_FILE="$self_hosted_env" \
+              docker compose --env-file "$self_hosted_env" -p uni-class-backend \
+              -f docker-compose.yml -f compose.self-hosted.yml "$@"
+          }
+
+          export BACKEND_REPO_DIR="$PWD"
+          export BACKEND_PROJECT_NAME="uni-class-backend"
+          export BACKEND_ENV_FILE="$self_hosted_env"
+
+          ./docker/deploy/check-backend.sh preflight
+
+          pg_cid="$(docker ps -q --filter 'label=com.docker.compose.project=uni-class-backend' --filter 'label=com.docker.compose.service=postgres')"
+          pg_started="$(docker inspect --format '{{.State.StartedAt}}' "$pg_cid")"
+
+          ./docker/deploy/check-backend.sh preserve-rollback
+
+          echo "==> Building candidate edulens-backend image for SHA $deploy_sha..."
+          be build edulens-backend
+
+          # Wave 1 policy (pinned per commit): validate-only (requires V1 & V2 Success, stops on Pending).
+          # Switch to 'migrate' via reviewed workflow change in Wave 2 after Wave 1 acceptance.
+          FLYWAY_DEPLOY_MODE="validate-only"
+          ./docker/deploy/check-backend.sh flyway --mode "$FLYWAY_DEPLOY_MODE"
+
+          # Re-verify preflight right before replacing the backend container.
+          ./docker/deploy/check-backend.sh preflight
+
+          echo "==> Replacing edulens-backend container (--no-deps --no-build)..."
+          be up -d --no-deps --no-build edulens-backend
+
+          ./docker/deploy/check-backend.sh verify-postgres-unchanged "$pg_cid" "$pg_started"
+
+          new_cid="$(docker ps -q --filter 'label=com.docker.compose.project=uni-class-backend' --filter 'label=com.docker.compose.service=edulens-backend')"
+          new_image_id="$(docker inspect --format '{{.Image}}' "$new_cid")"
+          echo "DEPLOYED_SHA=${deploy_sha}"
+          echo "DEPLOYED_IMAGE_ID=${new_image_id}"
+
+          echo "==> Waiting for local Spring Boot readiness on 127.0.0.1:8080..."
+          ready=0
+          for _ in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8080/v3/api-docs >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 3
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "ERROR: edulens-backend did not become ready on 127.0.0.1:8080" >&2
+            be logs --tail=50 edulens-backend >&2 || true
+            exit 1
+          fi
+          DEPLOY
+
+          if grep -q '^SKIP_SUPERSEDED_SHA:' "$out_file"; then
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skipped=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify public HTTPS Spring API response through Nginx
+        if: steps.ssh_deploy.outputs.skipped != 'true'
+        run: |
+          chmod +x ./docker/deploy/check-backend.sh
+          ./docker/deploy/check-backend.sh verify-https-api \
+            https://uniclass.indonesiacentral.cloudapp.azure.com/api/v1/home/summary

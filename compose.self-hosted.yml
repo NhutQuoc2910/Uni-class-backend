@@ -32,6 +32,7 @@ services:
       FLYWAY_USER: uniclass_migrator
       FLYWAY_PASSWORD: ${DB_MIGRATION_PASSWORD:?Set DB_MIGRATION_PASSWORD}
       FLYWAY_CONNECT_RETRIES: "10"
+      REDGATE_DISABLE_TELEMETRY: "true"
     volumes:
       - ./src/main/resources/db/migration:/flyway/sql:ro
     networks:
