@@ -161,7 +161,7 @@ jobs:
 
           out_file="$ssh_dir/deploy.out"
           ssh -i "$ssh_dir/key" \
-            -o ConnectTimeout=10
+            -o ConnectTimeout=10 \
             -o BatchMode=yes \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
