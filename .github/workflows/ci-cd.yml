@@ -128,6 +128,7 @@ jobs:
     runs-on: ubuntu-latest
     concurrency:
       group: backend-vps
+      queue: max
       cancel-in-progress: false
 
     steps:
@@ -136,6 +137,7 @@ jobs:
 
       - name: Deploy backend via SSH
         id: ssh_deploy
+        timeout-minutes: 17
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -159,11 +161,12 @@ jobs:
 
           out_file="$ssh_dir/deploy.out"
           ssh -i "$ssh_dir/key" \
+            -o ConnectTimeout=10
             -o BatchMode=yes \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$ssh_dir/known_hosts" \
-            "$VPS_USER@$VPS_HOST" bash -s -- "$DEPLOY_SHA" <<'DEPLOY' | tee "$out_file"
+            "$VPS_USER@$VPS_HOST" timeout --kill-after=30s 15m bash -s -- "$DEPLOY_SHA" <<'DEPLOY' | tee "$out_file"
           set -euo pipefail
           deploy_sha="$1"
           cd "$HOME/Uni-class-backend"
@@ -251,7 +254,7 @@ jobs:
           echo "==> Waiting for local Spring Boot readiness on 127.0.0.1:8080..."
           ready=0
           for _ in $(seq 1 20); do
-            if curl -fsS http://127.0.0.1:8080/v3/api-docs >/dev/null 2>&1; then
+            if curl -fsS --connect-timeout 2 --max-time 5 http://127.0.0.1:8080/v3/api-docs >/dev/null 2>&1; then
               ready=1
               break
             fi

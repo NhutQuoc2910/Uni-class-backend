@@ -59,7 +59,7 @@ export ADMIN_TEST_DB_USERNAME=uniclass_app
 
 Tạm dừng thao tác ghi trước khi lấy cặp backup. Xuất DB bằng `pg_dump -Fc` từ container PostgreSQL và sao lưu volume upload ra cùng một mốc. Ghi số bản ghi chính và hash của tệp nghiệm thu. Thử `pg_restore` vào database thử với role đã dựng, khôi phục tệp vào volume thử, khớp UID/GID của `edulens` rồi kiểm tra lại quyền tải.
 
-Nếu cần quay lui, chọn lại image, Compose và env đã ghi ở bước 1, gắn volume cũ rồi xác minh đăng nhập và dữ liệu. Khi hệ thống đã có lượt ghi mới, sao lưu đồng thời PostgreSQL và tệp tải lên trước khi chuyển lại. Dùng `docker compose down` khi cần dừng môi trường thử mà vẫn giữ volume.
+Khi quay lui, đối chiếu image ID, Compose, env và đúng cặp database/volume đã ghi ở bước 1. Với kho tệp riêng tư đang dùng, kiểm tra quyền tải theo hướng dẫn dưới đây trước khi chuyển lưu lượng. Khi hệ thống đã có lượt ghi mới, sao lưu đồng thời PostgreSQL và tệp tải lên trước khi chuyển lại. Dùng `docker compose down` khi cần dừng môi trường thử mà vẫn giữ volume.
 
 ### Diễn tập CI/CD và câu lệnh quay lui từng dịch vụ đã kiểm chứng
 
@@ -75,7 +75,15 @@ Chạy kiểm thử hồi quy cho các cổng chặn preflight, SHA, Flyway (ch�
 
 Khi diễn tập toàn luồng trên máy cục bộ, đặt tên project riêng (ví dụ `uniclass-reh-be`, `uniclass-reh-adm`), mạng `UNICLASS_EDGE_NETWORK` riêng và override cổng loopback (`127.0.0.1:28088:8080`, `127.0.0.1:28443:443`) để không chạm tài nguyên chính. Tạo bản ghi lớp và tải lên một tệp PDF, ghi lại UUID người dùng, UUID lớp, `storage_key` trong `stored_files` và mã băm SHA-256 trước khi thay container hoặc diễn tập ngắt upstream.
 
-Trước mỗi lượt build trên VPS, CD gắn tag quay lui từ image ID thực tế của container đang phục vụ (`uniclass-backend-prev:<id-rút-gọn>` và `uniclass-admin-prev:<id-rút-gọn>`). Nếu kiểm tra sau khi thay container thất bại và schema vẫn tương thích, khôi phục riêng dịch vụ bị lỗi bằng `--no-deps --no-build` để giữ nguyên PostgreSQL và dịch vụ còn lại đang chạy:
+Trước mỗi lượt build trên VPS, CD gắn tag quay lui từ image ID thực tế của container đang phục vụ (`uniclass-backend-prev:<id-rút-gọn>` và `uniclass-admin-prev:<id-rút-gọn>`). Nếu backend mới đã thoát, lần chạy lại giữ các tag đã có. Chọn image ID của lần phục vụ tốt đã ghi nhận trước đó; image của container vừa thoát có thể chính là bản lỗi.
+
+**Trước khi gắn lại volume upload đang dùng**, xác minh đúng image ID tương thích với schema và với quyền đọc tệp. Dùng stack thử tách khỏi mạng public, DB và volume thử có cùng schema và ít nhất một tệp học vụ riêng tư đã gắn với lớp. Qua API của image ứng viên quay lui, kiểm tra cả ba trường hợp trên cùng tệp:
+
+- Người có quyền tải nhận đúng nội dung và SHA-256.
+- Yêu cầu không đăng nhập nhận HTTP 401.
+- Người đã đăng nhập nhưng ngoài lớp nhận HTTP 403.
+
+Ghi kết quả kèm image ID trước khi chuyển lưu lượng. Kiểm tra 401 của `/home/summary` chỉ chứng minh API yêu cầu đăng nhập. Nếu một phép thử tệp thất bại hoặc chưa xác minh được image, dừng quy trình quay lui tại đây. Image từ trước khi có phân quyền tệp chỉ được dùng với cấu hình, database và kho tệp riêng tương ứng của bản cũ; tuyệt đối tránh gắn volume tệp riêng tư hiện hành. Khi các phép kiểm tra đạt, khôi phục riêng dịch vụ bằng `--no-deps --no-build`:
 
 ```bash
 # 1. Quay lui riêng edulens-backend (giữ nguyên container postgres và admin-web)

@@ -72,6 +72,7 @@ cleanup() {
       -f "$REPO_ROOT/docker-compose.yml" -f "$REPO_ROOT/compose.self-hosted.yml" \
       down -v --remove-orphans >/dev/null 2>&1 || true
   fi
+  docker rm -fv "retry-1-$TEST_ID" "retry-2-$TEST_ID" >/dev/null 2>&1 || true
   docker volume rm -f "$PG_VOL" "$UP_VOL" "$DEMO_VOL" >/dev/null 2>&1 || true
   docker rm -f "edulens-tdd-${TEST_ID}" "foreign-be-port-${TEST_ID}" >/dev/null 2>&1 || true
   docker network rm "$EDGE_NET" >/dev/null 2>&1 || true
@@ -223,6 +224,21 @@ SEED_DEMO_DATA=false
 UNICLASS_EDGE_NETWORK=${EDGE_NET}
 EOF
 chmod 0600 "$TMP_ROOT/valid.env"
+
+# Exercise Compose interpolation with test-only placeholders, without logging its environment.
+for smtp_case in app legacy explicit; do
+  case "$smtp_case" in
+    app) legacy=; explicit=; expected=app ;;
+    legacy) legacy=legacy; explicit=; expected=legacy ;;
+    explicit) legacy=legacy; explicit=explicit; expected=explicit ;;
+  esac
+  MAIL_PASSWORD="$explicit" GMAIL_PASSWORD="$legacy" GMAIL_APP_PASSWORD=app \
+    UNICLASS_ENV_FILE="$TMP_ROOT/valid.env" docker compose --env-file "$TMP_ROOT/valid.env" \
+    -f "$CLEAN_REPO/docker-compose.yml" -f "$CLEAN_REPO/compose.self-hosted.yml" config --format json | \
+    python3 -c 'import json,sys; sys.exit(json.load(sys.stdin)["services"]["edulens-backend"]["environment"]["MAIL_PASSWORD"] != sys.argv[1])' "$expected" \
+    || fail "SMTP password interpolation failed for $smtp_case"
+done
+pass "SMTP password supports Gmail app passwords and preserves explicit and legacy precedence"
 
 cat > "$TMP_ROOT/seed-on.env" <<EOF
 POSTGRES_DB=uniclass
@@ -533,6 +549,32 @@ EXPECTED_IMG_ID=$(docker inspect --format '{{.Image}}' "$PG_CID_BEFORE")
 [ "$(docker image inspect --format '{{.Id}}' "$TEST_ROLLBACK_TAG")" = "$EXPECTED_IMG_ID" ] \
   || fail "rollback tag did not resolve to running container image ID"
 pass "preserve-rollback tags exact running container image ID and verifies tag resolution"
+
+# Simulate a retry after a different candidate exited. The last serving image tag must survive.
+retry_project="retry-$TEST_ID"
+retry_service() {
+  BACKEND_PROJECT_NAME="$retry_project" ROLLBACK_TAG_PREFIX="uniclass-tdd-prev-$TEST_ID" \
+    "$CHECK_SCRIPT" preserve-rollback
+}
+expect_nonzero retry_service
+ALLOW_NO_PREVIOUS_CONTAINER=true retry_service >/dev/null
+for n in 1 2; do
+  docker run --name "retry-$n-$TEST_ID" --label "com.docker.compose.project=$retry_project" \
+    --label com.docker.compose.service=edulens-backend --entrypoint /bin/true nginx:1.28-alpine
+  if [ "$n" = 1 ]; then
+    retry_output=$(retry_service)
+    candidate_image=$(docker inspect --format '{{.Image}}' "retry-$n-$TEST_ID")
+    candidate_digest=${candidate_image#sha256:}
+    expect_nonzero docker image inspect "uniclass-tdd-prev-$TEST_ID:${candidate_digest:0:12}"
+    grep -Fxq "ROLLBACK_TAG=" <<< "$retry_output" || fail "exited candidate advertised as rollback image"
+    [ "$(docker image inspect --format '{{.Id}}' "$TEST_ROLLBACK_TAG")" = "$EXPECTED_IMG_ID" ] \
+      || fail "retry lost previous rollback image"
+  else
+    expect_nonzero retry_service
+    ALLOW_NO_PREVIOUS_CONTAINER=true expect_nonzero retry_service
+  fi
+done
+pass "retry permits one exited service, preserves rollback and rejects ambiguous stopped services"
 
 # ==============================================================================
 # 4. verify-https-api tests (Section 5)

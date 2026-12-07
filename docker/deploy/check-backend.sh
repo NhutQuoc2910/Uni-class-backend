@@ -488,18 +488,29 @@ cmd_preserve_rollback() {
   local tag_prefix="${ROLLBACK_TAG_PREFIX:-uniclass-backend-prev}"
   local allow_missing="${ALLOW_NO_PREVIOUS_CONTAINER:-false}"
 
+  local filters=(--filter "label=com.docker.compose.project=$BACKEND_PROJECT_NAME"
+                 --filter "label=com.docker.compose.service=$target_service")
   local ids count
-  ids=$(docker ps -q \
-    --filter "label=com.docker.compose.project=${BACKEND_PROJECT_NAME}" \
-    --filter "label=com.docker.compose.service=${target_service}")
-  count=$(printf '%s\n' "$ids" | sed '/^$/d' | wc -l | tr -d ' ')
-
-  if [ "$count" -eq 0 ] && [ "$allow_missing" = "true" ]; then
-    echo "PREV_CONTAINER_ID="
-    echo "PREV_IMAGE_ID="
+  ids=$(docker ps -q "${filters[@]}")
+  if [ -z "$ids" ]; then
+    ids=$(docker ps -aq "${filters[@]}")
+    if [ -z "$ids" ] && [ "$allow_missing" = "true" ]; then
+      echo "PREV_CONTAINER_ID="
+      echo "PREV_IMAGE_ID="
+    elif [[ -n "$ids" && "$ids" != *$'\n'* ]] && \
+        [ "$(docker inspect --format '{{.State.Status}}' "$ids")" = exited ]; then
+      # An exited rollout may be the failed candidate. Keep the previous per-image tags.
+      echo "Recovery: one exited $target_service; retaining existing rollback tags." >&2
+      echo "PREV_CONTAINER_ID=$ids"
+      docker inspect --format 'PREV_IMAGE_ID={{.Image}}' "$ids"
+    else
+      echo "ERROR: cannot recover $BACKEND_PROJECT_NAME/$target_service: expected one exited container or an explicit first install" >&2
+      return 1
+    fi
     echo "ROLLBACK_TAG="
     return 0
   fi
+  count=$(printf '%s\n' "$ids" | wc -l)
   if [ "$count" -ne 1 ]; then
     echo "ERROR: expected 1 running container for ${BACKEND_PROJECT_NAME}/${target_service}, found ${count}" >&2
     exit 1
