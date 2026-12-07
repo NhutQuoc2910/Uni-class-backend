@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    mem_limit: 512m
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=25"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-uniclass}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      DB_MIGRATION_PASSWORD: ${DB_MIGRATION_PASSWORD:?Set DB_MIGRATION_PASSWORD}
+    volumes:
+      - uniclass-postgres:/var/lib/postgresql/data
+      - ./docker/postgres/10-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    image: redgate/flyway:10.10.0
+    profiles: ["migration"]
+    command: migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-uniclass}
+      FLYWAY_USER: uniclass_migrator
+      FLYWAY_PASSWORD: ${DB_MIGRATION_PASSWORD:?Set DB_MIGRATION_PASSWORD}
+      FLYWAY_CONNECT_RETRIES: "10"
+      REDGATE_DISABLE_TELEMETRY: "true"
+    volumes:
+      - ./src/main/resources/db/migration:/flyway/sql:ro
+    networks:
+      - database
+
+  edulens-backend:
+    env_file: !reset []
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: self-hosted
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-uniclass}
+      SPRING_DATASOURCE_USERNAME: uniclass_app
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?Set OTP_HMAC_SECRET}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-604800000}
+      MAIL_HOST: ${MAIL_HOST:-smtp.gmail.com}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-${GMAIL_USERNAME:-}}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-${GMAIL_PASSWORD:-${GMAIL_APP_PASSWORD:-}}}
+      FIREBASE_CONFIG_PATH: ${FIREBASE_CONFIG_PATH:-firebase-service-account.json}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
+      DEMO_ACCOUNT_PASSWORD: ${DEMO_ACCOUNT_PASSWORD:-}
+      STORAGE_TRUSTED_ORIGINS: ${STORAGE_TRUSTED_ORIGINS:-}
+      STORAGE_LOCAL_DIR: /app/uploads
+    volumes:
+      - uniclass-uploads:/app/uploads
+    networks:
+      - default
+      - admin-edge
+      - database
+
+volumes:
+  uniclass-postgres:
+  uniclass-uploads:
+
+networks:
+  database:
+    internal: true

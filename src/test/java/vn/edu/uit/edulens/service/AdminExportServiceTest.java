@@ -48,7 +48,7 @@ class AdminExportServiceTest {
     private final MaterialRepository materials = mock(MaterialRepository.class);
     private final SubmissionRepository submissions = mock(SubmissionRepository.class);
     private final AttendanceService attendanceService = mock(AttendanceService.class);
-    private final AdminUrlValidator urlValidator = new AdminUrlValidator("https://demo.supabase.co", "uniclass-files");
+    private final AdminUrlValidator urlValidator = new AdminUrlValidator("https://api.uniclass.example");
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-30T14:15:00Z"), ZoneId.of("Asia/Ho_Chi_Minh"));
 
     private final AdminUserService userService = new AdminUserService(users, members, classes);

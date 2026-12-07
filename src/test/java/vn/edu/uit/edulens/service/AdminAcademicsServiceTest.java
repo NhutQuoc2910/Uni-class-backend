@@ -50,7 +50,7 @@ class AdminAcademicsServiceTest {
     private final AssignmentRepository assignments = mock(AssignmentRepository.class);
     private final MaterialRepository materials = mock(MaterialRepository.class);
     private final SubmissionRepository submissions = mock(SubmissionRepository.class);
-    private final AdminUrlValidator urlValidator = new AdminUrlValidator("https://demo.supabase.co", "uniclass-files");
+    private final AdminUrlValidator urlValidator = new AdminUrlValidator("https://api.uniclass.example");
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-30T10:00:00Z"), ZoneId.of("Asia/Ho_Chi_Minh"));
 
     private final AdminAcademicsService service = new AdminAcademicsService(
@@ -237,7 +237,7 @@ class AdminAcademicsServiceTest {
         assertThat(first.category()).isEqualTo(AdminMaterialCategory.FILE);
         assertThat(first.fileType()).isEqualTo("PDF");
         assertThat(first.downloadUrl()).startsWith("https://demo.supabase.co/");
-        assertThat(first.externalLink()).isFalse();
+        assertThat(first.externalLink()).isTrue();
         assertThat(first.announcementContent()).isNull();
 
         AdminMaterialItem second = page.items().get(1);

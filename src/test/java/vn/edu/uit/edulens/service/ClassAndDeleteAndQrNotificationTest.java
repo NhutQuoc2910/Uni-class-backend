@@ -71,6 +71,7 @@ class ClassAndDeleteAndQrNotificationTest {
 
     @BeforeEach
     void setUp() {
+        ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
         classService = new ClassService(
                 courseClassRepository,
                 classMemberRepository,
@@ -80,7 +81,9 @@ class ClassAndDeleteAndQrNotificationTest {
                 submissionRepository,
                 attendanceSessionRepository,
                 attendanceRecordRepository,
-                classScheduleRepository
+                classScheduleRepository,
+                classAccess,
+                mock(FileAccessService.class)
         );
 
         assignmentService = new AssignmentService(
@@ -88,7 +91,9 @@ class ClassAndDeleteAndQrNotificationTest {
                 submissionRepository,
                 userRepository,
                 courseClassRepository,
-                classMemberRepository
+                classMemberRepository,
+                classAccess,
+                mock(FileAccessService.class)
         );
 
         scheduleService = new ScheduleService(
@@ -362,6 +367,7 @@ class ClassAndDeleteAndQrNotificationTest {
     @Test
     @DisplayName("getClassDetail: Khi có phiên điểm danh OPEN, tạo thông báo khẩn cấp đầu danh sách")
     void getClassDetail_OpenAttendanceSession_PrependsAnnouncement() {
+        when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true);
         AttendanceSession openSession = AttendanceSession.builder()
                 .id(UUID.randomUUID())
                 .courseClass(courseClass)
@@ -391,6 +397,7 @@ class ClassAndDeleteAndQrNotificationTest {
     @Test
     @DisplayName("getClassDetail: Khi sinh viên đã điểm danh (PRESENT) trong phiên OPEN, unread = false")
     void getClassDetail_OpenAttendanceSession_AlreadyPresent_UnreadIsFalse() {
+        when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true);
         AttendanceSession openSession = AttendanceSession.builder()
                 .id(UUID.randomUUID())
                 .courseClass(courseClass)

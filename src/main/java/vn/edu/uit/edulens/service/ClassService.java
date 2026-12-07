@@ -22,8 +22,10 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
@@ -42,21 +44,8 @@ public class ClassService {
     private final AttendanceSessionRepository attendanceSessionRepository;
     private final AttendanceRecordRepository attendanceRecordRepository;
     private final ClassScheduleRepository classScheduleRepository;
-
-    public ClassService(
-            CourseClassRepository courseClassRepository,
-            ClassMemberRepository classMemberRepository,
-            UserRepository userRepository,
-            MaterialRepository materialRepository,
-            AssignmentRepository assignmentRepository,
-            SubmissionRepository submissionRepository,
-            AttendanceSessionRepository attendanceSessionRepository,
-            AttendanceRecordRepository attendanceRecordRepository
-    ) {
-        this(courseClassRepository, classMemberRepository, userRepository, materialRepository,
-                assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, null);
-    }
+    private final ClassAccessService classAccess;
+    private final FileAccessService fileAccess;
 
     @Autowired
     public ClassService(
@@ -68,7 +57,9 @@ public class ClassService {
             SubmissionRepository submissionRepository,
             AttendanceSessionRepository attendanceSessionRepository,
             AttendanceRecordRepository attendanceRecordRepository,
-            ClassScheduleRepository classScheduleRepository
+            ClassScheduleRepository classScheduleRepository,
+            ClassAccessService classAccess,
+            FileAccessService fileAccess
     ) {
         this.courseClassRepository = courseClassRepository;
         this.classMemberRepository = classMemberRepository;
@@ -79,6 +70,8 @@ public class ClassService {
         this.attendanceSessionRepository = attendanceSessionRepository;
         this.attendanceRecordRepository = attendanceRecordRepository;
         this.classScheduleRepository = classScheduleRepository;
+        this.classAccess = classAccess;
+        this.fileAccess = fileAccess;
     }
 
     @Autowired(required = false)
@@ -183,9 +176,10 @@ public class ClassService {
     }
 
     @Transactional(readOnly = true)
-    public List<ClassMemberItemResponse> getClassMembers(UUID classId) {
-        courseClassRepository.findById(classId)
+    public List<ClassMemberItemResponse> getClassMembers(UUID classId, UUID lecturerId) {
+        CourseClass cc = courseClassRepository.findById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
+        classAccess.requireLecturer(cc, lecturerId);
 
         List<ClassMember> members = classMemberRepository.findByCourseClassId(classId);
         List<AttendanceSession> sessions = attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(classId);
@@ -276,14 +270,17 @@ public class ClassService {
     }
 
     @Transactional
-    public void removeClassMember(UUID classId, UUID studentId) {
+    public void removeClassMember(UUID classId, UUID studentId, UUID lecturerId) {
+        CourseClass cc = courseClassRepository.findById(classId)
+                .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
+        classAccess.requireLecturer(cc, lecturerId);
         ClassMember member = classMemberRepository.findByCourseClassIdAndStudentId(classId, studentId)
                 .orElseThrow(() -> new AppException(ErrorCode.MEMBER_NOT_FOUND));
         classMemberRepository.delete(member);
     }
 
     @Transactional
-    public ClassDetailResponse.MaterialItem createMaterial(UUID classId, CreateMaterialRequest request) {
+    public ClassDetailResponse.MaterialItem createMaterial(UUID classId, UUID lecturerId, CreateMaterialRequest request) {
         if (request == null
                 || request.getTitle() == null || request.getTitle().isBlank()
                 || request.getFileUrl() == null || request.getFileUrl().isBlank()) {
@@ -292,37 +289,37 @@ public class ClassService {
 
         CourseClass cc = courseClassRepository.findById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
+        classAccess.requireLecturer(cc, lecturerId);
 
         if (cc.getStatus() == ClassStatus.ARCHIVED) {
             throw new AppException(ErrorCode.CLASS_ARCHIVED);
         }
 
         String fileType;
-        if (request.getFileType() != null && !request.getFileType().isBlank()) {
-            fileType = request.getFileType().trim().toUpperCase();
-        } else if (Boolean.TRUE.equals(request.getUrgentAnnouncement())) {
+        if (Boolean.TRUE.equals(request.getUrgentAnnouncement())) {
             fileType = "URGENT_ANNOUNCEMENT";
+        } else if (request.getFileType() != null && !request.getFileType().isBlank()) {
+            fileType = request.getFileType().trim().toUpperCase(Locale.ROOT);
         } else {
             fileType = "PDF";
         }
+
+        boolean isUrgentAnn = "URGENT_ANNOUNCEMENT".equals(fileType);
+        boolean isAnnouncement = "ANNOUNCEMENT".equals(fileType) || isUrgentAnn;
+        String value = request.getFileUrl().trim();
+        String fileUrl = isAnnouncement ? value : fileAccess.attachManagedFile(value, lecturerId, Set.of("materials"));
 
         Material material = Material.builder()
                 .id(UUID.randomUUID())
                 .courseClass(cc)
                 .title(request.getTitle().trim())
-                .fileUrl(request.getFileUrl().trim())
+                .fileUrl(fileUrl)
                 .fileType(fileType)
                 .createdAt(Instant.now())
                 .build();
 
         Material saved = materialRepository.save(material);
         Material effective = saved != null ? saved : material;
-
-        boolean isUrgentAnn = Boolean.TRUE.equals(request.getUrgentAnnouncement())
-                || "URGENT_ANNOUNCEMENT".equalsIgnoreCase(request.getFileType())
-                || "URGENT_ANNOUNCEMENT".equalsIgnoreCase(fileType);
-        boolean isAnnouncement = "ANNOUNCEMENT".equalsIgnoreCase(fileType)
-                || isUrgentAnn;
 
         if (isAnnouncement && firebaseService != null) {
             try {
@@ -402,11 +399,12 @@ public class ClassService {
     }
 
     @Transactional(readOnly = true)
-    public ClassStatisticsResponse getClassStatistics(UUID classId) {
+    public ClassStatisticsResponse getClassStatistics(UUID classId, UUID lecturerId) {
         CourseClass cc = courseClassRepository.findById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
+        classAccess.requireLecturer(cc, lecturerId);
 
-        List<ClassMemberItemResponse> members = getClassMembers(classId);
+        List<ClassMemberItemResponse> members = getClassMembers(classId, lecturerId);
         int enrolledCount = members.size();
 
         List<ClassMemberItemResponse> warningStudents = new ArrayList<>();
@@ -498,6 +496,7 @@ public class ClassService {
     public ClassDetailResponse getClassDetail(UUID classId, UUID userId, Role role) {
         CourseClass cc = courseClassRepository.findById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
+        classAccess.requireClassRead(cc, userId, role);
 
         Instant now = Instant.now();
         int enrolledCount = (int) classMemberRepository.countByCourseClassId(classId);
@@ -666,9 +665,11 @@ public class ClassService {
     }
 
     @Transactional(readOnly = true)
-    public ClassGradesResponse getClassGrades(UUID classId, UUID studentId) {
+    public ClassGradesResponse getClassGrades(UUID classId, UUID userId, Role role) {
         CourseClass cc = courseClassRepository.findById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
+        classAccess.requireClassRead(cc, userId, role);
+        UUID studentId = role == Role.ROLE_STUDENT ? userId : null;
 
         String lecturerName = cc.getLecturer() != null ? cc.getLecturer().getFullName() : "";
         String lecturerInitial = extractLecturerInitial(lecturerName);

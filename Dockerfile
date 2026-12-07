@@ -1,7 +1,7 @@
 # ==========================================
-# STAGE 1: Build file JAR với Maven & JDK 17
+# STAGE 1: Build file JAR với Maven & JDK 21
 # ==========================================
-FROM maven:3.9.6-eclipse-temurin-17 AS build
+FROM maven:3.9.6-eclipse-temurin-21 AS build
 WORKDIR /app
 
 # Tải trước dependencies để cache layer (giúp build lại trên VPS cực nhanh)
@@ -13,9 +13,9 @@ COPY src ./src
 RUN mvn clean package -DskipTests -B
 
 # ==========================================
-# STAGE 2: Chạy ứng dụng với JRE 17 Alpine
+# STAGE 2: Chạy ứng dụng với JRE 21 Alpine
 # ==========================================
-FROM eclipse-temurin:17-jre-alpine
+FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
 # Cài đặt tzdata và đặt múi giờ Việt Nam (quan trọng cho hạn OTP 5 phút)

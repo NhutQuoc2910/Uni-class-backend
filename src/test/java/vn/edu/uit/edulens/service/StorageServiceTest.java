@@ -4,16 +4,22 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.core.io.Resource;
 import org.springframework.mock.web.MockMultipartFile;
 import vn.edu.uit.edulens.dto.response.FileUploadResponse;
+import vn.edu.uit.edulens.entity.StoredFile;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 
+import vn.edu.uit.edulens.repository.StoredFileRepository;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 
@@ -24,20 +30,32 @@ import static org.mockito.Mockito.*;
 class StorageServiceTest {
 
     private StorageService storageService;
+    private StoredFileRepository storedFiles;
 
     @TempDir
     Path tempDir;
 
     @BeforeEach
     void setUp() {
-        storageService = new StorageService();
-        storageService.setLocalDir(tempDir.toString());
-        storageService.setSupabaseBucket("uniclass-files");
+        storedFiles = mock(StoredFileRepository.class);
+        storageService = new StorageService(storedFiles, tempDir.toString());
     }
 
     @Test
-    @DisplayName("uploadFile: Lưu trữ local thành công khi không cấu hình Supabase")
-    void uploadFile_LocalFallback_Success() throws IOException {
+    void rejectsNonImageAvatarAndUnknownFolder() {
+        MockMultipartFile disguised = new MockMultipartFile(
+                "file", "avatar.png", "image/png", "%PDF-1.7".getBytes());
+        assertEquals(ErrorCode.INVALID_FILE_TYPE, assertThrows(AppException.class,
+                () -> storageService.uploadFile(disguised, "avatars", UUID.randomUUID())).getErrorCode());
+
+        MockMultipartFile document = new MockMultipartFile(
+                "file", "exam.pdf", "application/pdf", "%PDF-1.7".getBytes());
+        assertEquals(ErrorCode.INVALID_INPUT, assertThrows(AppException.class,
+                () -> storageService.uploadFile(document, "other", UUID.randomUUID())).getErrorCode());
+    }
+
+    @Test
+    void uploadReturnsRelativeUrlAndPersistsOwner() throws IOException {
         MockMultipartFile file = new MockMultipartFile(
                 "file",
                 "lecture-notes.pdf",
@@ -46,7 +64,7 @@ class StorageServiceTest {
         );
 
         UUID uploaderId = UUID.randomUUID();
-        FileUploadResponse response = storageService.uploadFile(file, "materials", uploaderId);
+        FileUploadResponse response = storageService.uploadFile(file, " MATERIALS ", uploaderId);
 
         assertNotNull(response);
         assertNotNull(response.getFileName());
@@ -54,6 +72,15 @@ class StorageServiceTest {
         assertTrue(response.getFileUrl().startsWith("/api/v1/storage/files/materials/"));
         assertEquals("application/pdf", response.getFileType());
         assertEquals("Sample PDF content".length(), response.getFileSize());
+
+        var metadata = ArgumentCaptor.forClass(StoredFile.class);
+        verify(storedFiles).saveAndFlush(metadata.capture());
+        assertEquals("materials/" + response.getFileName(), metadata.getValue().getStorageKey());
+        assertEquals(uploaderId, metadata.getValue().getUploadedBy());
+        assertEquals("application/pdf", metadata.getValue().getContentType());
+        assertEquals(response.getFileSize(), metadata.getValue().getSizeBytes());
+        assertNotNull(metadata.getValue().getCreatedAt());
+        assertNull(metadata.getValue().getFirstAttachedAt());
 
         // Test loading back the saved file
         Resource resource = storageService.loadFileAsResource("materials", response.getFileName());
@@ -63,7 +90,7 @@ class StorageServiceTest {
 
     @Test
     @DisplayName("uploadFile: Hỗ trợ các định dạng Office (.ppt, .xls), nén (.rar) và ảnh (.bin fallback từ Android)")
-    void uploadFile_OfficeArchiveAndAndroidFallback_Success() {
+    void uploadFile_OfficeArchiveAndAndroidFallback_Success() throws IOException {
         UUID uploaderId = UUID.randomUUID();
 
         MockMultipartFile pptFile = new MockMultipartFile(
@@ -72,8 +99,9 @@ class StorageServiceTest {
                 "application/vnd.ms-powerpoint",
                 "PPT content".getBytes()
         );
-        FileUploadResponse pptResp = storageService.uploadFile(pptFile, "materials", uploaderId);
+        FileUploadResponse pptResp = storageService.uploadFile(pptFile, null, uploaderId);
         assertTrue(pptResp.getFileName().endsWith(".ppt"));
+        assertTrue(pptResp.getFileUrl().startsWith("/api/v1/storage/files/materials/"));
 
         MockMultipartFile rarFile = new MockMultipartFile(
                 "file",
@@ -84,11 +112,13 @@ class StorageServiceTest {
         FileUploadResponse rarResp = storageService.uploadFile(rarFile, "assignments", uploaderId);
         assertTrue(rarResp.getFileName().endsWith(".rar"));
 
+        ByteArrayOutputStream image = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "jpeg", image));
         MockMultipartFile androidPhotoPickerFile = new MockMultipartFile(
                 "file",
                 "tep_tin_chon.bin",
                 "image/jpeg",
-                "JPEG bytes".getBytes()
+                image.toByteArray()
         );
         FileUploadResponse avatarResp = storageService.uploadFile(androidPhotoPickerFile, "avatars", uploaderId);
         assertTrue(avatarResp.getFileName().endsWith(".jpg"));
@@ -96,62 +126,16 @@ class StorageServiceTest {
     }
 
     @Test
-    @DisplayName("uploadFile: Upload thành công lên Supabase Storage khi có cấu hình")
-    void uploadFile_Supabase_Success() throws Exception {
-        storageService.setSupabaseUrl("https://example.supabase.co");
-        storageService.setSupabaseKey("secret-service-role-key");
-
-        HttpClient mockHttpClient = mock(HttpClient.class);
-        @SuppressWarnings("unchecked")
-        HttpResponse<String> mockResponse = (HttpResponse<String>) mock(HttpResponse.class);
-        when(mockResponse.statusCode()).thenReturn(200);
-        when(mockResponse.body()).thenReturn("{\"Key\":\"materials/file.png\"}");
-        when(mockHttpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
-                .thenReturn(mockResponse);
-
-        storageService.setHttpClient(mockHttpClient);
-
+    void failedUploadLeavesNoReadableFile() throws IOException {
+        when(storedFiles.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("metadata write failed"));
         MockMultipartFile file = new MockMultipartFile(
-                "file",
-                "diagram.png",
-                "image/png",
-                new byte[]{1, 2, 3, 4}
-        );
+                "file", "diagram.pdf", "application/pdf", new byte[]{1, 2, 3, 4});
 
-        FileUploadResponse response = storageService.uploadFile(file, "materials", UUID.randomUUID());
-
-        assertNotNull(response);
-        assertTrue(response.getFileUrl().startsWith("https://example.supabase.co/storage/v1/object/public/uniclass-files/materials/"));
-        assertEquals("image/png", response.getFileType());
-        assertEquals(4, response.getFileSize());
-    }
-
-    @Test
-    @DisplayName("uploadFile: Supabase Storage trả về lỗi HTTP ném FILE_UPLOAD_FAILED")
-    void uploadFile_SupabaseFailure_ThrowsFileUploadFailed() throws Exception {
-        storageService.setSupabaseUrl("https://example.supabase.co");
-        storageService.setSupabaseKey("secret-service-role-key");
-
-        HttpClient mockHttpClient = mock(HttpClient.class);
-        @SuppressWarnings("unchecked")
-        HttpResponse<String> mockResponse = (HttpResponse<String>) mock(HttpResponse.class);
-        when(mockResponse.statusCode()).thenReturn(500);
-        when(mockResponse.body()).thenReturn("Internal Server Error");
-        when(mockHttpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
-                .thenReturn(mockResponse);
-
-        storageService.setHttpClient(mockHttpClient);
-
-        MockMultipartFile file = new MockMultipartFile(
-                "file",
-                "diagram.png",
-                "image/png",
-                new byte[]{1, 2, 3, 4}
-        );
-
-        AppException ex = assertThrows(AppException.class, () ->
-                storageService.uploadFile(file, "materials", UUID.randomUUID()));
-        assertEquals(ErrorCode.FILE_UPLOAD_FAILED, ex.getErrorCode());
+        assertEquals(ErrorCode.FILE_UPLOAD_FAILED, assertThrows(AppException.class,
+                () -> storageService.uploadFile(file, "materials", UUID.randomUUID())).getErrorCode());
+        try (var entries = Files.list(tempDir.resolve("materials"))) {
+            assertEquals(0, entries.count());
+        }
     }
 
     @Test
@@ -228,10 +212,10 @@ class StorageServiceTest {
     }
 
     @Test
-    @DisplayName("loadFileAsResource: Tệp không tồn tại ném FILE_UPLOAD_FAILED")
-    void loadFileAsResource_NotFound_ThrowsFileUploadFailed() {
+    @DisplayName("loadFileAsResource: Tệp không tồn tại ném FILE_NOT_FOUND")
+    void loadFileAsResource_NotFound_ThrowsFileNotFound() {
         AppException ex = assertThrows(AppException.class, () ->
                 storageService.loadFileAsResource("materials", "non-existent-file.pdf"));
-        assertEquals(ErrorCode.FILE_UPLOAD_FAILED, ex.getErrorCode());
+        assertEquals(ErrorCode.FILE_NOT_FOUND, ex.getErrorCode());
     }
 }

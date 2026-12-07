@@ -108,9 +108,10 @@ public class ClassController {
     @Operation(summary = "Lấy danh sách sinh viên trong lớp kèm thống kê chuyên cần và bài tập")
     @GetMapping("/{classId}/members")
     public ResponseEntity<ApiResponse<List<ClassMemberItemResponse>>> getClassMembers(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID classId
     ) {
-        List<ClassMemberItemResponse> members = classService.getClassMembers(classId);
+        List<ClassMemberItemResponse> members = classService.getClassMembers(classId, userDetails.getId());
         return ResponseEntity.ok(ApiResponse.success(members));
     }
 
@@ -118,10 +119,11 @@ public class ClassController {
     @Operation(summary = "Giảng viên xóa sinh viên khỏi lớp học")
     @DeleteMapping("/{classId}/members/{studentId}")
     public ResponseEntity<ApiResponse<Void>> removeClassMember(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID classId,
             @PathVariable UUID studentId
     ) {
-        classService.removeClassMember(classId, studentId);
+        classService.removeClassMember(classId, studentId, userDetails.getId());
         return ResponseEntity.ok(ApiResponse.success("Đã xóa sinh viên khỏi lớp học", null));
     }
 
@@ -129,10 +131,11 @@ public class ClassController {
     @Operation(summary = "Giảng viên đăng tải tài liệu hoặc thông báo mới cho lớp học")
     @PostMapping("/{classId}/materials")
     public ResponseEntity<ApiResponse<ClassDetailResponse.MaterialItem>> createMaterial(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID classId,
             @Valid @RequestBody CreateMaterialRequest request
     ) {
-        ClassDetailResponse.MaterialItem created = classService.createMaterial(classId, request);
+        ClassDetailResponse.MaterialItem created = classService.createMaterial(classId, userDetails.getId(), request);
         return ResponseEntity.ok(ApiResponse.success("Đăng tải tài liệu thành công", created));
     }
 
@@ -153,10 +156,11 @@ public class ClassController {
     @Operation(summary = "Giảng viên tạo bài tập mới cho lớp học")
     @PostMapping("/{classId}/assignments")
     public ResponseEntity<ApiResponse<ClassDetailResponse.ClassAssignmentItem>> createAssignment(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID classId,
             @Valid @RequestBody CreateAssignmentRequest request
     ) {
-        ClassDetailResponse.ClassAssignmentItem created = assignmentService.createAssignment(classId, request);
+        ClassDetailResponse.ClassAssignmentItem created = assignmentService.createAssignment(classId, userDetails.getId(), request);
         return ResponseEntity.ok(ApiResponse.success("Tạo bài tập mới thành công", created));
     }
 
@@ -190,9 +194,10 @@ public class ClassController {
     @Operation(summary = "Lấy thống kê cuối kỳ của lớp học (chuyên cần, cảnh báo vắng >20%, phổ điểm 6 cột)")
     @GetMapping("/{classId}/statistics")
     public ResponseEntity<ApiResponse<ClassStatisticsResponse>> getClassStatistics(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID classId
     ) {
-        ClassStatisticsResponse stats = classService.getClassStatistics(classId);
+        ClassStatisticsResponse stats = classService.getClassStatistics(classId, userDetails.getId());
         return ResponseEntity.ok(ApiResponse.success(stats));
     }
 
@@ -202,8 +207,8 @@ public class ClassController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID classId
     ) {
-        UUID studentId = userDetails != null ? userDetails.getId() : null;
-        ClassGradesResponse grades = classService.getClassGrades(classId, studentId);
+        ClassGradesResponse grades = classService.getClassGrades(
+                classId, userDetails.getId(), userDetails.getUser().getRole());
         return ResponseEntity.ok(ApiResponse.success(grades));
     }
     // ==================== CLASS SCHEDULE ====================

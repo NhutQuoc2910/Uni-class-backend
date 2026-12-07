@@ -17,6 +17,14 @@ import java.util.UUID;
 
 @Repository
 public interface MaterialRepository extends JpaRepository<Material, UUID>, JpaSpecificationExecutor<Material> {
+    @Query(value = """
+            SELECT * FROM materials
+            WHERE file_url = :url
+              AND file_url LIKE '/api/v1/storage/files/materials/%'
+              AND upper(trim(coalesce(file_type, ''))) NOT IN ('ANNOUNCEMENT', 'URGENT_ANNOUNCEMENT')
+            """, nativeQuery = true)
+    List<Material> findManagedFilesByUrl(@Param("url") String url);
+
     List<Material> findByCourseClassIdOrderByCreatedAtDesc(UUID classId);
     long countByCourseClassId(UUID classId);
     long countByCourseClassIdIn(Collection<UUID> classIds);

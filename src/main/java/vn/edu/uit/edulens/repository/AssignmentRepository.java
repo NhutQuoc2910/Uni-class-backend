@@ -19,6 +19,9 @@ import java.util.UUID;
 
 @Repository
 public interface AssignmentRepository extends JpaRepository<Assignment, UUID>, JpaSpecificationExecutor<Assignment> {
+    @EntityGraph(attributePaths = "courseClass")
+    List<Assignment> findAllByAttachmentUrl(String attachmentUrl);
+
     List<Assignment> findByCourseClassIdOrderByDeadlineAsc(UUID classId);
     List<Assignment> findByCourseClassIdAndDeadlineAfterOrderByDeadlineAsc(UUID classId, Instant now);
     long countByCourseClassIdAndDeadlineAfter(UUID classId, Instant now);

@@ -32,11 +32,12 @@ public class AssignmentController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID assignmentId
     ) {
-        UUID studentId = userDetails != null ? userDetails.getId() : null;
-        AssignmentDetailResponse detail = assignmentService.getAssignmentDetail(assignmentId, studentId);
+        AssignmentDetailResponse detail = assignmentService.getAssignmentDetail(
+                assignmentId, userDetails.getId(), userDetails.getUser().getRole());
         return ResponseEntity.ok(ApiResponse.success(detail));
     }
 
+    @PreAuthorize("hasAuthority('ROLE_STUDENT')")
     @Operation(summary = "Sinh viên nộp hoặc nộp lại bài tập")
     @PostMapping("/{assignmentId}/submit")
     public ResponseEntity<ApiResponse<AssignmentDetailResponse>> submitAssignment(
@@ -56,9 +57,10 @@ public class AssignmentController {
     @Operation(summary = "Giảng viên lấy danh sách bài nộp của bài tập kèm thống kê tiến độ")
     @GetMapping("/{assignmentId}/submissions")
     public ResponseEntity<ApiResponse<AssignmentSubmissionListResponse>> getAssignmentSubmissions(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID assignmentId
     ) {
-        AssignmentSubmissionListResponse submissions = assignmentService.getAssignmentSubmissions(assignmentId);
+        AssignmentSubmissionListResponse submissions = assignmentService.getAssignmentSubmissions(assignmentId, userDetails.getId());
         return ResponseEntity.ok(ApiResponse.success(submissions));
     }
 
@@ -66,11 +68,13 @@ public class AssignmentController {
     @Operation(summary = "Giảng viên chấm điểm và nhận xét bài nộp của sinh viên")
     @PutMapping("/{assignmentId}/submissions/{studentId}/grade")
     public ResponseEntity<ApiResponse<AssignmentSubmissionListResponse>> gradeSubmission(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID assignmentId,
             @PathVariable UUID studentId,
             @Valid @RequestBody GradeSubmissionRequest request
     ) {
-        AssignmentSubmissionListResponse updated = assignmentService.gradeSubmission(assignmentId, studentId, request);
+        AssignmentSubmissionListResponse updated = assignmentService.gradeSubmission(
+                assignmentId, studentId, userDetails.getId(), request);
         return ResponseEntity.ok(ApiResponse.success("Chấm điểm bài nộp thành công", updated));
     }
 }

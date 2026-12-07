@@ -11,17 +11,17 @@ services:
     ports:
       - "8080:8080"
     env_file:
-      - .env
+      - ${UNICLASS_ENV_FILE:-.env}
     environment:
       - TZ=Asia/Ho_Chi_Minh
-      - DB_URL=${DB_URL}
-      - DB_USERNAME=${DB_USERNAME}
+      - DB_URL=${DB_URL:-}
+      - DB_USERNAME=${DB_USERNAME:-}
       - DB_PASSWORD=${DB_PASSWORD}
       - JWT_SECRET=${JWT_SECRET}
       - OTP_HMAC_SECRET=${OTP_HMAC_SECRET:-UniClassDefaultHmacSecretKey2026Fixed}
       - OTP_LOG_CODE=${OTP_LOG_CODE:-false}
-      - MAIL_USERNAME=${MAIL_USERNAME}
-      - MAIL_PASSWORD=${MAIL_PASSWORD}
+      - MAIL_USERNAME=${MAIL_USERNAME:-}
+      - MAIL_PASSWORD=${MAIL_PASSWORD:-}
       - PORT=${PORT:-8080}
     volumes:
       - edulens-uploads:/app/uploads

@@ -13,6 +13,7 @@ import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.UserRepository;
 
+import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
@@ -22,6 +23,7 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final FileAccessService fileAccess;
 
     @Transactional(readOnly = true)
     public UserResponse getProfile(UUID userId) {
@@ -48,7 +50,7 @@ public class UserService {
         }
 
         if (request.getAvatarUrl() != null) {
-            user.setAvatarUrl(request.getAvatarUrl());
+            user.setAvatarUrl(fileAccess.attachManagedFile(request.getAvatarUrl(), userId, Set.of("avatars"), user.getAvatarUrl()));
         }
 
         if (request.getFcmToken() != null) {

@@ -1,0 +1,681 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname "$0")" && pwd -P)
+REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd -P)
+CHECK_SCRIPT="$SCRIPT_DIR/check-backend.sh"
+
+PASS_COUNT=0
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+pass() {
+  PASS_COUNT=$((PASS_COUNT + 1))
+  echo "PASS [$PASS_COUNT]: $*"
+}
+
+expect_exit() {
+  local expected=$1
+  shift
+  local rc=0
+  "$@" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -ne "$expected" ]; then
+    fail "expected exit $expected, got $rc for: $*"
+  fi
+}
+
+expect_nonzero() {
+  local rc=0
+  "$@" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    fail "expected non-zero exit, got 0 for: $*"
+  fi
+}
+
+expect_fail_containing() {
+  local needle=$1
+  shift
+  local rc=0
+  local out=""
+  out=$("$@" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    fail "expected failure containing '$needle', got exit 0 for: $*"
+  fi
+  if ! printf '%s' "$out" | grep -Fq "$needle"; then
+    echo "$out" >&2
+    fail "expected failure output to contain '$needle' (rc=$rc)"
+  fi
+}
+
+[ -x "$CHECK_SCRIPT" ] || fail "missing executable $CHECK_SCRIPT"
+
+TMP_ROOT=$(mktemp -d)
+TEST_ID="tdd$$"
+PG_PROJ="uniclass-be-${TEST_ID}"
+EDGE_NET="uniclass-edge-${TEST_ID}"
+PG_VOL="${PG_PROJ}_uniclass-postgres"
+UP_VOL="${PG_PROJ}_uniclass-uploads"
+DEMO_VOL="${PG_PROJ}_uniclass-demo-uploads"
+DB_PORT=$((16000 + ($$ % 2000)))
+HTTP_PID=""
+
+cleanup() {
+  if [ -n "$HTTP_PID" ]; then
+    kill "$HTTP_PID" >/dev/null 2>&1 || true
+    wait "$HTTP_PID" 2>/dev/null || true
+  fi
+  if [ -f "$TMP_ROOT/valid.env" ]; then
+    UNICLASS_ENV_FILE="$TMP_ROOT/valid.env" UNICLASS_EDGE_NETWORK="$EDGE_NET" \
+      docker compose --env-file "$TMP_ROOT/valid.env" -p "$PG_PROJ" \
+      -f "$REPO_ROOT/docker-compose.yml" -f "$REPO_ROOT/compose.self-hosted.yml" \
+      down -v --remove-orphans >/dev/null 2>&1 || true
+  fi
+  docker rm -fv "retry-1-$TEST_ID" "retry-2-$TEST_ID" >/dev/null 2>&1 || true
+  docker volume rm -f "$PG_VOL" "$UP_VOL" "$DEMO_VOL" >/dev/null 2>&1 || true
+  docker rm -f "edulens-tdd-${TEST_ID}" "foreign-be-port-${TEST_ID}" >/dev/null 2>&1 || true
+  docker network rm "$EDGE_NET" >/dev/null 2>&1 || true
+  if [ -n "${TEST_ROLLBACK_TAG:-}" ]; then
+    docker rmi "$TEST_ROLLBACK_TAG" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$TMP_ROOT"
+}
+trap cleanup EXIT
+
+# ==============================================================================
+# 1. verify-surefire-it tests (Section 2)
+# ==============================================================================
+SUREFIRE_FIX="$TMP_ROOT/surefire"
+mkdir -p "$SUREFIRE_FIX/src/vn/example" "$SUREFIRE_FIX/reports"
+touch "$SUREFIRE_FIX/src/vn/example/AlphaPostgresIT.java"
+touch "$SUREFIRE_FIX/src/vn/example/BetaPostgresIT.java"
+
+cat > "$SUREFIRE_FIX/reports/TEST-vn.example.AlphaPostgresIT.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="vn.example.AlphaPostgresIT" tests="3" errors="0" skipped="0" failures="0"/>
+XML
+
+# Missing BetaPostgresIT XML must fail
+expect_nonzero "$CHECK_SCRIPT" verify-surefire-it \
+  --test-src-dir "$SUREFIRE_FIX/src" --reports-dir "$SUREFIRE_FIX/reports"
+pass "verify-surefire-it rejects missing *PostgresIT Surefire report"
+
+# Skipped > 0 must fail
+cat > "$SUREFIRE_FIX/reports/TEST-vn.example.BetaPostgresIT.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="vn.example.BetaPostgresIT" tests="2" errors="0" skipped="1" failures="0"/>
+XML
+expect_nonzero "$CHECK_SCRIPT" verify-surefire-it \
+  --test-src-dir "$SUREFIRE_FIX/src" --reports-dir "$SUREFIRE_FIX/reports"
+pass "verify-surefire-it rejects skipped *PostgresIT tests"
+
+# Tests == 0 must fail
+cat > "$SUREFIRE_FIX/reports/TEST-vn.example.BetaPostgresIT.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="vn.example.BetaPostgresIT" tests="0" errors="0" skipped="0" failures="0"/>
+XML
+expect_nonzero "$CHECK_SCRIPT" verify-surefire-it \
+  --test-src-dir "$SUREFIRE_FIX/src" --reports-dir "$SUREFIRE_FIX/reports"
+pass "verify-surefire-it rejects zero-test *PostgresIT report"
+
+# All executed with 0 errors/failures/skipped must pass
+cat > "$SUREFIRE_FIX/reports/TEST-vn.example.BetaPostgresIT.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="vn.example.BetaPostgresIT" tests="2" errors="0" skipped="0" failures="0"/>
+XML
+"$CHECK_SCRIPT" verify-surefire-it \
+  --test-src-dir "$SUREFIRE_FIX/src" --reports-dir "$SUREFIRE_FIX/reports" >/dev/null
+pass "verify-surefire-it passes when every *PostgresIT ran with 0 errors/failures/skipped"
+
+# ==============================================================================
+# 2. checkout-sha tests (Section 3)
+# ==============================================================================
+GIT_FIX="$TMP_ROOT/git"
+mkdir -p "$GIT_FIX"
+git init --bare -b main "$GIT_FIX/origin.git" >/dev/null
+git clone "$GIT_FIX/origin.git" "$GIT_FIX/work" >/dev/null 2>&1
+git -C "$GIT_FIX/work" config user.email "ci@example.test"
+git -C "$GIT_FIX/work" config user.name "CI Test"
+printf '.env\n' > "$GIT_FIX/work/.gitignore"
+printf 'v1\n' > "$GIT_FIX/work/app.txt"
+git -C "$GIT_FIX/work" add .gitignore app.txt
+git -C "$GIT_FIX/work" commit -m "c1" >/dev/null
+SHA_C1=$(git -C "$GIT_FIX/work" rev-parse HEAD)
+git -C "$GIT_FIX/work" push -u origin main >/dev/null 2>&1
+
+git clone "$GIT_FIX/origin.git" "$GIT_FIX/vps" >/dev/null 2>&1
+git -C "$GIT_FIX/vps" config user.email "vps@example.test"
+git -C "$GIT_FIX/vps" config user.name "VPS"
+
+# Push c2 and c3 from developer workdir
+printf 'v2\n' > "$GIT_FIX/work/app.txt"
+git -C "$GIT_FIX/work" commit -am "c2" >/dev/null
+SHA_C2=$(git -C "$GIT_FIX/work" rev-parse HEAD)
+printf 'v3\n' > "$GIT_FIX/work/app.txt"
+git -C "$GIT_FIX/work" commit -am "c3" >/dev/null
+SHA_C3=$(git -C "$GIT_FIX/work" rev-parse HEAD)
+git -C "$GIT_FIX/work" push origin main >/dev/null 2>&1
+
+# 2a. Superseded SHA (SHA_C2 while origin/main is at SHA_C3) -> exit 10 (skip) & leave HEAD at SHA_C1
+expect_exit 10 env BACKEND_REPO_DIR="$GIT_FIX/vps" "$CHECK_SCRIPT" checkout-sha "$SHA_C2"
+[ "$(git -C "$GIT_FIX/vps" rev-parse HEAD)" = "$SHA_C1" ] || fail "superseded SHA changed HEAD"
+pass "checkout-sha skips superseded SHA with exit 10 without changing HEAD"
+
+# 2b. Dirty untracked non-ignored file -> exit 1 & preserve file
+printf 'keep-me\n' > "$GIT_FIX/vps/untracked.txt"
+expect_exit 1 env BACKEND_REPO_DIR="$GIT_FIX/vps" "$CHECK_SCRIPT" checkout-sha "$SHA_C3"
+[ -f "$GIT_FIX/vps/untracked.txt" ] || fail "untracked file was deleted"
+rm -f "$GIT_FIX/vps/untracked.txt"
+pass "checkout-sha stops on untracked file and preserves working tree"
+
+# 2c. Dirty tracked modification -> exit 1 & preserve edit
+printf 'dirty-edit\n' > "$GIT_FIX/vps/app.txt"
+expect_exit 1 env BACKEND_REPO_DIR="$GIT_FIX/vps" "$CHECK_SCRIPT" checkout-sha "$SHA_C3"
+[ "$(cat "$GIT_FIX/vps/app.txt")" = "dirty-edit" ] || fail "dirty tracked edit was lost"
+git -C "$GIT_FIX/vps" checkout -- app.txt
+pass "checkout-sha stops on dirty tracked file and preserves edits"
+
+# 2d. Wrong branch -> exit 1
+git -C "$GIT_FIX/vps" checkout -b side-branch >/dev/null 2>&1
+expect_exit 1 env BACKEND_REPO_DIR="$GIT_FIX/vps" "$CHECK_SCRIPT" checkout-sha "$SHA_C3"
+git -C "$GIT_FIX/vps" checkout main >/dev/null 2>&1
+pass "checkout-sha stops when VPS checkout is not on main"
+
+# 2e. Diverged local commit on main -> exit 1 & preserve local commit
+printf 'diverged\n' > "$GIT_FIX/vps/local.txt"
+git -C "$GIT_FIX/vps" add local.txt
+git -C "$GIT_FIX/vps" commit -m "local-diverged" >/dev/null
+LOCAL_DIV=$(git -C "$GIT_FIX/vps" rev-parse HEAD)
+expect_exit 1 env BACKEND_REPO_DIR="$GIT_FIX/vps" "$CHECK_SCRIPT" checkout-sha "$SHA_C3"
+[ "$(git -C "$GIT_FIX/vps" rev-parse HEAD)" = "$LOCAL_DIV" ] || fail "diverged commit was clobbered"
+git -C "$GIT_FIX/vps" reset --hard "$SHA_C1" >/dev/null
+pass "checkout-sha stops on diverged local main commit and preserves it"
+
+# 2f. Gitignored .env is allowed, fast-forward to SHA_C3 succeeds, and dispatch re-run at SHA_C3 succeeds
+printf 'IGNORED_LOCAL=1\n' > "$GIT_FIX/vps/.env"
+env BACKEND_REPO_DIR="$GIT_FIX/vps" "$CHECK_SCRIPT" checkout-sha "$SHA_C3" >/dev/null
+[ "$(git -C "$GIT_FIX/vps" rev-parse HEAD)" = "$SHA_C3" ] || fail "did not fast-forward to SHA_C3"
+env BACKEND_REPO_DIR="$GIT_FIX/vps" "$CHECK_SCRIPT" checkout-sha "$SHA_C3" >/dev/null
+[ "$(git -C "$GIT_FIX/vps" rev-parse HEAD)" = "$SHA_C3" ] || fail "idempotent dispatch at SHA_C3 failed"
+pass "checkout-sha fast-forwards to exact SHA and supports idempotent workflow_dispatch"
+
+# ==============================================================================
+# 3. preflight + Flyway Wave 1/Wave 2 tests (Section 3)
+# ==============================================================================
+# Create a clean repo copy WITHOUT any .env file so we also prove Compose works without .env
+CLEAN_REPO="$TMP_ROOT/clean-backend"
+mkdir -p "$CLEAN_REPO/docker/postgres" "$CLEAN_REPO/src/main/resources/db"
+cp "$REPO_ROOT/docker-compose.yml" "$REPO_ROOT/compose.self-hosted.yml" "$REPO_ROOT/compose.postgres-test.yml" "$CLEAN_REPO/"
+cp "$REPO_ROOT/docker/postgres/10-roles.sh" "$CLEAN_REPO/docker/postgres/10-roles.sh"
+chmod +x "$CLEAN_REPO/docker/postgres/10-roles.sh"
+cp -R "$REPO_ROOT/src/main/resources/db/migration" "$CLEAN_REPO/src/main/resources/db/migration"
+
+SENTINEL_SECRET="SENTINEL_JWT_DO_NOT_PRINT_88421"
+umask 077
+cat > "$TMP_ROOT/valid.env" <<EOF
+POSTGRES_DB=uniclass
+POSTGRES_ADMIN_PASSWORD=pg_admin_pw_${TEST_ID}
+DB_PASSWORD=pg_app_pw_${TEST_ID}
+DB_MIGRATION_PASSWORD=pg_mig_pw_${TEST_ID}
+JWT_SECRET=${SENTINEL_SECRET}
+OTP_HMAC_SECRET=otp_secret_${TEST_ID}
+SEED_DEMO_DATA=false
+UNICLASS_EDGE_NETWORK=${EDGE_NET}
+EOF
+chmod 0600 "$TMP_ROOT/valid.env"
+
+# Exercise Compose interpolation with test-only placeholders, without logging its environment.
+for smtp_case in app legacy explicit; do
+  case "$smtp_case" in
+    app) legacy=; explicit=; expected=app ;;
+    legacy) legacy=legacy; explicit=; expected=legacy ;;
+    explicit) legacy=legacy; explicit=explicit; expected=explicit ;;
+  esac
+  MAIL_PASSWORD="$explicit" GMAIL_PASSWORD="$legacy" GMAIL_APP_PASSWORD=app \
+    UNICLASS_ENV_FILE="$TMP_ROOT/valid.env" docker compose --env-file "$TMP_ROOT/valid.env" \
+    -f "$CLEAN_REPO/docker-compose.yml" -f "$CLEAN_REPO/compose.self-hosted.yml" config --format json | \
+    python3 -c 'import json,sys; sys.exit(json.load(sys.stdin)["services"]["edulens-backend"]["environment"]["MAIL_PASSWORD"] != sys.argv[1])' "$expected" \
+    || fail "SMTP password interpolation failed for $smtp_case"
+done
+pass "SMTP password supports Gmail app passwords and preserves explicit and legacy precedence"
+
+cat > "$TMP_ROOT/seed-on.env" <<EOF
+POSTGRES_DB=uniclass
+POSTGRES_ADMIN_PASSWORD=pg_admin_pw_${TEST_ID}
+DB_PASSWORD=pg_app_pw_${TEST_ID}
+DB_MIGRATION_PASSWORD=pg_mig_pw_${TEST_ID}
+JWT_SECRET=${SENTINEL_SECRET}
+OTP_HMAC_SECRET=otp_secret_${TEST_ID}
+SEED_DEMO_DATA=true
+UNICLASS_EDGE_NETWORK=${EDGE_NET}
+EOF
+chmod 0600 "$TMP_ROOT/seed-on.env"
+
+cat > "$TMP_ROOT/bad-mount.yml" <<'YAML'
+services:
+  edulens-backend:
+    volumes: !override
+      - uniclass-demo-uploads:/app/uploads
+volumes:
+  uniclass-demo-uploads:
+YAML
+
+# 3a. Missing env file fails without creating volumes
+expect_fail_containing "required env file missing" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/does-not-exist.env" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+! docker volume inspect "$UP_VOL" >/dev/null 2>&1 || fail "missing env created uploads volume"
+pass "preflight stops on missing env file without creating volumes"
+
+# 3b. Insecure permissions (0644) on env file fails
+cp "$TMP_ROOT/valid.env" "$TMP_ROOT/insecure.env"
+chmod 0644 "$TMP_ROOT/insecure.env"
+expect_fail_containing "insecure mode" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/insecure.env" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+pass "preflight stops when env file permissions are wider than 0600"
+
+# Create unlabeled network first + both volumes to verify preflight rejects non-Compose network label mismatch
+docker network create "$EDGE_NET" >/dev/null
+docker volume create "$PG_VOL" >/dev/null
+docker volume create "$UP_VOL" >/dev/null
+
+cat > "$TMP_ROOT/test-ports.yml" <<YAML
+services:
+  edulens-backend:
+    container_name: edulens-tdd-${TEST_ID}
+    ports: !override
+      - "127.0.0.1:28089:8080"
+YAML
+
+# 3b2. Unlabeled (or wrong-project) admin-edge network fails preflight before container swap
+expect_fail_containing "network $EDGE_NET" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+pass "preflight stops when shared network lacks matching Compose project/network labels"
+
+# Recreate network with matching Compose project/network labels and remove uploads volume for 3c
+docker network rm "$EDGE_NET" >/dev/null
+docker network create \
+  --label "com.docker.compose.project=${PG_PROJ}" \
+  --label "com.docker.compose.network=admin-edge" \
+  "$EDGE_NET" >/dev/null
+docker volume rm "$UP_VOL" >/dev/null
+
+# 3c. Missing physical uploads volume fails without auto-creating it
+expect_fail_containing "required Docker volume does not exist: $UP_VOL" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+! docker volume inspect "$UP_VOL" >/dev/null 2>&1 || fail "preflight auto-created missing uploads volume"
+pass "preflight stops on missing physical uploads volume without auto-creating it"
+
+# Create uploads volume now
+docker volume create "$UP_VOL" >/dev/null
+
+# 3c2. PORT != 8080 in backend env fails preflight
+cp "$TMP_ROOT/valid.env" "$TMP_ROOT/bad-port.env"
+printf 'PORT=8081\n' >> "$TMP_ROOT/bad-port.env"
+chmod 0600 "$TMP_ROOT/bad-port.env"
+expect_fail_containing "PORT must be '8080'" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/bad-port.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+pass "preflight stops when backend PORT is not 8080"
+
+# 3c3. Foreign container owning fixed container_name fails preflight with CHECK_FIXED_CONTAINER_NAME=true
+docker run -d --name "edulens-tdd-${TEST_ID}" nginx:1.28-alpine >/dev/null
+expect_fail_containing "belongs to" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  CHECK_FIXED_CONTAINER_NAME=true \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+docker rm -f "edulens-tdd-${TEST_ID}" >/dev/null
+pass "preflight stops when fixed backend container_name belongs to another project"
+
+# 3c4. Foreign container occupying backend published port fails preflight
+docker run -d --name "foreign-be-port-${TEST_ID}" -p 127.0.0.1:28089:80 nginx:1.28-alpine >/dev/null
+expect_fail_containing "port 127.0.0.1:28089" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  CHECK_FIXED_CONTAINER_NAME=true \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+docker rm -f "foreign-be-port-${TEST_ID}" >/dev/null
+pass "preflight stops when a foreign container occupies backend published port"
+
+# 3d. Wrong volume mount overlay (uniclass-demo-uploads) fails without creating demo volume
+expect_fail_containing "mount at /app/uploads resolves to" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml:$TMP_ROOT/bad-mount.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+! docker volume inspect "$DEMO_VOL" >/dev/null 2>&1 || fail "bad mount overlay created demo volume"
+pass "preflight stops on wrong uploads volume mount (uniclass-demo-uploads)"
+
+# 3e. SEED_DEMO_DATA=true fails
+expect_fail_containing "SEED_DEMO_DATA must be 'false'" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/seed-on.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  REQUIRE_RUNNING_POSTGRES=false \
+  "$CHECK_SCRIPT" preflight
+pass "preflight stops when SEED_DEMO_DATA is enabled"
+
+# 3f. REQUIRE_RUNNING_POSTGRES=true fails before postgres is running
+expect_fail_containing "expected exactly 1 container for ${PG_PROJ}/postgres" env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  CHECK_FIXED_CONTAINER_NAME=true \
+  REQUIRE_RUNNING_POSTGRES=true \
+  "$CHECK_SCRIPT" preflight
+pass "preflight stops when REQUIRE_RUNNING_POSTGRES=true and postgres is not running"
+
+# Start disposable Postgres 16 + apply baseline V1 & V2 using exact self-hosted compose stack
+UNICLASS_ENV_FILE="$TMP_ROOT/valid.env" UNICLASS_EDGE_NETWORK="$EDGE_NET" \
+  docker compose --env-file "$TMP_ROOT/valid.env" -p "$PG_PROJ" \
+  -f "$CLEAN_REPO/docker-compose.yml" -f "$CLEAN_REPO/compose.self-hosted.yml" \
+  up -d --wait postgres >/dev/null
+
+UNICLASS_ENV_FILE="$TMP_ROOT/valid.env" UNICLASS_EDGE_NETWORK="$EDGE_NET" \
+  docker compose --env-file "$TMP_ROOT/valid.env" -p "$PG_PROJ" \
+  -f "$CLEAN_REPO/docker-compose.yml" -f "$CLEAN_REPO/compose.self-hosted.yml" \
+  run --rm -T --no-deps migrate migrate </dev/null >/dev/null
+
+PG_CID_BEFORE=$(docker ps -q --filter "label=com.docker.compose.project=${PG_PROJ}" --filter "label=com.docker.compose.service=postgres")
+PG_STARTED_BEFORE=$(docker inspect --format '{{.State.StartedAt}}' "$PG_CID_BEFORE")
+
+# 3g. Valid configuration passes preflight with running Postgres (and CHECK_FIXED_CONTAINER_NAME=true) and does NOT leak secrets
+PREFLIGHT_RC=0
+PREFLIGHT_OUT=$(env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  CHECK_FIXED_CONTAINER_NAME=true \
+  REQUIRE_RUNNING_POSTGRES=true \
+  "$CHECK_SCRIPT" preflight 2>&1) || PREFLIGHT_RC=$?
+if [ "$PREFLIGHT_RC" -ne 0 ]; then
+  echo "$PREFLIGHT_OUT" >&2
+  fail "preflight failed on valid config (rc=$PREFLIGHT_RC)"
+fi
+if printf '%s' "$PREFLIGHT_OUT" | grep -Fq "$SENTINEL_SECRET"; then
+  fail "preflight leaked secret value into output!"
+fi
+pass "preflight passes on valid self-hosted config with running Postgres and leaks zero secrets"
+
+# 3h. Flyway Wave 1 (validate-only) passes on V1+V2
+env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  "$CHECK_SCRIPT" flyway --mode validate-only >/dev/null
+pass "flyway --mode validate-only passes on clean V1+V2 schema"
+
+# 3i. Checksum mismatch on V2 fails in BOTH validate-only and migrate modes
+TAMPER_DIR="$TMP_ROOT/migrations-tampered"
+cp -R "$CLEAN_REPO/src/main/resources/db/migration" "$TAMPER_DIR"
+printf '\n-- tampered comment changing checksum\n' >> "$TAMPER_DIR/V2__stored_files.sql"
+expect_nonzero env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  MIGRATIONS_DIR="$TAMPER_DIR" \
+  "$CHECK_SCRIPT" flyway --mode validate-only
+expect_nonzero env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  MIGRATIONS_DIR="$TAMPER_DIR" \
+  "$CHECK_SCRIPT" flyway --mode migrate
+pass "flyway rejects checksum mismatch in both validate-only and migrate modes"
+
+# 3j. Pending V3 blocks Wave 1 (validate-only), applies cleanly in Wave 2 (migrate), and is idempotent on retry
+V3_DIR="$TMP_ROOT/migrations-v3"
+cp -R "$CLEAN_REPO/src/main/resources/db/migration" "$V3_DIR"
+cat > "$V3_DIR/V3__rehearsal_probe.sql" <<'SQL'
+CREATE TABLE rehearsal_flyway_probe (
+    id integer PRIMARY KEY,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE rehearsal_flyway_probe TO uniclass_app;
+SQL
+
+expect_nonzero env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  MIGRATIONS_DIR="$V3_DIR" \
+  "$CHECK_SCRIPT" flyway --mode validate-only
+
+V3_EXISTS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT to_regclass('public.rehearsal_flyway_probe') IS NOT NULL;")
+[ "$V3_EXISTS" = "f" ] || fail "validate-only must not apply V3"
+pass "flyway --mode validate-only blocks pending V3 without modifying schema"
+
+env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  MIGRATIONS_DIR="$V3_DIR" \
+  "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
+
+# Retry same SHA in Wave 2 must succeed idempotently with exactly 1 V3 row
+env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  MIGRATIONS_DIR="$V3_DIR" \
+  "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
+
+V3_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc \
+  "SELECT count(*) FROM flyway_schema_history WHERE version = '3' AND success = true;")
+[ "$V3_ROWS" = "1" ] || fail "expected exactly 1 successful V3 row, got $V3_ROWS"
+pass "flyway --mode migrate applies pending V3 and is idempotent on retry"
+
+# 3k. Broken V4 migration fails in Wave 2 and leaves Postgres container untouched
+V4_BAD_DIR="$TMP_ROOT/migrations-v4-bad"
+cp -R "$V3_DIR" "$V4_BAD_DIR"
+cat > "$V4_BAD_DIR/V4__broken_migration.sql" <<'SQL'
+CREATE TABLE broken_syntax_here ( id INVALID_TYPE_XYZ );
+SQL
+
+expect_nonzero env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
+  EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  MIGRATIONS_DIR="$V4_BAD_DIR" \
+  "$CHECK_SCRIPT" flyway --mode migrate
+
+env \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  EXPECTED_POSTGRES_VOLUME="$PG_VOL" \
+  "$CHECK_SCRIPT" verify-postgres-unchanged "$PG_CID_BEFORE" "$PG_STARTED_BEFORE" >/dev/null
+pass "broken V4 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
+
+# 3l. preserve-rollback tags the exact running container Image ID and verifies resolution
+ROLLBACK_OUT=$(env \
+  BACKEND_PROJECT_NAME="$PG_PROJ" \
+  TARGET_SERVICE=postgres \
+  ROLLBACK_TAG_PREFIX="uniclass-tdd-prev-${TEST_ID}" \
+  "$CHECK_SCRIPT" preserve-rollback)
+TEST_ROLLBACK_TAG=$(printf '%s\n' "$ROLLBACK_OUT" | sed -n 's/^ROLLBACK_TAG=//p')
+EXPECTED_IMG_ID=$(docker inspect --format '{{.Image}}' "$PG_CID_BEFORE")
+[ -n "$TEST_ROLLBACK_TAG" ] || fail "preserve-rollback did not print ROLLBACK_TAG"
+[ "$(docker image inspect --format '{{.Id}}' "$TEST_ROLLBACK_TAG")" = "$EXPECTED_IMG_ID" ] \
+  || fail "rollback tag did not resolve to running container image ID"
+pass "preserve-rollback tags exact running container image ID and verifies tag resolution"
+
+# Simulate a retry after a different candidate exited. The last serving image tag must survive.
+retry_project="retry-$TEST_ID"
+retry_service() {
+  BACKEND_PROJECT_NAME="$retry_project" ROLLBACK_TAG_PREFIX="uniclass-tdd-prev-$TEST_ID" \
+    "$CHECK_SCRIPT" preserve-rollback
+}
+expect_nonzero retry_service
+ALLOW_NO_PREVIOUS_CONTAINER=true retry_service >/dev/null
+for n in 1 2; do
+  docker run --name "retry-$n-$TEST_ID" --label "com.docker.compose.project=$retry_project" \
+    --label com.docker.compose.service=edulens-backend --entrypoint /bin/true nginx:1.28-alpine
+  if [ "$n" = 1 ]; then
+    retry_output=$(retry_service)
+    candidate_image=$(docker inspect --format '{{.Image}}' "retry-$n-$TEST_ID")
+    candidate_digest=${candidate_image#sha256:}
+    expect_nonzero docker image inspect "uniclass-tdd-prev-$TEST_ID:${candidate_digest:0:12}"
+    grep -Fxq "ROLLBACK_TAG=" <<< "$retry_output" || fail "exited candidate advertised as rollback image"
+    [ "$(docker image inspect --format '{{.Id}}' "$TEST_ROLLBACK_TAG")" = "$EXPECTED_IMG_ID" ] \
+      || fail "retry lost previous rollback image"
+  else
+    expect_nonzero retry_service
+    ALLOW_NO_PREVIOUS_CONTAINER=true expect_nonzero retry_service
+  fi
+done
+pass "retry permits one exited service, preserves rollback and rejects ambiguous stopped services"
+
+# ==============================================================================
+# 4. verify-https-api tests (Section 5)
+# ==============================================================================
+MOCK_PORT=$((18500 + ($$ % 1000)))
+STATE_FILE="$TMP_ROOT/http_count"
+printf '0' > "$STATE_FILE"
+
+python3 - "$MOCK_PORT" "$STATE_FILE" <<'PY' &
+import http.server, json, pathlib, sys
+
+port = int(sys.argv[1])
+state_file = pathlib.Path(sys.argv[2])
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+    def do_GET(self):
+        if self.path == "/spa-200":
+            body = b"<!doctype html><html><body>SPA</body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/bad-502":
+            body = b"Bad Gateway"
+            self.send_response(502)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/wrong-401":
+            body = json.dumps({"success": False, "code": 40199}).encode()
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/array-401":
+            body = b"[]"
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/flaky-then-40100":
+            n = int(state_file.read_text()) + 1
+            state_file.write_text(str(n))
+            if n < 3:
+                body = b"Upstream starting"
+                self.send_response(502)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                body = json.dumps({
+                    "success": False,
+                    "code": 40100,
+                    "message": "Unauthorized"
+                }).encode()
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json;charset=UTF-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+PY
+HTTP_PID=$!
+sleep 0.4
+
+expect_nonzero env VERIFY_RETRIES=2 VERIFY_DELAY_SEC=0 \
+  "$CHECK_SCRIPT" verify-https-api "http://127.0.0.1:${MOCK_PORT}/spa-200"
+pass "verify-https-api rejects HTTP 200 HTML SPA fallback"
+
+expect_nonzero env VERIFY_RETRIES=2 VERIFY_DELAY_SEC=0 \
+  "$CHECK_SCRIPT" verify-https-api "http://127.0.0.1:${MOCK_PORT}/bad-502"
+pass "verify-https-api rejects HTTP 502 upstream failure"
+
+expect_nonzero env VERIFY_RETRIES=2 VERIFY_DELAY_SEC=0 \
+  "$CHECK_SCRIPT" verify-https-api "http://127.0.0.1:${MOCK_PORT}/wrong-401"
+pass "verify-https-api rejects HTTP 401 with unexpected JSON code"
+
+ARRAY_RC=0
+ARRAY_OUT=$(env VERIFY_RETRIES=2 VERIFY_DELAY_SEC=0 \
+  "$CHECK_SCRIPT" verify-https-api "http://127.0.0.1:${MOCK_PORT}/array-401" 2>&1) || ARRAY_RC=$?
+[ "$ARRAY_RC" -ne 0 ] || fail "verify-https-api accepted non-object JSON []"
+if ! printf '%s' "$ARRAY_OUT" | grep -Fq "HTTP 401 JSON root is not an object"; then
+  echo "$ARRAY_OUT" >&2
+  fail "verify-https-api did not emit clean non-object JSON diagnostic"
+fi
+if printf '%s' "$ARRAY_OUT" | grep -Eq "Traceback|AttributeError"; then
+  echo "$ARRAY_OUT" >&2
+  fail "verify-https-api crashed with Python traceback on non-object JSON []"
+fi
+pass "verify-https-api cleanly rejects non-object HTTP 401 JSON without AttributeError"
+
+env VERIFY_RETRIES=4 VERIFY_DELAY_SEC=0 \
+  "$CHECK_SCRIPT" verify-https-api "http://127.0.0.1:${MOCK_PORT}/flaky-then-40100" >/dev/null
+pass "verify-https-api retries transient 502 and accepts HTTP 401 JSON code=40100"
+
+echo "ALL $PASS_COUNT BACKEND CHECK REGRESSION TESTS PASSED"

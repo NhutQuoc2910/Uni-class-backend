@@ -4,7 +4,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import vn.edu.uit.edulens.dto.response.ClassDetailResponse;
@@ -12,6 +11,7 @@ import vn.edu.uit.edulens.dto.response.CourseClassItem;
 import vn.edu.uit.edulens.dto.response.NotificationItemResponse;
 import vn.edu.uit.edulens.entity.*;
 import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
+import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
 import vn.edu.uit.edulens.exception.AppException;
@@ -48,7 +48,6 @@ class ClassServiceTest {
     @Mock
     private AttendanceRecordRepository attendanceRecordRepository;
 
-    @InjectMocks
     private ClassService classService;
 
     private UUID studentId;
@@ -57,8 +56,15 @@ class ClassServiceTest {
     private User student;
     private CourseClass sampleClass;
 
+    @Mock
+    private FileAccessService fileAccess;
+
     @BeforeEach
     void setUp() {
+        ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
+        classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
+                materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
+                attendanceRecordRepository, null, classAccess, fileAccess);
         studentId = UUID.randomUUID();
         classId = UUID.randomUUID();
 
@@ -83,6 +89,32 @@ class ClassServiceTest {
                 .inviteCode("NT118DEMO")
                 .lecturer(lecturer)
                 .build();
+    }
+
+    @Test
+    void removedStudentCannotReadClassOrGrades() {
+        ClassMember member = ClassMember.builder().courseClass(sampleClass).student(student).build();
+        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(sampleClass));
+        when(classMemberRepository.findByStudentId(studentId)).thenReturn(List.of(member), List.of());
+        when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true, false, false);
+
+        assertEquals(1, classService.getClasses(studentId, Role.ROLE_STUDENT).size());
+        assertEquals(classId, classService.getClassDetail(classId, studentId, Role.ROLE_STUDENT).getId());
+        assertTrue(classService.getClasses(studentId, Role.ROLE_STUDENT).isEmpty());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,
+                () -> classService.getClassDetail(classId, studentId, Role.ROLE_STUDENT)).getErrorCode());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,
+                () -> classService.getClassGrades(classId, studentId, Role.ROLE_STUDENT)).getErrorCode());
+    }
+
+    @Test
+    void archivedClassCanStillBeReadByCurrentMember() {
+        sampleClass.setStatus(ClassStatus.ARCHIVED);
+        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(sampleClass));
+        when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true);
+
+        assertEquals(classId, classService.getClassDetail(classId, studentId, Role.ROLE_STUDENT).getId());
+        assertEquals(classId, classService.getClassGrades(classId, studentId, Role.ROLE_STUDENT).getClassId());
     }
 
     @Test
@@ -150,6 +182,7 @@ class ClassServiceTest {
     @Test
     @DisplayName("getClassDetail: Trả về đầy đủ 4 tab (Thông báo, Tài liệu, Bài tập, Điểm danh)")
     void getClassDetail_ReturnsAllFourTabs() {
+        when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true);
         Material mat = Material.builder()
                 .id(UUID.randomUUID())
                 .courseClass(sampleClass)

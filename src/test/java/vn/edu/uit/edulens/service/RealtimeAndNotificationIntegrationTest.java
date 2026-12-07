@@ -456,6 +456,9 @@ public class RealtimeAndNotificationIntegrationTest {
         @Mock
         private FirebaseService firebaseService;
 
+        @Mock
+        private ClassAccessService classAccess;
+
         @InjectMocks
         private ClassService classService;
 
@@ -491,7 +494,7 @@ public class RealtimeAndNotificationIntegrationTest {
             when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
             when(materialRepository.save(any(Material.class))).thenAnswer(i -> i.getArgument(0));
 
-            classService.createMaterial(classId, request);
+            classService.createMaterial(classId, UUID.randomUUID(), request);
 
             verify(firebaseService).notifyClassStudents(
                     eq(classId),
@@ -513,7 +516,7 @@ public class RealtimeAndNotificationIntegrationTest {
             when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
             when(assignmentRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 
-            assignmentService.createAssignment(classId, request);
+            assignmentService.createAssignment(classId, UUID.randomUUID(), request);
 
             verify(firebaseService).notifyClassStudents(
                     eq(classId),
