@@ -15,7 +15,7 @@ Tạo tệp môi trường riêng cho hệ thống, quyền đọc `0600`. Trên
 | `DEMO_ADMIN_PASSWORD`, `DEMO_ACCOUNT_PASSWORD` | Khi dựng DB tự quản trống, ứng dụng hiện yêu cầu biến thứ nhất để tạo admin ban đầu. Biến thứ hai dành cho dữ liệu mẫu. VPS hiện có admin nên để trống cả hai. |
 | `STORAGE_TRUSTED_ORIGINS` | Danh sách origin API được tin cậy, cách nhau bằng dấu phẩy. Đặt hostname HTTPS của API để chuẩn hóa URL nội bộ tuyệt đối. |
 
-Giữ các biến SMTP đang dùng nếu kiểm thử OTP. Giữ cấu hình thông báo của bản đang chạy. PostgreSQL có volume riêng và chỉ mở cổng nội bộ giữa PostgreSQL, Spring Boot và Flyway. Tệp tải lên nằm trong volume `uni-class-backend_uniclass-uploads` gắn tại `/app/uploads`. PostgreSQL dùng `uni-class-backend_uniclass-postgres`.
+Giữ các biến SMTP đang dùng nếu kiểm thử OTP. Giữ cấu hình thông báo của bản đang chạy. PostgreSQL có volume riêng và chỉ mở cổng nội bộ giữa PostgreSQL, Spring Boot và Flyway. Tệp tải lên nằm trong volume `uni-class-backend_uniclass-uploads` gắn tại `/app/uploads`. PostgreSQL dùng `uni-class-backend_uniclass-postgres`. Web Admin dùng tệp riêng `$HOME/.config/uniclass/admin-vps.env` quyền `0600` (gồm `ADMIN_HOSTNAME`, `ADMIN_TLS_FULLCHAIN`, `ADMIN_TLS_KEY`) trong project `uni-class-admin`, nối với backend qua mạng `uniclass-edge`.
 
 ## Dựng và cập nhật schema
 
@@ -60,6 +60,67 @@ export ADMIN_TEST_DB_USERNAME=uniclass_app
 Tạm dừng thao tác ghi trước khi lấy cặp backup. Xuất DB bằng `pg_dump -Fc` từ container PostgreSQL và sao lưu volume upload ra cùng một mốc. Ghi số bản ghi chính và hash của tệp nghiệm thu. Thử `pg_restore` vào database thử với role đã dựng, khôi phục tệp vào volume thử, khớp UID/GID của `edulens` rồi kiểm tra lại quyền tải.
 
 Nếu cần quay lui, chọn lại image, Compose và env đã ghi ở bước 1, gắn volume cũ rồi xác minh đăng nhập và dữ liệu. Khi hệ thống đã có lượt ghi mới, sao lưu đồng thời PostgreSQL và tệp tải lên trước khi chuyển lại. Dùng `docker compose down` khi cần dừng môi trường thử mà vẫn giữ volume.
+
+### Diễn tập CI/CD và câu lệnh quay lui từng dịch vụ đã kiểm chứng
+
+Chạy kiểm thử hồi quy cho các cổng chặn preflight, SHA, Flyway (chế độ `validate-only` ở đợt 1 và `migrate` từ đợt 2), `nginx -t`/`nginx -T` và kiểm tra HTTPS API `401` (`code == 40100`) trên project/volume/mạng/cổng tách biệt:
+
+```bash
+# Từ thư mục Uni-class-backend
+./docker/deploy/check-backend.test.sh
+
+# Từ thư mục Uni-class-admin
+./docker/deploy/check-admin.test.sh
+```
+
+Khi diễn tập toàn luồng trên máy cục bộ, đặt tên project riêng (ví dụ `uniclass-reh-be`, `uniclass-reh-adm`), mạng `UNICLASS_EDGE_NETWORK` riêng và override cổng loopback (`127.0.0.1:28088:8080`, `127.0.0.1:28443:443`) để không chạm tài nguyên chính. Tạo bản ghi lớp và tải lên một tệp PDF, ghi lại UUID người dùng, UUID lớp, `storage_key` trong `stored_files` và mã băm SHA-256 trước khi thay container hoặc diễn tập ngắt upstream.
+
+Trước mỗi lượt build trên VPS, CD gắn tag quay lui từ image ID thực tế của container đang phục vụ (`uniclass-backend-prev:<id-rút-gọn>` và `uniclass-admin-prev:<id-rút-gọn>`). Nếu kiểm tra sau khi thay container thất bại và schema vẫn tương thích, khôi phục riêng dịch vụ bị lỗi bằng `--no-deps --no-build` để giữ nguyên PostgreSQL và dịch vụ còn lại đang chạy:
+
+```bash
+# 1. Quay lui riêng edulens-backend (giữ nguyên container postgres và admin-web)
+cd "$HOME/Uni-class-backend"
+ROLLBACK_TAG="uniclass-backend-prev:<id-rút-gọn>"
+umask 077
+rollback_yml="$(mktemp)"
+cat > "$rollback_yml" <<EOF
+services:
+  edulens-backend:
+    image: ${ROLLBACK_TAG}
+    build: !reset null
+EOF
+UNICLASS_ENV_FILE="$HOME/.config/uniclass/backend-self-hosted.env" \
+  docker compose --env-file "$HOME/.config/uniclass/backend-self-hosted.env" \
+  -p uni-class-backend \
+  -f docker-compose.yml -f compose.self-hosted.yml -f "$rollback_yml" \
+  up -d --no-deps --no-build edulens-backend
+rm -f "$rollback_yml"
+./docker/deploy/check-backend.sh verify-https-api \
+  https://uniclass.indonesiacentral.cloudapp.azure.com/api/v1/home/summary
+
+# 2. Quay lui riêng admin-web (giữ nguyên container postgres và edulens-backend)
+cd "$HOME/Uni-class-admin"
+ROLLBACK_TAG="uniclass-admin-prev:<id-rút-gọn>"
+umask 077
+rollback_yml="$(mktemp)"
+cat > "$rollback_yml" <<EOF
+services:
+  admin-web:
+    image: ${ROLLBACK_TAG}
+    build: !reset null
+EOF
+docker compose --env-file "$HOME/.config/uniclass/admin-vps.env" \
+  -p uni-class-admin \
+  -f compose.yml -f compose.vps.yml -f "$rollback_yml" \
+  up -d --no-deps --no-build admin-web
+rm -f "$rollback_yml"
+./docker/deploy/check-admin.sh verify-https-web \
+  https://uniclass.indonesiacentral.cloudapp.azure.com/academics
+./docker/deploy/check-admin.sh verify-https-api \
+  https://uniclass.indonesiacentral.cloudapp.azure.com/api/v1/home/summary
+```
+
+Sau khi quay lui, đăng nhập lại qua HTTPS, tải lại tệp đối chiếu để xác nhận khớp SHA-256 và kiểm tra người ngoài lớp vẫn nhận HTTP `403`.
 
 Xuất báo cáo tệp mồ côi từ thư mục backend. Báo cáo chỉ đọc và phân biệt tệp chưa từng được gắn (`never_attached`) với tệp đã mất liên kết (`detached`).
 
