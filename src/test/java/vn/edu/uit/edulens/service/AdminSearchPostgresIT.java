@@ -1,0 +1,89 @@
+package vn.edu.uit.edulens.service;
+
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.annotation.Transactional;
+import vn.edu.uit.edulens.dto.response.admin.AdminSearchItem;
+import vn.edu.uit.edulens.repository.AdminSearchRepository;
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=validate", "app.demo.seed-enabled=false",
+        "firebase.config-path=disabled-for-admin-postgres-tests.json"})
+@Transactional
+class AdminSearchPostgresIT {
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        AdminAcademicsAndExportPostgresIT.useDisposableDatabase(registry);
+    }
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired AdminSearchRepository search;
+
+    @Test
+    void ranksAcrossTypesAndSemestersWithoutSearchingPrivateContent() {
+        UUID user = UUID.randomUUID();
+        jdbc.update("""
+                insert into users(id, full_name, email, lecturer_id, role, status, password_hash,
+                                  created_at, updated_at, otp_failed_attempts)
+                values (?, 'Điện An', 'dien@example.test', '00118', 'ROLE_LECTURER', 'ACTIVE', 'test', now(), now(), 0)
+                """, user);
+        UUID course = UUID.randomUUID();
+        jdbc.update("""
+                insert into classes(id,lecturer_id,name,code,semester,invite_code,status,created_at)
+                values (?,?,'Điện tử','NT118','HK2','SEARCHTEST','ACTIVE',now())
+                """, course, user);
+        jdbc.update("""
+                insert into assignments(id,class_id,title,created_at,deadline)
+                values(gen_random_uuid(),?,'Bài Điện',now(),now())
+                """, course);
+        for (String type : Set.of("pdf", " urgent_announcement ")) {
+            jdbc.update("""
+                    insert into materials(id,class_id,title,file_type,file_url,created_at)
+                    values(gen_random_uuid(),?,'Điện 50%_lab',?,'unique-body-marker',now())
+                    """, course, type);
+        }
+        jdbc.update("""
+                insert into attendance_sessions(id,class_id,status,created_at)
+                values(gen_random_uuid(),?,'OPEN',now())
+                """, course);
+        assertThat(search.search(" dien ")).extracting(AdminSearchItem::type)
+                .containsExactlyInAnyOrder(AdminSearchItem.Type.values());
+        UUID student = UUID.randomUUID();
+        jdbc.update("""
+                insert into users(id, full_name, email, student_id, role, status, password_hash,
+                                  created_at, updated_at, otp_failed_attempts)
+                values (?, 'Sinh viên', 'sv@example.test', '001234', 'ROLE_STUDENT', 'ACTIVE', 'test', now(), now(), 0)
+                """, student);
+        assertThat(search.search("001234")).first().extracting(AdminSearchItem::id).isEqualTo(student);
+        jdbc.update("""
+                insert into classes(id,lecturer_id,name,code,semester,invite_code,status,created_at)
+                values (gen_random_uuid(),?,'Lớp học kỳ cũ','NT118.1','HK1','SEARCHHK1','ARCHIVED',now())
+                """, user);
+        assertThat(search.search("NT118")).extracting(AdminSearchItem::subtitle)
+                .contains("NT118 · HK2", "NT118.1 · HK1");
+        assertThat(search.search("00118")).first().extracting(AdminSearchItem::id).isEqualTo(user);
+        assertThat(search.search("DIEN@example.test")).first().extracting(AdminSearchItem::id).isEqualTo(user);
+        assertThat(search.search("%_")).hasSize(2);
+        assertThat(search.search("unique-body-marker")).isEmpty();
+        assertThat(search.search("admin@uit.edu.vn")).isEmpty();
+        assertThat(search.search(" a ")).isEmpty();
+        jdbc.update("""
+                insert into attendance_sessions(id,class_id,status,created_at)
+                select gen_random_uuid(),?,'CLOSED',now() - n * interval '1 hour' from generate_series(1,14) n
+                """, course);
+        var found = search.search("nt118");
+        assertThat(found).hasSize(12).isEqualTo(search.search("nt118"));
+        assertThat(found.getFirst().id()).isEqualTo(course);
+        var sessions = found.stream().filter(item -> item.type() == AdminSearchItem.Type.SESSION)
+                .map(AdminSearchItem::id).toList();
+        assertThat(sessions).isNotEmpty().containsExactlyElementsOf(jdbc.queryForList(
+                "select id from attendance_sessions where class_id=? order by created_at desc limit ?",
+                UUID.class, course, sessions.size()));
+    }
+}
