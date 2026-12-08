@@ -1,10 +1,8 @@
-# ==========================================
 # STAGE 1: Build file JAR với Maven & JDK 21
-# ==========================================
 FROM maven:3.9.6-eclipse-temurin-21 AS build
 WORKDIR /app
 
-# Tải trước dependencies để cache layer (giúp build lại trên VPS cực nhanh)
+# Tải trước dependencies để cache layer
 COPY pom.xml .
 RUN mvn dependency:go-offline -B
 
@@ -12,13 +10,11 @@ RUN mvn dependency:go-offline -B
 COPY src ./src
 RUN mvn clean package -DskipTests -B
 
-# ==========================================
 # STAGE 2: Chạy ứng dụng với JRE 21 Alpine
-# ==========================================
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
-# Cài đặt tzdata và đặt múi giờ Việt Nam (quan trọng cho hạn OTP 5 phút)
+# Cài đặt tzdata và đặt múi giờ Việt Nam
 RUN apk add --no-cache tzdata
 ENV TZ=Asia/Ho_Chi_Minh
 

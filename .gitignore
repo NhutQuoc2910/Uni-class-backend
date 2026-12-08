@@ -66,3 +66,4 @@ docker-compose.override.yml
 *.pub
 *.zip
 docker_turtorial.md
+docs/
