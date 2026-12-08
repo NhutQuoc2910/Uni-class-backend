@@ -90,6 +90,14 @@ class AdminAcademicsControllerTest {
     }
 
     @Test
+    void missingMaterialReturns404() throws Exception {
+        UUID missing = UUID.randomUUID();
+        when(academicsService.getMaterialDetail(missing)).thenThrow(new AppException(ErrorCode.FILE_NOT_FOUND));
+        mvc.perform(get("/api/v1/admin/academics/materials/{id}", missing).with(user("admin").roles("ADMIN")))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void returnsAssignmentDetailWithNullSubmissionRateWhenEmptyClass() throws Exception {
         UUID assignmentId = UUID.randomUUID();
         when(academicsService.getAssignmentDetail(assignmentId)).thenReturn(new AdminAssignmentDetailResponse(

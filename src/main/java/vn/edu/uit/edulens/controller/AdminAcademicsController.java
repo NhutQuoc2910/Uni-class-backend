@@ -53,6 +53,11 @@ public class AdminAcademicsController {
         return ApiResponse.success(academicsService.getAssignmentDetail(id));
     }
 
+    @GetMapping("/materials/{id}")
+    public ApiResponse<AdminMaterialItem> materialDetail(@PathVariable UUID id) {
+        return ApiResponse.success(academicsService.getMaterialDetail(id));
+    }
+
     @GetMapping("/materials")
     public ApiResponse<AdminSemesterPageResponse<AdminMaterialItem>> materials(
             @RequestParam(required = false) String q,

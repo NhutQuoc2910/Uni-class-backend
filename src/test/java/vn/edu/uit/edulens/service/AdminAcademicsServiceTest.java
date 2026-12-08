@@ -205,6 +205,18 @@ class AdminAcademicsServiceTest {
     }
 
     @Test
+    void materialDetailUsesTheSameProjectionAsTheList() {
+        CourseClass course = courseClass(UUID.randomUUID(), "NT118", "HK1");
+        for (String type : List.of(" urgent_announcement ", "PDF")) {
+            Material item = Material.builder().id(UUID.randomUUID()).courseClass(course).title("Cùng tên")
+                    .fileUrl("/api/v1/storage/files/materials/ch1.pdf").fileType(type).build();
+            when(materials.findById(item.getId())).thenReturn(Optional.of(item));
+            assertThat(service.getMaterialDetail(item.getId())).isEqualTo(service.toMaterialItem(item));
+        }
+        assertThrows(AppException.class, () -> service.getMaterialDetail(UUID.randomUUID()));
+    }
+
+    @Test
     void listMaterialsSeparatesFilesFromAnnouncementsAndSanitizesUrls() {
         CourseClass cls = courseClass(UUID.randomUUID(), "NT118", "2026-2027 HK1");
         Material fileMat = Material.builder()

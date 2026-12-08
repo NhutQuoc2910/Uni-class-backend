@@ -259,6 +259,12 @@ public class AdminAcademicsService {
     }
 
     @Transactional(readOnly = true)
+    public AdminMaterialItem getMaterialDetail(UUID id) {
+        return materials.findById(id).map(this::toMaterialItem)
+                .orElseThrow(() -> new AppException(ErrorCode.FILE_NOT_FOUND));
+    }
+
+    @Transactional(readOnly = true)
     public AdminSemesterPageResponse<AdminMaterialItem> listMaterials(
             String q, String semester, UUID classId, AdminMaterialCategory category, int page, int size
     ) {
