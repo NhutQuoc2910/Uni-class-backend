@@ -17,7 +17,7 @@ import vn.edu.uit.edulens.dto.request.CreateAssignmentRequest;
 import vn.edu.uit.edulens.dto.request.CreateClassRequest;
 import vn.edu.uit.edulens.dto.request.CreateMaterialRequest;
 import vn.edu.uit.edulens.dto.request.GradeSubmissionRequest;
-import vn.edu.uit.edulens.dto.request.OpenQrSessionRequest;
+import vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest;
 import vn.edu.uit.edulens.dto.request.ResetPasswordRequest;
 import vn.edu.uit.edulens.dto.request.VerifyOtpRequest;
 import vn.edu.uit.edulens.dto.response.AssignmentSubmissionListResponse;
@@ -307,8 +307,8 @@ public class AuthContractAndRbacSecurityTest {
         @Test
         @DisplayName("POST /api/v1/classes/{classId}/attendance-sessions - Student 403 Forbidden, Lecturer 200 OK")
         void testOpenAttendanceSessionRbac() throws Exception {
-            OpenQrSessionRequest req = OpenQrSessionRequest.builder()
-                    .wifiBssid("00:11:22:33:44:55")
+            OpenAttendanceSessionRequest req = OpenAttendanceSessionRequest.builder()
+                    .occurrenceKey("test-occurrence")
                     .build();
 
             when(attendanceService.openSession(eq(classId), any(), eq(lecturerDetails.getId())))

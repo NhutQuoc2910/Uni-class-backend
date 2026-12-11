@@ -66,6 +66,7 @@ class AdminClassArchivePostgresIT {
     @Autowired private AdminUserService adminUsers;
     @Autowired private CourseClassRepository classes;
     @Autowired private AttendanceSessionRepository sessions;
+    @Autowired private vn.edu.uit.edulens.repository.ClassScheduleRepository schedules;
     @Autowired private AttendanceRecordRepository records;
     @Autowired private ClassMemberRepository members;
     @Autowired private UserRepository users;
@@ -77,11 +78,12 @@ class AdminClassArchivePostgresIT {
         CourseClass opensCourse = newCourse();
         CourseClass archivesCourse = newCourse();
         UUID opensFirst = opensCourse.getId();
+        var opensRequest = currentOccurrence(opensCourse);
         UUID opensLecturer = opensCourse.getLecturer().getId();
         UUID archivesFirst = archivesCourse.getId();
         UUID archivesLecturer = archivesCourse.getLecturer().getId();
 
-        assertThat(runConcurrently(() -> attendance.openSession(opensFirst, null, opensLecturer),
+        assertThat(runConcurrently(() -> attendance.openSession(opensFirst, opensRequest, opensLecturer),
                 () -> archive.archive(opensFirst))).isEqualTo(ErrorCode.ATTENDANCE_SESSION_OPEN);
         assertThat(classes.findById(opensFirst).orElseThrow().getStatus()).isEqualTo(ClassStatus.ACTIVE);
         assertThat(sessions.countByCourseClassIdAndStatus(opensFirst, SessionStatus.OPEN)).isEqualTo(1);
@@ -90,6 +92,21 @@ class AdminClassArchivePostgresIT {
                 () -> attendance.openSession(archivesFirst, null, archivesLecturer))).isEqualTo(ErrorCode.CLASS_ARCHIVED);
         assertThat(classes.findById(archivesFirst).orElseThrow().getStatus()).isEqualTo(ClassStatus.ARCHIVED);
         assertThat(sessions.countByCourseClassIdAndStatus(archivesFirst, SessionStatus.OPEN)).isZero();
+    }
+
+    @Test
+    void concurrentOpensOfTheSameLessonUseOneSession() throws Exception {
+        CourseClass course = newCourse();
+        var request = currentOccurrence(course);
+        UUID lecturerId = course.getLecturer().getId();
+        var firstId = new java.util.concurrent.atomic.AtomicReference<UUID>();
+        var secondId = new java.util.concurrent.atomic.AtomicReference<UUID>();
+        assertThat(runConcurrently(
+                () -> firstId.set(attendance.openSession(course.getId(), request, lecturerId).getSessionId()),
+                () -> secondId.set(attendance.openSession(course.getId(), request, lecturerId).getSessionId())))
+                .isNull();
+        assertThat(firstId.get()).isNotNull().isEqualTo(secondId.get());
+        assertThat(sessions.findByCourseClassIdOrderByCreatedAtDesc(course.getId())).hasSize(1);
     }
 
     @Test
@@ -191,7 +208,7 @@ class AdminClassArchivePostgresIT {
         assertThat(archive.restore(course.getId()).status()).isEqualTo(ClassStatus.ACTIVE);
 
         classService.joinClass(newcomer.getId(), course.getInviteCode());
-        var live = attendance.openSession(course.getId(), null, course.getLecturer().getId());
+        var live = attendance.openSession(course.getId(), currentOccurrence(course), course.getLecturer().getId());
         assertThat(live.getSessionId()).isNotNull();
 
         var detail = queries.getClassDetail(course.getId());
@@ -200,6 +217,17 @@ class AdminClassArchivePostgresIT {
         assertThat(detail.attendance().closedSessionCount()).isEqualTo(1);
         assertThat(detail.attendance().presentCount()).isEqualTo(1);
         assertThat(detail.openSessionCount()).isEqualTo(1);
+    }
+
+    private vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest currentOccurrence(CourseClass course) {
+        var date = java.time.LocalDate.now(ScheduleService.SCHOOL_ZONE);
+        var schedule = schedules.save(vn.edu.uit.edulens.entity.ClassSchedule.builder()
+                .courseClass(course).dayOfWeek(date.getDayOfWeek().getValue())
+                .startDate(date).endDate(date).startTime(java.time.LocalTime.MIN)
+                .endTime(java.time.LocalTime.of(23, 59, 59)).build());
+        return new vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest(
+                "schedule/" + schedule.getId() + "/" + date,
+                new vn.edu.uit.edulens.dto.request.AttendanceLocationRequest(10.87, 106.80, 5.0, false, 0L));
     }
 
     private ErrorCode runConcurrently(Runnable first, Runnable second) throws Exception {

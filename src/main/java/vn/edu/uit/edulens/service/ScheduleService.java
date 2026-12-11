@@ -9,6 +9,7 @@ import vn.edu.uit.edulens.dto.response.ClassScheduleResponse;
 import vn.edu.uit.edulens.dto.response.ScheduleExceptionResponse;
 import vn.edu.uit.edulens.dto.response.SemesterScheduleResponse;
 import vn.edu.uit.edulens.dto.response.TodayScheduleItem;
+import vn.edu.uit.edulens.entity.AttendanceSession;
 import vn.edu.uit.edulens.entity.ClassMember;
 import vn.edu.uit.edulens.entity.ClassSchedule;
 import vn.edu.uit.edulens.entity.CourseClass;
@@ -19,11 +20,13 @@ import vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus;
 import vn.edu.uit.edulens.entity.enums.ScheduleExceptionType;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
+import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.ClassScheduleRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.ScheduleExceptionRepository;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -34,10 +37,13 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ScheduleService {
 
+    static final ZoneId SCHOOL_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
     private final CourseClassRepository courseClassRepository;
     private final ClassScheduleRepository classScheduleRepository;
     private final ScheduleExceptionRepository scheduleExceptionRepository;
     private final ClassMemberRepository classMemberRepository;
+    private final AttendanceSessionRepository attendanceSessions;
 
     @Transactional
     public ClassScheduleResponse createSchedule(
@@ -613,12 +619,28 @@ public class ScheduleService {
     @Transactional(readOnly = true)
     public List<TodayScheduleItem> getTodaySchedule(UUID userId, Role role) {
 
-        ZoneId zoneId = ZoneId.of("Asia/Ho_Chi_Minh");
-        LocalDate today = LocalDate.now(zoneId);
-
-        int dayOfWeek = today.getDayOfWeek().getValue();
-
+        Instant now = Instant.now();
+        LocalDate today = now.atZone(SCHOOL_ZONE).toLocalDate();
         List<UUID> classIds = getClassIdsForUser(userId, role);
+        List<TodayScheduleItem> result = occurrencesOn(classIds, today);
+        List<String> keys = result.stream().map(TodayScheduleItem::getOccurrenceKey)
+                .filter(Objects::nonNull).toList();
+        if (!keys.isEmpty()) {
+            Map<String, AttendanceSession> byOccurrence = attendanceSessions.findByCourseClassIdInAndOccurrenceKeyIn(classIds, keys).stream()
+                    .collect(Collectors.toMap(AttendanceSession::getOccurrenceKey, session -> session));
+            for (TodayScheduleItem item : result) {
+                AttendanceSession session = byOccurrence.get(item.getOccurrenceKey());
+                if (session != null && item.getClassId().equals(session.getCourseClass().getId())) {
+                    item.setAttendanceSessionId(session.getId());
+                    item.setAttendanceSessionStatus(session.isOpenAt(now) ? "OPEN" : "CLOSED");
+                }
+            }
+        }
+        return result;
+    }
+
+    List<TodayScheduleItem> occurrencesOn(List<UUID> classIds, LocalDate today) {
+        int dayOfWeek = today.getDayOfWeek().getValue();
         if (classIds.isEmpty()) {
             return new ArrayList<>();
         }
@@ -709,6 +731,7 @@ public class ScheduleService {
                     .room(modified && exception.getRoom() != null
                             ? exception.getRoom()
                             : schedule.getRoom())
+                    .occurrenceKey("schedule/" + schedule.getId() + "/" + today)
                     .scheduleType(modified ? "MODIFIED" : "REGULAR")
                     .build());
         }
@@ -748,6 +771,7 @@ public class ScheduleService {
                     .room(makeup.getRoom() != null
                             ? makeup.getRoom()
                             : cc.getRoom())
+                    .occurrenceKey("makeup/" + makeup.getId())
                     .scheduleType("MAKEUP")
                     .build());
         }

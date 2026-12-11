@@ -67,8 +67,6 @@ storage:
 
 # Application feature flags & configuration
 app:
-  attendance:
-    allow-demo-bypass: ${ALLOW_DEMO_BYPASS:false}
   demo:
     seed-enabled: ${SEED_DEMO_DATA:false}
     admin-password: ${DEMO_ADMIN_PASSWORD:}

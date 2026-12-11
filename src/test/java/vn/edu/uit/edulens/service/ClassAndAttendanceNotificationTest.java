@@ -32,7 +32,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
-class ClassAndDeleteAndQrNotificationTest {
+class ClassAndAttendanceNotificationTest {
 
     @Mock
     private CourseClassRepository courseClassRepository;
@@ -100,7 +100,8 @@ class ClassAndDeleteAndQrNotificationTest {
                 courseClassRepository,
                 classScheduleRepository,
                 scheduleExceptionRepository,
-                classMemberRepository
+                classMemberRepository,
+                attendanceSessionRepository
         );
 
         homeService = new HomeService(
@@ -372,6 +373,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 .id(UUID.randomUUID())
                 .courseClass(courseClass)
                 .status(SessionStatus.OPEN)
+                .occurrenceKey("test-occurrence").scheduledEndAt(Instant.now().plusSeconds(60))
                 .createdAt(Instant.now())
                 .build();
 
@@ -391,7 +393,7 @@ class ClassAndDeleteAndQrNotificationTest {
         assertTrue(topItem.isUrgent());
         assertTrue(topItem.isUnread());
         assertTrue(topItem.getTitle().contains("Điểm danh đang mở"));
-        assertTrue(topItem.getContent().contains("Tải mã QR"));
+        assertTrue(topItem.getContent().contains("mở Uni-Class"));
     }
 
     @Test
@@ -402,6 +404,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 .id(UUID.randomUUID())
                 .courseClass(courseClass)
                 .status(SessionStatus.OPEN)
+                .occurrenceKey("test-occurrence").scheduledEndAt(Instant.now().plusSeconds(60))
                 .createdAt(Instant.now())
                 .build();
 
@@ -435,6 +438,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 .id(UUID.randomUUID())
                 .courseClass(courseClass)
                 .status(SessionStatus.OPEN)
+                .occurrenceKey("test-occurrence").scheduledEndAt(Instant.now().plusSeconds(60))
                 .createdAt(Instant.now())
                 .build();
 
@@ -457,7 +461,7 @@ class ClassAndDeleteAndQrNotificationTest {
         assertEquals("URGENT", topNotif.getCategory());
         assertTrue(topNotif.isUnread());
         assertTrue(topNotif.getTitle().contains("Điểm danh đang mở"));
-        assertTrue(topNotif.getBody().contains("Tải mã QR"));
+        assertTrue(topNotif.getBody().contains("mở Uni-Class"));
     }
 
     // ==========================================

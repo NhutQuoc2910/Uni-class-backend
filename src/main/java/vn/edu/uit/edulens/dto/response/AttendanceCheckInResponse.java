@@ -23,8 +23,5 @@ public class AttendanceCheckInResponse {
     private String scannedAt;
     private String deviceId;
     private String status;
-    private boolean qrVerified;
-    private boolean wifiVerified;
-    private boolean gpsVerified;
-    private double distanceMeters;
+    private Double distanceMeters;
 }

@@ -51,6 +51,9 @@ class ScheduleServiceTest {
     @Mock
     private ClassMemberRepository classMemberRepository;
 
+    @Mock
+    private vn.edu.uit.edulens.repository.AttendanceSessionRepository attendanceSessions;
+
     @InjectMocks
     private ScheduleService scheduleService;
 
@@ -293,6 +296,11 @@ class ScheduleServiceTest {
 
         // Item 3: Makeup schedule (18:00)
         assertEquals("MAKEUP", result.get(2).getScheduleType());
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        assertEquals("schedule/" + regularSchedule.getId() + "/" + today,
+                json.valueToTree(result.get(1)).path("occurrenceKey").asText());
+        assertEquals("makeup/" + makeupException.getId(),
+                json.valueToTree(result.get(2)).path("occurrenceKey").asText());
         assertEquals(LocalTime.of(18, 0), result.get(2).getStartTime());
     }
 
@@ -346,6 +354,9 @@ class ScheduleServiceTest {
 
         assertEquals(1, result.size());
         assertEquals("MODIFIED", result.get(0).getScheduleType());
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        assertEquals("schedule/" + schedule.getId() + "/" + today,
+                json.valueToTree(result.get(0)).path("occurrenceKey").asText());
         assertEquals(LocalTime.of(8, 0), result.get(0).getStartTime());
         assertEquals("C205", result.get(0).getRoom());
     }

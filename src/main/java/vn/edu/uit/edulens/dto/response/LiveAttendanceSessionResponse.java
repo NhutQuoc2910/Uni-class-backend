@@ -18,16 +18,14 @@ public class LiveAttendanceSessionResponse {
     private String classCode;
     private String className;
     private String room;
-    private String inviteCode;
     private String status;
-    private String wifiBssid;
-    private Double latitude;
-    private Double longitude;
-    private Double radiusMeters;
     private String createdAt;
     private int totalStudents;
     private int presentCount;
     private int absentCount;
+    private int pendingCount;
+    private long revision;
+    private String scheduledEndAt;
     private List<AttendeeItem> attendees;
 
     @Data
@@ -41,6 +39,5 @@ public class LiveAttendanceSessionResponse {
         private String avatarInitial;
         private String status;
         private String scannedAt;
-        private String deviceId;
     }
 }

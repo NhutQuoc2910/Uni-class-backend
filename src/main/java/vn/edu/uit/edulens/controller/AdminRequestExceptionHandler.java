@@ -15,7 +15,7 @@ import vn.edu.uit.edulens.exception.ErrorCode;
         AdminUserController.class,
         AdminClassController.class,
         AdminAttendanceController.class,
-        AdminQrAttendanceController.class,
+        AdminAttendanceSessionController.class,
         AdminAcademicsController.class,
         AdminExportController.class
 })

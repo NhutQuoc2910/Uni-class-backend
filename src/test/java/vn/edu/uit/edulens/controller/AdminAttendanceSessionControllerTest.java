@@ -33,9 +33,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = AdminQrAttendanceController.class)
+@WebMvcTest(controllers = AdminAttendanceSessionController.class)
 @Import({SecurityConfig.class, JwtAuthenticationFilter.class, AdminRequestExceptionHandler.class})
-class AdminQrAttendanceControllerTest {
+class AdminAttendanceSessionControllerTest {
 
     @Autowired
     private MockMvc mvc;

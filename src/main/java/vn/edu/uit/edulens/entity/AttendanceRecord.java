@@ -34,7 +34,7 @@ public class AttendanceRecord {
     @JoinColumn(name = "student_id", nullable = false)
     private User student;
 
-    @Column(name = "device_id", nullable = false)
+    @Column(name = "device_id")
     private String deviceId;
 
     @Column(name = "verified_bssid", length = 100)
@@ -48,6 +48,12 @@ public class AttendanceRecord {
     @Column(nullable = false, length = 20)
     @Builder.Default
     private AttendanceStatus status = AttendanceStatus.PRESENT;
+
+    @Column(name = "manually_updated_by")
+    private UUID manuallyUpdatedBy;
+
+    @Column(name = "manually_updated_at")
+    private Instant manuallyUpdatedAt;
 
     @Column(name = "scanned_at", nullable = false, updatable = false)
     @Builder.Default
