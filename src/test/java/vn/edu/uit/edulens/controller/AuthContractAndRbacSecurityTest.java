@@ -113,6 +113,16 @@ public class AuthContractAndRbacSecurityTest {
         lecturerDetails = new CustomUserDetails(lecturer);
     }
 
+    @Test
+    void missingOrMalformedOpenBodyIsInvalidInput() throws Exception {
+        for (String body : new String[]{"", "{"}) {
+            mockMvc.perform(post("/api/v1/classes/{classId}/attendance-sessions", classId)
+                            .with(user(lecturerDetails)).contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(40000));
+        }
+    }
+
     @Nested
     @DisplayName("1. OTP DTO Contract JSON Alias Deserialization Tests")
     class OtpDtoContractTests {

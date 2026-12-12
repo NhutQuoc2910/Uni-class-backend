@@ -8,6 +8,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.edu.uit.edulens.dto.request.AttendanceCheckInRequest;
 import vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest;
@@ -79,6 +80,7 @@ class AdminAttendancePostgresIT {
     @Autowired private UserRepository users;
 
     @MockBean private SimpMessagingTemplate messagingTemplate;
+    @MockBean private AttendanceExpiryJob expiryJob;
 
     @BeforeEach
     void resetMocks() {
@@ -180,20 +182,33 @@ class AdminAttendancePostgresIT {
     }
 
     @Test
+    @Transactional
     void expiryRejectsManualEditsAndClosesAtScheduledTime() {
         CourseClass course = newCourse();
+        User student = newUser(Role.ROLE_STUDENT);
         var session = openSession(course, null, 10.87, 106.8031, 50);
         Instant deadline = Instant.now().minusSeconds(5).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        members.save(ClassMember.builder().courseClass(course).student(student)
+                .joinedAt(deadline.minusSeconds(60)).build());
         session.setScheduledEndAt(deadline);
         sessions.saveAndFlush(session);
 
+        assertThat(sessions.findById(session.getId()).orElseThrow().getStatus()).isEqualTo(SessionStatus.OPEN);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> attendance.updateStudent(session.getId(),
-                        UUID.randomUUID(), AttendanceStatus.PRESENT, course.getLecturer().getId()))
+                        student.getId(), AttendanceStatus.PRESENT, course.getLecturer().getId()))
                 .isInstanceOfSatisfying(AppException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.SESSION_CLOSED));
+        assertThat(sessions.findById(session.getId()).orElseThrow().getStatus()).isEqualTo(SessionStatus.OPEN);
+
         attendance.closeExpiredSession(session.getId());
-        assertThat(sessions.findById(session.getId()).orElseThrow().getClosedAt()).isEqualTo(deadline);
-        assertThat(records.findBySessionId(session.getId())).isEmpty();
+
+        var sealed = sessions.findById(session.getId()).orElseThrow();
+        assertThat(sealed.getStatus()).isEqualTo(SessionStatus.CLOSED);
+        assertThat(sealed.getClosedAt()).isEqualTo(deadline);
+        assertThat(records.findBySessionId(session.getId())).singleElement().satisfies(record -> {
+            assertThat(record.getStudent().getId()).isEqualTo(student.getId());
+            assertThat(record.getStatus()).isEqualTo(AttendanceStatus.ABSENT);
+        });
     }
 
     @Test
@@ -217,7 +232,19 @@ class AdminAttendancePostgresIT {
                         assertThat(error.getErrorCode()).isEqualTo(ErrorCode.GPS_OUT_OF_RANGE));
         var right = new AttendanceCheckInRequest(session.getId(), "one-phone",
                 new AttendanceLocationRequest(10.87, 106.8031, 5.0, false, 0L));
-        attendance.checkIn(second.getId(), right);
+        var manual = records.findBySessionIdAndStudentId(session.getId(), second.getId()).orElseThrow();
+        var checkIn = attendance.checkIn(second.getId(), right);
+        var stored = records.findBySessionIdAndStudentId(session.getId(), second.getId()).orElseThrow();
+        assertThat(stored.getManuallyUpdatedAt()).isEqualTo(manual.getManuallyUpdatedAt());
+        assertThat(stored.getScannedAt()).isAfter(manual.getManuallyUpdatedAt());
+        assertThat(Instant.parse(checkIn.getScannedAt())).isEqualTo(stored.getScannedAt());
+        assertThat(attendance.checkIn(second.getId(), right).getScannedAt()).isEqualTo(checkIn.getScannedAt());
+
+        var detail = adminAttendance.getSessionDetail(session.getId());
+        assertThat(detail.attendees()).filteredOn(row -> row.studentId().equals(second.getId())).singleElement()
+                .satisfies(row -> assertThat(row.source()).isEqualTo(AttendanceRecord.Source.DEVICE_REPORTED_GPS));
+        assertThat(detail.attendees()).filteredOn(row -> row.studentId().equals(first.getId())).singleElement()
+                .satisfies(row -> assertThat(row.source()).isEqualTo(AttendanceRecord.Source.LECTURER));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> attendance.checkIn(first.getId(), right))
                 .isInstanceOfSatisfying(AppException.class, error ->
                         assertThat(error.getErrorCode()).isEqualTo(ErrorCode.DEVICE_ALREADY_USED));

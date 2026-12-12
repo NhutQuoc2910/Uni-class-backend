@@ -2,11 +2,9 @@ package vn.edu.uit.edulens.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import vn.edu.uit.edulens.entity.enums.SessionStatus;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 
 import java.time.Instant;
@@ -22,7 +20,7 @@ class AttendanceExpiryJob {
 
     @Scheduled(fixedDelay = 5_000)
     public void closeDueSessions() {
-        for (UUID id : sessions.findDueIds(SessionStatus.OPEN, Instant.now(), PageRequest.of(0, 100))) {
+        for (UUID id : sessions.findDueIds(Instant.now())) {
             try {
                 attendance.closeExpiredSession(id);
             } catch (RuntimeException error) {

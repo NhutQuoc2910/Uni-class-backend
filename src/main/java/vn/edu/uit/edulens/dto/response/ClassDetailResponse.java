@@ -1,5 +1,7 @@
 package vn.edu.uit.edulens.dto.response;
 
+import vn.edu.uit.edulens.entity.AttendanceRecord.Source;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -406,15 +408,17 @@ public class ClassDetailResponse {
         private String date;
         private String status;
         private String scannedAt;
+        private Source source;
 
         public AttendanceSessionRecordItem() {}
 
-        public AttendanceSessionRecordItem(UUID sessionId, int sessionNumber, String date, String status, String scannedAt) {
+        public AttendanceSessionRecordItem(UUID sessionId, int sessionNumber, String date, String status, String scannedAt, Source source) {
             this.sessionId = sessionId;
             this.sessionNumber = sessionNumber;
             this.date = date;
             this.status = status;
             this.scannedAt = scannedAt;
+            this.source = source;
         }
 
         public UUID getSessionId() {
@@ -448,6 +452,8 @@ public class ClassDetailResponse {
         public void setStatus(String status) {
             this.status = status;
         }
+
+        public Source getSource() { return source; }
 
         public String getScannedAt() {
             return scannedAt;

@@ -13,7 +13,6 @@ import vn.edu.uit.edulens.entity.ClassMember;
 import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.Role;
-import vn.edu.uit.edulens.entity.enums.SessionStatus;
 import vn.edu.uit.edulens.repository.*;
 
 import java.time.Instant;
@@ -25,6 +24,8 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -82,7 +83,7 @@ class HomeServiceTest {
 
         when(classMemberRepository.findByStudentId(studentId)).thenReturn(List.of(membership));
         when(classMemberRepository.countByCourseClassId(sampleClass.getId())).thenReturn(3L);
-        when(attendanceSessionRepository.countByCourseClassIdAndStatus(sampleClass.getId(), SessionStatus.CLOSED)).thenReturn(5L);
+        when(attendanceSessionRepository.countEligibleClosedSessions(sampleClass.getId(), studentId)).thenReturn(5L);
         when(attendanceRecordRepository.countPresentInClosedSessionsByStudent(sampleClass.getId(), studentId)).thenReturn(5L);
         when(assignmentRepository.findByCourseClassIdAndDeadlineAfterOrderByDeadlineAsc(eq(sampleClass.getId()), any())).thenReturn(List.of(assignment));
         when(submissionRepository.existsByAssignmentIdAndStudentId(assignment.getId(), studentId)).thenReturn(false);
@@ -111,8 +112,10 @@ class HomeServiceTest {
         when(courseClassRepository.findByLecturerId(lecturerId)).thenReturn(List.of(sampleClass));
         when(classMemberRepository.countByCourseClassId(sampleClass.getId())).thenReturn(3L);
         // 5 buổi điểm danh * 3 sinh viên = 15 lượt. Giả sử có mặt 12 lượt -> 80%
-        when(attendanceSessionRepository.countByCourseClassIdAndStatus(sampleClass.getId(), SessionStatus.CLOSED)).thenReturn(5L);
-        when(attendanceRecordRepository.countPresentInClosedSessions(sampleClass.getId())).thenReturn(12L);
+        var totals = mock(AttendanceSessionRepository.ClosedAttendanceTotals.class, CALLS_REAL_METHODS);
+        when(totals.getExpectedCount()).thenReturn(15L);
+        when(totals.getPresentCount()).thenReturn(12L);
+        when(attendanceSessionRepository.summarizeClosedAttendance(List.of(sampleClass.getId()))).thenReturn(List.of(totals));
         when(assignmentRepository.findByCourseClassIdAndDeadlineAfterOrderByDeadlineAsc(eq(sampleClass.getId()), any())).thenReturn(List.of(assignment));
 
         HomeSummaryResponse response = homeService.getSummary(lecturerId, Role.ROLE_LECTURER);
@@ -136,7 +139,7 @@ class HomeServiceTest {
 
         when(classMemberRepository.findByStudentId(studentId)).thenReturn(List.of(membership));
         when(classMemberRepository.countByCourseClassId(sampleClass.getId())).thenReturn(0L);
-        when(attendanceSessionRepository.countByCourseClassIdAndStatus(sampleClass.getId(), SessionStatus.CLOSED)).thenReturn(0L);
+        when(attendanceSessionRepository.countEligibleClosedSessions(sampleClass.getId(), studentId)).thenReturn(0L);
         when(assignmentRepository.findByCourseClassIdAndDeadlineAfterOrderByDeadlineAsc(eq(sampleClass.getId()), any())).thenReturn(Collections.emptyList());
 
         HomeSummaryResponse response = homeService.getSummary(studentId, Role.ROLE_STUDENT);
@@ -172,8 +175,6 @@ class HomeServiceTest {
 
         when(courseClassRepository.findByLecturerId(lecturerId)).thenReturn(List.of(sampleClass));
         when(classMemberRepository.countByCourseClassId(sampleClass.getId())).thenReturn(10L);
-        when(attendanceSessionRepository.countByCourseClassIdAndStatus(sampleClass.getId(), SessionStatus.CLOSED)).thenReturn(2L);
-        when(attendanceRecordRepository.countPresentInClosedSessions(sampleClass.getId())).thenReturn(18L);
         when(assignmentRepository.findByCourseClassIdOrderByDeadlineAsc(sampleClass.getId()))
                 .thenReturn(List.of(a3, a1, a2));
         when(submissionRepository.existsByAssignmentIdAndScoreIsNull(any())).thenReturn(true);

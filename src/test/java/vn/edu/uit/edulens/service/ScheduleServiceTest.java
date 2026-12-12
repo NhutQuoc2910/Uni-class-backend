@@ -11,6 +11,7 @@ import vn.edu.uit.edulens.dto.response.ClassScheduleResponse;
 import vn.edu.uit.edulens.dto.response.ScheduleExceptionResponse;
 import vn.edu.uit.edulens.dto.response.SemesterScheduleResponse;
 import vn.edu.uit.edulens.dto.response.TodayScheduleItem;
+import vn.edu.uit.edulens.entity.AttendanceSession;
 import vn.edu.uit.edulens.entity.ClassMember;
 import vn.edu.uit.edulens.entity.ClassSchedule;
 import vn.edu.uit.edulens.entity.CourseClass;
@@ -64,6 +65,40 @@ class ScheduleServiceTest {
     private CourseClass courseClass;
     private ClassSchedule schedule1;
     private ClassSchedule schedule2;
+
+    @Test
+    void cancellationAndTimeChangeCannotBePublishedOnceAttendanceHasBeenIssued() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
+        String key = "schedule/" + schedule1.getId() + "/" + date;
+        when(attendanceSessions.findByCourseClassIdInAndOccurrenceKeyIn(List.of(classId), List.of(key)))
+                .thenReturn(List.of(AttendanceSession.builder().occurrenceKey(key).build()));
+        for (ScheduleExceptionType type : List.of(ScheduleExceptionType.CANCELLED, ScheduleExceptionType.MODIFIED)) {
+            ScheduleException change = ScheduleException.builder().id(UUID.randomUUID()).courseClass(courseClass)
+                    .classSchedule(schedule1).originalDate(date).exceptionType(type)
+                    .status(ScheduleExceptionStatus.DRAFT).build();
+            when(scheduleExceptionRepository.findById(change.getId())).thenReturn(Optional.of(change));
+            var error = assertThrows(AppException.class,
+                    () -> scheduleService.publishException(classId, change.getId(), lecturerId));
+            assertEquals(ErrorCode.SCHEDULE_CONFLICT, error.getErrorCode());
+            assertEquals(ScheduleExceptionStatus.DRAFT, change.getStatus());
+        }
+        verify(scheduleExceptionRepository, never()).save(any());
+    }
+
+    @Test
+    void anIssuedMakeupSessionCannotDisappearOnRevoke() {
+        ScheduleException makeup = ScheduleException.builder().id(UUID.randomUUID()).courseClass(courseClass)
+                .exceptionType(ScheduleExceptionType.MAKEUP).status(ScheduleExceptionStatus.PUBLISHED).build();
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
+        when(scheduleExceptionRepository.findById(makeup.getId())).thenReturn(Optional.of(makeup));
+        String key = "makeup/" + makeup.getId();
+        when(attendanceSessions.findByCourseClassIdInAndOccurrenceKeyIn(List.of(classId), List.of(key)))
+                .thenReturn(List.of(AttendanceSession.builder().occurrenceKey(key).build()));
+        assertEquals(ErrorCode.SCHEDULE_CONFLICT, assertThrows(AppException.class,
+                () -> scheduleService.revokeException(classId, makeup.getId(), lecturerId)).getErrorCode());
+        assertEquals(ScheduleExceptionStatus.PUBLISHED, makeup.getStatus());
+    }
 
     @BeforeEach
     void setUp() {

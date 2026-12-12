@@ -77,7 +77,7 @@ class AssignmentAndAttendanceServiceTest {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
         classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, null, classAccess, fileAccess);
+                attendanceRecordRepository, null, classAccess, fileAccess, mock(AttendanceService.class));
         assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
                 courseClassRepository, classMemberRepository, classAccess, fileAccess);
         studentId = UUID.randomUUID();
@@ -208,6 +208,7 @@ class AssignmentAndAttendanceServiceTest {
 
         AttendanceCheckInResponse result = attendanceService.checkIn(studentId, request);
         assertEquals("PRESENT", result.getStatus());
+        assertEquals(AttendanceRecord.Source.DEVICE_REPORTED_GPS, result.getSource());
         assertEquals(0.0, result.getDistanceMeters());
 
         AttendanceRecord stored = AttendanceRecord.builder().id(result.getRecordId()).student(student)
@@ -218,6 +219,26 @@ class AssignmentAndAttendanceServiceTest {
 
         assertEquals(result.getRecordId(), attendanceService.checkIn(studentId, request).getRecordId());
         verify(attendanceRecordRepository, times(1)).saveAndFlush(any(AttendanceRecord.class));
+    }
+
+    @Test
+    void firstGpsAfterManualPresentHasItsOwnTimeAndRetryPreservesIt() {
+        stubMember();
+        Instant manualTime = Instant.parse("2020-01-01T00:00:00Z");
+        AttendanceRecord record = AttendanceRecord.builder().session(openSession).student(student)
+                .scannedAt(manualTime).manuallyUpdatedAt(manualTime)
+                .manuallyUpdatedBy(sampleClass.getLecturer().getId()).build();
+        when(attendanceRecordRepository.findBySessionIdAndStudentId(sessionId, studentId))
+                .thenReturn(Optional.of(record));
+        when(attendanceRecordRepository.saveAndFlush(record)).thenReturn(record);
+        var request = checkInRequest(new AttendanceLocationRequest(10.87, 106.8031, 10.0, false, 0L));
+
+        assertEquals(AttendanceRecord.Source.LECTURER, record.getSource());
+        var first = attendanceService.checkIn(studentId, request);
+        assertEquals(AttendanceRecord.Source.DEVICE_REPORTED_GPS, first.getSource());
+        assertTrue(Instant.parse(first.getScannedAt()).isAfter(manualTime));
+        assertEquals(manualTime, record.getManuallyUpdatedAt());
+        assertEquals(first.getScannedAt(), attendanceService.checkIn(studentId, request).getScannedAt());
     }
 
     @Test

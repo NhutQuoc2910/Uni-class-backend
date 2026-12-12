@@ -29,6 +29,7 @@ import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -55,6 +56,13 @@ public class AttendanceService {
     private final CourseClassRepository courseClassRepository;
     private final ScheduleService scheduleService;
 
+    private Clock clock = Clock.systemUTC();
+
+    @Autowired(required = false)
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
     @Autowired(required = false)
     private SimpMessagingTemplate messagingTemplate;
 
@@ -79,17 +87,22 @@ public class AttendanceService {
             return snapshotOrCloseExpired(existing);
         }
 
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         TodayScheduleItem occurrence = activeOccurrence(classId, request.occurrenceKey(), now);
         AttendanceLocationRequest location = requireLocation(request.location());
+        Instant deadline = atSchool(occurrence.getDate(), occurrence.getEndTime());
+        Instant openedAt = clock.instant();
+        if (!openedAt.isBefore(deadline)) {
+            throw new AppException(ErrorCode.OCCURRENCE_NOT_ACTIVE);
+        }
         AttendanceSession session = attendanceSessionRepository.saveAndFlush(AttendanceSession.builder()
                 .courseClass(course)
                 .occurrenceKey(request.occurrenceKey())
-                .scheduledEndAt(atSchool(occurrence.getDate(), occurrence.getEndTime()))
+                .scheduledEndAt(deadline)
                 .latitude(location.latitude())
                 .longitude(location.longitude())
                 .radiusMeters(RADIUS_METERS)
-                .createdAt(now)
+                .createdAt(openedAt)
                 .build());
 
         if (firebaseService != null) {
@@ -134,21 +147,33 @@ public class AttendanceService {
     public LiveAttendanceSessionResponse closeSession(UUID sessionId, UUID lecturerId) {
         AttendanceSession session = lockedSession(sessionId);
         verifyClassOwner(session.getCourseClass(), lecturerId);
-        return closeLockedSession(session, Instant.now());
+        return closeLockedSession(session, clock.instant());
     }
 
     @Transactional
     public void closeExpiredSession(UUID sessionId) {
-        attendanceSessionRepository.findForUpdateById(sessionId).ifPresent(session -> {
-            Instant now = Instant.now();
+        attendanceSessionRepository.findForExpiryById(sessionId).ifPresent(session -> {
+            Instant now = clock.instant();
             if (session.getStatus() == SessionStatus.OPEN && !session.isOpenAt(now)) {
                 closeLockedSession(session, now);
             }
         });
     }
 
+    // The caller holds the class lock, so no session can open between this check and the membership write.
+    Instant lockSessionsForRosterChange(UUID classId) {
+        List<AttendanceSession> sessions = attendanceSessionRepository.findOpenForRosterChange(classId);
+        Instant effectiveAt = clock.instant();
+        for (AttendanceSession session : sessions) {
+            if (!session.isOpenAt(effectiveAt)) {
+                closeLockedSession(session, effectiveAt);
+            }
+        }
+        return effectiveAt;
+    }
+
     private LiveAttendanceSessionResponse snapshotOrCloseExpired(AttendanceSession session) {
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         return session.getStatus() == SessionStatus.OPEN && !session.isOpenAt(now)
                 ? closeLockedSession(session, now) : toLiveSessionResponse(session);
     }
@@ -207,7 +232,7 @@ public class AttendanceService {
         if (record != null && deviceId.equals(record.getDeviceId())) {
             return checkInResponse(session, record);
         }
-        requireOpen(session, Instant.now());
+        requireOpen(session, clock.instant());
         if (attendanceRecordRepository.findBySessionIdAndDeviceId(id, deviceId).isPresent()) {
             throw new AppException(ErrorCode.DEVICE_ALREADY_USED);
         }
@@ -225,11 +250,12 @@ public class AttendanceService {
             throw new AppException(ErrorCode.GPS_OUT_OF_RANGE);
         }
 
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         requireOpen(session, now);
         if (record == null) {
             record = newRecord(session, student, now);
         }
+        record.setScannedAt(now.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
         record.setDeviceId(deviceId);
         record.setLatitude(location.latitude());
         record.setLongitude(location.longitude());
@@ -246,7 +272,7 @@ public class AttendanceService {
         AttendanceSession session = lockedSession(sessionId);
         verifyClassOwner(session.getCourseClass(), lecturerId);
 
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         requireOpen(session, now);
         User student = requireMember(session, studentId);
         AttendanceRecord record = attendanceRecordRepository.findBySessionIdAndStudentId(sessionId, studentId)
@@ -256,7 +282,7 @@ public class AttendanceService {
             return toLiveSessionResponse(session);
         }
 
-        requireOpen(session, Instant.now());
+        requireOpen(session, clock.instant());
         record.setStatus(status);
         record.setManuallyUpdatedBy(lecturerId);
         record.setManuallyUpdatedAt(now);
@@ -324,13 +350,13 @@ public class AttendanceService {
                 .classCode(course.getCode()).className(course.getName()).room(course.getRoom())
                 .lecturerName(course.getLecturer().getFullName())
                 .scannedAt(record.getScannedAt().toString()).deviceId(record.getDeviceId())
-                .status(record.getStatus().name()).distanceMeters(distance)
+                .status(record.getStatus().name()).source(record.getSource()).distanceMeters(distance)
                 .build();
     }
 
     public LiveAttendanceSessionResponse toLiveSessionResponse(AttendanceSession session) {
         CourseClass course = session.getCourseClass();
-        boolean open = session.isOpenAt(Instant.now());
+        boolean open = session.getStatus() == SessionStatus.OPEN;
         Map<UUID, AttendanceRecord> byStudent = attendanceRecordRepository.findWithStudentBySessionId(session.getId())
                 .stream().collect(Collectors.toMap(record -> record.getStudent().getId(), Function.identity()));
         var roster = session.getOccurrenceKey() != null && session.getStatus() == SessionStatus.CLOSED
@@ -361,6 +387,7 @@ public class AttendanceService {
                 .studentId(student.getId()).studentName(student.getFullName())
                 .studentCode(code == null || code.isBlank() ? ClassService.extractStudentCode(student) : code)
                 .avatarInitial(ClassService.extractLecturerInitial(student.getFullName()))
+                .source(record == null ? null : record.getSource())
                 .status(status).scannedAt("PRESENT".equals(status) ? record.getScannedAt().toString() : null)
                 .build();
     }

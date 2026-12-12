@@ -49,8 +49,8 @@ class AdminSearchPostgresIT {
                     """, course, type);
         }
         jdbc.update("""
-                insert into attendance_sessions(id,class_id,status,created_at)
-                values(gen_random_uuid(),?,'OPEN',now())
+                insert into attendance_sessions(id,class_id,status,created_at,occurrence_key,scheduled_end_at)
+                values(gen_random_uuid(),?,'OPEN',now(),'fixture/search',now() + interval '1 hour')
                 """, course);
         assertThat(search.search(" dien ")).extracting(AdminSearchItem::type)
                 .containsExactlyInAnyOrder(AdminSearchItem.Type.values());

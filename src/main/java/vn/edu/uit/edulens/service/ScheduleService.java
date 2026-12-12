@@ -142,7 +142,7 @@ public class ScheduleService {
             UUID lecturerId,
             CreateClassScheduleRequest request
     ) {
-        CourseClass cc = getOwnedClass(classId, lecturerId);
+        CourseClass cc = lockOwnedClass(classId, lecturerId);
 
         validateScheduleRequest(request);
 
@@ -154,10 +154,20 @@ public class ScheduleService {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
 
+        LocalDate today = LocalDate.now(SCHOOL_ZONE);
+        String room = normalizeRoom(request.getRoom(), cc.getRoom());
+        if (!request.getDayOfWeek().equals(schedule.getDayOfWeek())
+                || !request.getStartTime().equals(schedule.getStartTime())
+                || !request.getEndTime().equals(schedule.getEndTime())
+                || !Objects.equals(room, schedule.getRoom())
+                || today.isBefore(request.getStartDate()) || today.isAfter(request.getEndDate())) {
+            requireNoIssuedSession(classId, List.of(regularKey(scheduleId, today)));
+        }
+
         schedule.setDayOfWeek(request.getDayOfWeek());
         schedule.setStartTime(request.getStartTime());
         schedule.setEndTime(request.getEndTime());
-        schedule.setRoom(normalizeRoom(request.getRoom(), cc.getRoom()));
+        schedule.setRoom(room);
         schedule.setStartDate(request.getStartDate());
         schedule.setEndDate(request.getEndDate());
 
@@ -168,7 +178,7 @@ public class ScheduleService {
 
     @Transactional
     public void deleteSchedule(UUID classId, UUID scheduleId, UUID lecturerId) {
-        CourseClass cc = getOwnedClass(classId, lecturerId);
+        lockOwnedClass(classId, lecturerId);
 
         ClassSchedule schedule = classScheduleRepository.findById(scheduleId)
                 .orElseThrow(() -> new AppException(ErrorCode.SCHEDULE_NOT_FOUND));
@@ -178,7 +188,15 @@ public class ScheduleService {
         }
 
         List<ScheduleException> exceptions = scheduleExceptionRepository.findByClassScheduleId(scheduleId);
-        if (exceptions != null && !exceptions.isEmpty()) {
+        LocalDate today = LocalDate.now(SCHOOL_ZONE);
+        List<String> keys = new ArrayList<>(List.of(regularKey(scheduleId, today)));
+        for (ScheduleException ex : exceptions) {
+            if (ex.getExceptionType() == ScheduleExceptionType.MAKEUP && today.equals(ex.getOccurrenceDate())) {
+                keys.add(makeupKey(ex.getId()));
+            }
+        }
+        requireNoIssuedSession(classId, keys);
+        if (!exceptions.isEmpty()) {
             for (ScheduleException ex : exceptions) {
                 List<ScheduleException> dependents = scheduleExceptionRepository.findByRelatedExceptionId(ex.getId());
                 if (dependents != null && !dependents.isEmpty()) {
@@ -277,8 +295,15 @@ public class ScheduleService {
   
 
     private CourseClass getOwnedClass(UUID classId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findById(classId)
-                .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
+        return requireOwnedClass(courseClassRepository.findById(classId), lecturerId);
+    }
+
+    private CourseClass lockOwnedClass(UUID classId, UUID lecturerId) {
+        return requireOwnedClass(courseClassRepository.findForUpdateById(classId), lecturerId);
+    }
+
+    private CourseClass requireOwnedClass(Optional<CourseClass> result, UUID lecturerId) {
+        CourseClass cc = result.orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
 
         if (cc.getLecturer() == null
                 || !cc.getLecturer().getId().equals(lecturerId)) {
@@ -442,7 +467,7 @@ public class ScheduleService {
             UUID exceptionId,
             UUID lecturerId
     ) {
-        getOwnedClass(classId, lecturerId);
+        lockOwnedClass(classId, lecturerId);
 
         ScheduleException exception = getExceptionInClass(classId, exceptionId);
 
@@ -460,6 +485,7 @@ public class ScheduleService {
             );
         }
 
+        requireNoIssuedSession(classId, List.of(exceptionOccurrenceKey(exception)));
         exception.setStatus(ScheduleExceptionStatus.PUBLISHED);
 
         return toExceptionResponse(scheduleExceptionRepository.save(exception));
@@ -470,7 +496,7 @@ public class ScheduleService {
             UUID exceptionId,
             UUID lecturerId
     ) {
-        getOwnedClass(classId, lecturerId);
+        lockOwnedClass(classId, lecturerId);
 
         ScheduleException exception = getExceptionInClass(classId, exceptionId);
 
@@ -478,9 +504,34 @@ public class ScheduleService {
             throw new AppException(ErrorCode.SCHEDULE_EXCEPTION_ALREADY_PROCESSED);
         }
 
+        if (exception.getStatus() == ScheduleExceptionStatus.PUBLISHED) {
+            requireNoIssuedSession(classId, List.of(exceptionOccurrenceKey(exception)));
+        }
         exception.setStatus(ScheduleExceptionStatus.REVOKED);
 
         return toExceptionResponse(scheduleExceptionRepository.save(exception));
+    }
+
+    // Schedule changes and attendance opening serialize on the same class row.
+    private void requireNoIssuedSession(UUID classId, List<String> occurrenceKeys) {
+        if (!attendanceSessions.findByCourseClassIdInAndOccurrenceKeyIn(List.of(classId), occurrenceKeys).isEmpty()) {
+            throw new AppException(ErrorCode.SCHEDULE_CONFLICT,
+                    "Buổi học đã mở điểm danh. Vui lòng giữ lịch của buổi này.");
+        }
+    }
+
+    private static String exceptionOccurrenceKey(ScheduleException exception) {
+        return exception.getExceptionType() == ScheduleExceptionType.MAKEUP
+                ? makeupKey(exception.getId())
+                : regularKey(exception.getClassSchedule().getId(), exception.getOriginalDate());
+    }
+
+    private static String regularKey(UUID scheduleId, LocalDate date) {
+        return "schedule/" + scheduleId + "/" + date;
+    }
+
+    private static String makeupKey(UUID exceptionId) {
+        return "makeup/" + exceptionId;
     }
 
     private ClassSchedule getScheduleInClass(
@@ -731,7 +782,7 @@ public class ScheduleService {
                     .room(modified && exception.getRoom() != null
                             ? exception.getRoom()
                             : schedule.getRoom())
-                    .occurrenceKey("schedule/" + schedule.getId() + "/" + today)
+                    .occurrenceKey(regularKey(schedule.getId(), today))
                     .scheduleType(modified ? "MODIFIED" : "REGULAR")
                     .build());
         }
@@ -771,7 +822,7 @@ public class ScheduleService {
                     .room(makeup.getRoom() != null
                             ? makeup.getRoom()
                             : cc.getRoom())
-                    .occurrenceKey("makeup/" + makeup.getId())
+                    .occurrenceKey(makeupKey(makeup.getId()))
                     .scheduleType("MAKEUP")
                     .build());
         }

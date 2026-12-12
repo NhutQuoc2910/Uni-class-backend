@@ -3,10 +3,16 @@ package vn.edu.uit.edulens.service;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
+import vn.edu.uit.edulens.dto.request.AttendanceLocationRequest;
+import vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest;
 import vn.edu.uit.edulens.entity.Assignment;
+import vn.edu.uit.edulens.entity.ClassSchedule;
 import vn.edu.uit.edulens.entity.AttendanceRecord;
 import vn.edu.uit.edulens.entity.AttendanceSession;
 import vn.edu.uit.edulens.entity.ClassMember;
@@ -24,11 +30,15 @@ import vn.edu.uit.edulens.repository.AssignmentRepository;
 import vn.edu.uit.edulens.repository.AttendanceRecordRepository;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
+import vn.edu.uit.edulens.repository.ClassScheduleRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.SubmissionRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -46,6 +56,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
         "app.demo.seed-enabled=false"
 })
 class AdminClassArchivePostgresIT {
+    @TestConfiguration
+    static class TestTime {
+        @Bean
+        @Primary
+        Clock attendanceClock() {
+            return Clock.fixed(Instant.parse("2035-06-18T03:00:00Z"), ScheduleService.SCHOOL_ZONE);
+        }
+    }
+
     @DynamicPropertySource
     static void useDisposableDatabase(DynamicPropertyRegistry registry) {
         String url = System.getenv("ADMIN_TEST_DB_URL");
@@ -57,6 +76,7 @@ class AdminClassArchivePostgresIT {
         registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));
     }
 
+    @Autowired private Clock clock;
     @Autowired private TransactionTemplate transactions;
     @Autowired private AdminClassArchiveService archive;
     @Autowired private ClassService classService;
@@ -66,7 +86,7 @@ class AdminClassArchivePostgresIT {
     @Autowired private AdminUserService adminUsers;
     @Autowired private CourseClassRepository classes;
     @Autowired private AttendanceSessionRepository sessions;
-    @Autowired private vn.edu.uit.edulens.repository.ClassScheduleRepository schedules;
+    @Autowired private ClassScheduleRepository schedules;
     @Autowired private AttendanceRecordRepository records;
     @Autowired private ClassMemberRepository members;
     @Autowired private UserRepository users;
@@ -219,15 +239,15 @@ class AdminClassArchivePostgresIT {
         assertThat(detail.openSessionCount()).isEqualTo(1);
     }
 
-    private vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest currentOccurrence(CourseClass course) {
-        var date = java.time.LocalDate.now(ScheduleService.SCHOOL_ZONE);
-        var schedule = schedules.save(vn.edu.uit.edulens.entity.ClassSchedule.builder()
+    private OpenAttendanceSessionRequest currentOccurrence(CourseClass course) {
+        LocalDate date = LocalDate.now(clock);
+        var schedule = schedules.save(ClassSchedule.builder()
                 .courseClass(course).dayOfWeek(date.getDayOfWeek().getValue())
-                .startDate(date).endDate(date).startTime(java.time.LocalTime.MIN)
-                .endTime(java.time.LocalTime.of(23, 59, 59)).build());
-        return new vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest(
+                .startDate(date).endDate(date).startTime(LocalTime.of(9, 0))
+                .endTime(LocalTime.of(11, 0)).build());
+        return new OpenAttendanceSessionRequest(
                 "schedule/" + schedule.getId() + "/" + date,
-                new vn.edu.uit.edulens.dto.request.AttendanceLocationRequest(10.87, 106.80, 5.0, false, 0L));
+                new AttendanceLocationRequest(10.87, 106.80, 5.0, false, 0L));
     }
 
     private ErrorCode runConcurrently(Runnable first, Runnable second) throws Exception {
@@ -273,7 +293,11 @@ class AdminClassArchivePostgresIT {
     }
 
     private AttendanceSession newSession(CourseClass course, Instant opened, SessionStatus status) {
-        return sessions.save(AttendanceSession.builder().courseClass(course).createdAt(opened).status(status).build());
+        var session = AttendanceSession.builder().courseClass(course).createdAt(opened).status(status);
+        if (status == SessionStatus.OPEN) {
+            session.occurrenceKey("fixture/" + UUID.randomUUID()).scheduledEndAt(clock.instant().plusSeconds(3600));
+        }
+        return sessions.save(session.build());
     }
 
     private void record(AttendanceSession session, User user) {

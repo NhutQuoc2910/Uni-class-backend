@@ -73,7 +73,7 @@ class LecturerFlowServiceTest {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
         classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, null, classAccess, fileAccess);
+                attendanceRecordRepository, null, classAccess, fileAccess, mock(AttendanceService.class));
         assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
                 courseClassRepository, classMemberRepository, classAccess, fileAccess);
         lecturerId = UUID.randomUUID();
@@ -122,7 +122,6 @@ class LecturerFlowServiceTest {
         when(courseClassRepository.existsByInviteCode(anyString())).thenReturn(false);
         when(courseClassRepository.save(any(CourseClass.class))).thenAnswer(inv -> inv.getArgument(0));
         when(classMemberRepository.countByCourseClassId(any())).thenReturn(0L);
-        when(attendanceSessionRepository.countByCourseClassIdAndStatus(any(), eq(SessionStatus.CLOSED))).thenReturn(0L);
 
         CreateClassRequest req = CreateClassRequest.builder()
                 .name("Phát triển ứng dụng trên thiết bị di động")
@@ -205,6 +204,7 @@ class LecturerFlowServiceTest {
         assertNull(m2.getAverageScore());
 
         when(classMemberRepository.findByCourseClassIdAndStudentId(classId, student2Id)).thenReturn(Optional.of(cm2));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
         classService.removeClassMember(classId, student2Id, lecturerId);
         verify(classMemberRepository, times(1)).delete(cm2);
     }

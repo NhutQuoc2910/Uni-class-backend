@@ -220,10 +220,10 @@ public class AdminAttendanceService {
                 .toList();
 
         List<AttendanceRecord> sessionRecords = records.findWithStudentBySessionId(id);
-        Map<UUID, AttendanceRecord> presentByStudent = new HashMap<>();
+        Map<UUID, AttendanceRecord> recordsByStudent = new HashMap<>();
         for (AttendanceRecord record : sessionRecords) {
-            if (record.getStudent() != null && record.getStatus() == AttendanceStatus.PRESENT) {
-                presentByStudent.put(record.getStudent().getId(), record);
+            if (record.getStudent() != null) {
+                recordsByStudent.put(record.getStudent().getId(), record);
             }
         }
 
@@ -236,12 +236,12 @@ public class AdminAttendanceService {
                                     Comparator.nullsLast(String::compareToIgnoreCase))
                             .thenComparing(r -> r.getStudent().getId()))
                     .map(record -> toAttendeeItem(record.getStudent(), joinedDates.get(record.getStudent().getId()),
-                            presentByStudent.get(record.getStudent().getId()), session))
+                            record, session))
                     .toList();
         } else {
             attendees = eligibleMembers.stream()
                     .map(member -> toAttendeeItem(member.getStudent(), member.getJoinedAt(),
-                            presentByStudent.get(member.getStudent().getId()), session))
+                            recordsByStudent.get(member.getStudent().getId()), session))
                     .toList();
         }
 
@@ -441,7 +441,7 @@ public class AdminAttendanceService {
     private AdminSessionAttendeeItem toAttendeeItem(
             User student, Instant joinedAt, AttendanceRecord record, AttendanceSession session
     ) {
-        boolean present = record != null;
+        boolean present = record != null && record.getStatus() == AttendanceStatus.PRESENT;
         return new AdminSessionAttendeeItem(
                 student.getId(),
                 student.getFullName(),
@@ -449,6 +449,7 @@ public class AdminAttendanceService {
                 AdminClassQueryService.normalizeCode(student.getStudentId()),
                 joinedAt,
                 present ? "PRESENT" : "ABSENT",
+                record == null ? null : record.getSource(),
                 present ? record.getScannedAt() : null,
                 present ? record.getDeviceId() : null,
                 present ? record.getVerifiedBssid() : null,

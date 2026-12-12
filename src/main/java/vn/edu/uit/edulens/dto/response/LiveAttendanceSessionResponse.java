@@ -5,6 +5,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import vn.edu.uit.edulens.entity.AttendanceRecord.Source;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -39,5 +41,6 @@ public class LiveAttendanceSessionResponse {
         private String avatarInitial;
         private String status;
         private String scannedAt;
+        private Source source;
     }
 }
