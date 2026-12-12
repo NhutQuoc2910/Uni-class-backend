@@ -1,56 +1,31 @@
-# Uni-Class - Spring Boot Backend Core
+# Uni-Class Backend
 
-> Hệ thống máy chủ phụ trách xử lý logic nghiệp vụ, quản lý lớp học, xác thực phân quyền và lõi thuật toán **Điểm danh Dynamic QR chống gian lận thời gian thực**.
+Spring Boot phục vụ Android và Web Admin. Dịch vụ xử lý đăng nhập JWT, phân quyền sinh viên/giảng viên/admin, OTP email, lớp và lịch học, tài liệu, bài tập, thông báo trong ứng dụng và điểm danh. REST dùng tiền tố `/api/v1`. STOMP qua WebSocket tại `/ws` cập nhật kết quả điểm danh.
 
----
+## Công nghệ và cấu hình
 
-## 1. Giới thiệu tổng quan
+- JDK 21, Spring Boot 3.3.4, Maven Wrapper, Spring Security và JPA.
+- PostgreSQL 16 tự quản. Flyway dùng `uniclass_migrator` để áp dụng SQL trong [db/migration](src/main/resources/db/migration). Spring kết nối bằng `uniclass_app` và kiểm tra schema với `ddl-auto: validate` trong profile `self-hosted`.
+- Spring nhận tệp qua `POST /api/v1/storage/upload`, lưu metadata vào PostgreSQL và ghi nội dung vào volume tại `/app/uploads`. Tệp riêng tư tải qua API theo quyền trên tài nguyên liên quan.
+- SMTP phục vụ OTP email. Thông báo bản demo dùng API `GET /api/v1/notifications`. Mã nguồn còn tích hợp FCM tùy chọn. Các bước dựng demo dùng PostgreSQL và kho tệp cục bộ.
 
-**Uni-Class Backend** là dịch vụ trung tâm xử lý dữ liệu cho hệ sinh thái Uni-Class. Hệ thống phục vụ các yêu cầu API RESTful từ Mobile App (Java Android) và Web Admin (React Vite), đồng thời duy trì kênh WebSocket tương tác hai chiều để trình chiếu mã QR xoay vòng 30 giây và cập nhật Live Dashboard điểm danh tức thì.
+## Dựng trên máy sạch
 
----
+Chuẩn bị Docker với Compose v2. Nếu cần chạy Maven trực tiếp, cài JDK 21. Chạy các lệnh từ thư mục backend với cổng 18088 còn trống.
 
-## 2. Tech Stack
+Tạo tệp môi trường riêng với quyền đọc `0600`, ví dụ `~/.config/uniclass/backend-demo.env`. Đặt bí mật riêng cho lần dựng. Trong bảng, tên biến là khóa trong tệp môi trường.
 
-- **Ngôn ngữ & Nền tảng:** Java 21, Spring Boot 3.x.
-- **Bảo mật:** Spring Security 6, JWT Authentication, Role-based Access Control (`ROLE_STUDENT`, `ROLE_LECTURER`, `ROLE_ADMIN`).
-- **Thời gian thực:** Spring WebSocket, STOMP protocol.
-- **Cơ sở dữ liệu và lưu tệp.** PostgreSQL 16 chạy cùng backend trên VPS. Flyway quản lý schema. Spring Boot kiểm tra quyền tải tệp và lưu nội dung trong volume tại `/app/uploads`.
-- **Push Notification:** Firebase Admin SDK (FCM Topic & Direct Message).
-- **Triển khai & Vận hành:** Docker, Docker Compose, Nginx, Certbot SSL.
+| Biến | Giá trị cần đặt |
+|---|---|
+| `POSTGRES_ADMIN_PASSWORD`, `DB_MIGRATION_PASSWORD`, `DB_PASSWORD` | Ba mật khẩu riêng cho quản trị DB, Flyway và ứng dụng. |
+| `JWT_SECRET`, `OTP_HMAC_SECRET` | Hai chuỗi ngẫu nhiên độc lập. Có thể tạo mỗi chuỗi bằng `openssl rand -hex 32`. |
+| `DEMO_ADMIN_PASSWORD` | Mật khẩu khởi tạo `admin@uit.edu.vn` khi DB trống. |
+| `SEED_DEMO_DATA`, `DEMO_ACCOUNT_PASSWORD` | Đặt `SEED_DEMO_DATA=true` để tạo lớp và tài khoản mẫu trên DB thử mới. Đặt mật khẩu cho `lecturer@uit.edu.vn` và `student1@uit.edu.vn` đến `student3@uit.edu.vn`. |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | Cấu hình khi cần gửi OTP qua email. |
+| `STORAGE_TRUSTED_ORIGINS` | Origin HTTPS được backend tin cậy khi chuẩn hóa URL tệp tuyệt đối trên môi trường triển khai. |
 
----
 
-## 3. Cấu trúc thư mục nguồn
-
-```
-backend/src/main/
-├── java/vn/edu/uit/Uni-Class/
-│   ├── config/              # SecurityConfig, WebSocketConfig, FirebaseConfig
-│   ├── controller/          # REST Controllers (Auth, Class, Attendance, Assignment)
-│   ├── dto/                 # Request & Response Data Transfer Objects
-│   │   ├── request/
-│   │   └── response/
-│   ├── entity/              # JPA Entities (PostgreSQL)
-│   ├── exception/           # Custom Exceptions & Global Exception Handler
-│   ├── repository/          # Spring Data JPA Repositories
-│   ├── security/            # JwtAuthenticationFilter, CustomUserDetailsService
-│   ├── service/             # Business Logic Layer
-│   │   ├── AttendanceService.java
-│   │   ├── AssignmentService.java
-│   │   ├── ClassService.java
-│   │   └── NotificationService.java
-│   └── websocket/           # WebSocket Handlers, STOMP Channels
-└── resources/
-    ├── application.yml      # Cấu hình Spring Boot mặc định
-    ├── application-dev.yml  # Môi trường Development cục bộ
-    ├── application-prod.yml # Môi trường Production VPS
-    └── firebase-service-account.json (chứa credentials FCM)
-```
-
-## Chạy backend thử với Docker Compose
-
-Từ thư mục backend, tạo `$HOME/.config/uniclass/backend-demo.env` với quyền `0600`. Dùng giá trị riêng cho `POSTGRES_ADMIN_PASSWORD`, `DB_MIGRATION_PASSWORD`, `DB_PASSWORD`, `JWT_SECRET`, `OTP_HMAC_SECRET` và `DEMO_ADMIN_PASSWORD`. Chạy cả khối Bash dưới đây. Nó dùng project, database, volume, mạng và container riêng cho demo. Flyway phải chạy thành công thì backend demo mới được khởi động.
+Chạy khối Bash dưới đây sau khi tạo tệp môi trường. Nó dùng project, database, volume, mạng và container riêng cho demo. Flyway phải chạy thành công thì backend demo mới được khởi động.
 
 ```bash
 bash <<'DEMO'
@@ -82,6 +57,16 @@ DEMO
 ```
 
 Mở API ở `http://127.0.0.1:18088/v3/api-docs`. Để dừng demo, chạy lại khối trên với bốn dòng gọi `demo_compose` được thay bằng `demo_compose down`. Volume demo được giữ để dùng lại.
+
+Kiểm tra tài liệu API tại `http://127.0.0.1:18088/swagger-ui.html` hoặc `http://127.0.0.1:18088/v3/api-docs`. Đăng nhập bằng Postman với `POST /api/v1/auth/login`, JSON có trường `identifier` và `password`. Dùng `data.accessToken` làm Bearer Token cho các API cần xác thực. Có thể minh họa `GET /api/v1/classes` bằng tài khoản sinh viên và `GET /api/v1/admin/overview` bằng tài khoản admin.
+
+Chạy Web Admin hoặc build Android trỏ về backend này theo README của từng repo. Khi Web Admin chạy Nginx trong Docker, cấu hình Web Admin vào mạng demo `uniclass-backend-demo-edge`.
+
+## Phát triển
+
+- `./mvnw -B test` chạy test thông thường. Job PostgreSQL trong [workflow CI/CD](.github/workflows/ci-cd.yml) dùng thêm `compose.postgres-test.yml` và `./mvnw -B '-Dtest=*PostgresIT' test` trên database thử.
+- `./mvnw spring-boot:run` chạy trực tiếp bằng JDK 21, mặc định ở cổng 8081. Để giữ cùng hành vi schema với bản demo, dùng profile `self-hosted` và trỏ datasource vào PostgreSQL đã chạy Flyway.
+- Controller, service, repository và entity nằm dưới [src/main/java/vn/edu/uit/edulens](src/main/java/vn/edu/uit/edulens). Cấu hình ứng dụng nằm trong [src/main/resources](src/main/resources).
 
 ## Triển khai lên VPS
 
