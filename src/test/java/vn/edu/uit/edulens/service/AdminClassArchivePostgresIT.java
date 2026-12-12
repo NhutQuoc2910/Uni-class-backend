@@ -3,10 +3,16 @@ package vn.edu.uit.edulens.service;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
+import vn.edu.uit.edulens.dto.request.AttendanceLocationRequest;
+import vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest;
 import vn.edu.uit.edulens.entity.Assignment;
+import vn.edu.uit.edulens.entity.ClassSchedule;
 import vn.edu.uit.edulens.entity.AttendanceRecord;
 import vn.edu.uit.edulens.entity.AttendanceSession;
 import vn.edu.uit.edulens.entity.ClassMember;
@@ -24,11 +30,15 @@ import vn.edu.uit.edulens.repository.AssignmentRepository;
 import vn.edu.uit.edulens.repository.AttendanceRecordRepository;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
+import vn.edu.uit.edulens.repository.ClassScheduleRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.SubmissionRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -46,6 +56,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
         "app.demo.seed-enabled=false"
 })
 class AdminClassArchivePostgresIT {
+    @TestConfiguration
+    static class TestTime {
+        @Bean
+        @Primary
+        Clock attendanceClock() {
+            return Clock.fixed(Instant.parse("2035-06-18T03:00:00Z"), ScheduleService.SCHOOL_ZONE);
+        }
+    }
+
     @DynamicPropertySource
     static void useDisposableDatabase(DynamicPropertyRegistry registry) {
         String url = System.getenv("ADMIN_TEST_DB_URL");
@@ -57,6 +76,7 @@ class AdminClassArchivePostgresIT {
         registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));
     }
 
+    @Autowired private Clock clock;
     @Autowired private TransactionTemplate transactions;
     @Autowired private AdminClassArchiveService archive;
     @Autowired private ClassService classService;
@@ -66,6 +86,7 @@ class AdminClassArchivePostgresIT {
     @Autowired private AdminUserService adminUsers;
     @Autowired private CourseClassRepository classes;
     @Autowired private AttendanceSessionRepository sessions;
+    @Autowired private ClassScheduleRepository schedules;
     @Autowired private AttendanceRecordRepository records;
     @Autowired private ClassMemberRepository members;
     @Autowired private UserRepository users;
@@ -77,11 +98,12 @@ class AdminClassArchivePostgresIT {
         CourseClass opensCourse = newCourse();
         CourseClass archivesCourse = newCourse();
         UUID opensFirst = opensCourse.getId();
+        var opensRequest = currentOccurrence(opensCourse);
         UUID opensLecturer = opensCourse.getLecturer().getId();
         UUID archivesFirst = archivesCourse.getId();
         UUID archivesLecturer = archivesCourse.getLecturer().getId();
 
-        assertThat(runConcurrently(() -> attendance.openSession(opensFirst, null, opensLecturer),
+        assertThat(runConcurrently(() -> attendance.openSession(opensFirst, opensRequest, opensLecturer),
                 () -> archive.archive(opensFirst))).isEqualTo(ErrorCode.ATTENDANCE_SESSION_OPEN);
         assertThat(classes.findById(opensFirst).orElseThrow().getStatus()).isEqualTo(ClassStatus.ACTIVE);
         assertThat(sessions.countByCourseClassIdAndStatus(opensFirst, SessionStatus.OPEN)).isEqualTo(1);
@@ -90,6 +112,21 @@ class AdminClassArchivePostgresIT {
                 () -> attendance.openSession(archivesFirst, null, archivesLecturer))).isEqualTo(ErrorCode.CLASS_ARCHIVED);
         assertThat(classes.findById(archivesFirst).orElseThrow().getStatus()).isEqualTo(ClassStatus.ARCHIVED);
         assertThat(sessions.countByCourseClassIdAndStatus(archivesFirst, SessionStatus.OPEN)).isZero();
+    }
+
+    @Test
+    void concurrentOpensOfTheSameLessonUseOneSession() throws Exception {
+        CourseClass course = newCourse();
+        var request = currentOccurrence(course);
+        UUID lecturerId = course.getLecturer().getId();
+        var firstId = new java.util.concurrent.atomic.AtomicReference<UUID>();
+        var secondId = new java.util.concurrent.atomic.AtomicReference<UUID>();
+        assertThat(runConcurrently(
+                () -> firstId.set(attendance.openSession(course.getId(), request, lecturerId).getSessionId()),
+                () -> secondId.set(attendance.openSession(course.getId(), request, lecturerId).getSessionId())))
+                .isNull();
+        assertThat(firstId.get()).isNotNull().isEqualTo(secondId.get());
+        assertThat(sessions.findByCourseClassIdOrderByCreatedAtDesc(course.getId())).hasSize(1);
     }
 
     @Test
@@ -191,7 +228,7 @@ class AdminClassArchivePostgresIT {
         assertThat(archive.restore(course.getId()).status()).isEqualTo(ClassStatus.ACTIVE);
 
         classService.joinClass(newcomer.getId(), course.getInviteCode());
-        var live = attendance.openSession(course.getId(), null, course.getLecturer().getId());
+        var live = attendance.openSession(course.getId(), currentOccurrence(course), course.getLecturer().getId());
         assertThat(live.getSessionId()).isNotNull();
 
         var detail = queries.getClassDetail(course.getId());
@@ -200,6 +237,17 @@ class AdminClassArchivePostgresIT {
         assertThat(detail.attendance().closedSessionCount()).isEqualTo(1);
         assertThat(detail.attendance().presentCount()).isEqualTo(1);
         assertThat(detail.openSessionCount()).isEqualTo(1);
+    }
+
+    private OpenAttendanceSessionRequest currentOccurrence(CourseClass course) {
+        LocalDate date = LocalDate.now(clock);
+        var schedule = schedules.save(ClassSchedule.builder()
+                .courseClass(course).dayOfWeek(date.getDayOfWeek().getValue())
+                .startDate(date).endDate(date).startTime(LocalTime.of(9, 0))
+                .endTime(LocalTime.of(11, 0)).build());
+        return new OpenAttendanceSessionRequest(
+                "schedule/" + schedule.getId() + "/" + date,
+                new AttendanceLocationRequest(10.87, 106.80, 5.0, false, 0L));
     }
 
     private ErrorCode runConcurrently(Runnable first, Runnable second) throws Exception {
@@ -245,7 +293,11 @@ class AdminClassArchivePostgresIT {
     }
 
     private AttendanceSession newSession(CourseClass course, Instant opened, SessionStatus status) {
-        return sessions.save(AttendanceSession.builder().courseClass(course).createdAt(opened).status(status).build());
+        var session = AttendanceSession.builder().courseClass(course).createdAt(opened).status(status);
+        if (status == SessionStatus.OPEN) {
+            session.occurrenceKey("fixture/" + UUID.randomUUID()).scheduledEndAt(clock.instant().plusSeconds(3600));
+        }
+        return sessions.save(session.build());
     }
 
     private void record(AttendanceSession session, User user) {

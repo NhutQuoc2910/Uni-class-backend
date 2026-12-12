@@ -33,9 +33,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = AdminQrAttendanceController.class)
+@WebMvcTest(controllers = AdminAttendanceSessionController.class)
 @Import({SecurityConfig.class, JwtAuthenticationFilter.class, AdminRequestExceptionHandler.class})
-class AdminQrAttendanceControllerTest {
+class AdminAttendanceSessionControllerTest {
 
     @Autowired
     private MockMvc mvc;
@@ -102,7 +102,7 @@ class AdminQrAttendanceControllerTest {
                 "00:11:22:33:44:55", 10.87, 106.8031, 50.0,
                 List.of(new AdminSessionAttendeeItem(
                         studentId, "Nguyễn An", "an@uniclass.app", null,
-                        openedAt.minusSeconds(60), "ABSENT", null, null, null, null)));
+                        openedAt.minusSeconds(60), "ABSENT", null, null, null, null, null)));
         when(attendanceService.getSessionDetail(sessionId)).thenReturn(detail);
 
         AdminAttendanceSessionItem closedItem = new AdminAttendanceSessionItem(

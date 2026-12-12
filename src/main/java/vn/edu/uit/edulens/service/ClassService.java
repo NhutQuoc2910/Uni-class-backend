@@ -46,6 +46,7 @@ public class ClassService {
     private final ClassScheduleRepository classScheduleRepository;
     private final ClassAccessService classAccess;
     private final FileAccessService fileAccess;
+    private final AttendanceService attendance;
 
     @Autowired
     public ClassService(
@@ -59,7 +60,8 @@ public class ClassService {
             AttendanceRecordRepository attendanceRecordRepository,
             ClassScheduleRepository classScheduleRepository,
             ClassAccessService classAccess,
-            FileAccessService fileAccess
+            FileAccessService fileAccess,
+            AttendanceService attendance
     ) {
         this.courseClassRepository = courseClassRepository;
         this.classMemberRepository = classMemberRepository;
@@ -72,6 +74,7 @@ public class ClassService {
         this.classScheduleRepository = classScheduleRepository;
         this.classAccess = classAccess;
         this.fileAccess = fileAccess;
+        this.attendance = attendance;
     }
 
     @Autowired(required = false)
@@ -166,7 +169,9 @@ public class ClassService {
         User student = userRepository.findById(studentId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
 
+        Instant joinedAt = attendance.lockSessionsForRosterChange(cc.getId());
         ClassMember member = ClassMember.builder()
+                .joinedAt(joinedAt)
                 .courseClass(cc)
                 .student(student)
                 .build();
@@ -186,7 +191,7 @@ public class ClassService {
         List<Assignment> assignments = assignmentRepository.findByCourseClassIdOrderByDeadlineAsc(classId);
 
         List<ClassMemberItemResponse> result = new ArrayList<>();
-        int totalSessions = sessions != null ? sessions.size() : 0;
+        Instant attendanceNow = Instant.now();
         int totalAssignments = assignments != null ? assignments.size() : 0;
 
         if (members == null) {
@@ -198,10 +203,15 @@ public class ClassService {
             if (student == null) continue;
 
             int presentSessions = 0;
+            int totalSessions = 0;
             if (sessions != null) {
                 for (AttendanceSession session : sessions) {
                     Optional<AttendanceRecord> recOpt =
                             attendanceRecordRepository.findBySessionIdAndStudentId(session.getId(), student.getId());
+                    if (recOpt.isEmpty() && (session.isOpenAt(attendanceNow) || session.getOccurrenceKey() != null)) {
+                        continue;
+                    }
+                    totalSessions++;
                     if (recOpt.isPresent() && recOpt.get().getStatus() == AttendanceStatus.PRESENT) {
                         presentSessions++;
                     }
@@ -271,11 +281,12 @@ public class ClassService {
 
     @Transactional
     public void removeClassMember(UUID classId, UUID studentId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findById(classId)
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         classAccess.requireLecturer(cc, lecturerId);
         ClassMember member = classMemberRepository.findByCourseClassIdAndStudentId(classId, studentId)
                 .orElseThrow(() -> new AppException(ErrorCode.MEMBER_NOT_FOUND));
+        attendance.lockSessionsForRosterChange(classId);
         classMemberRepository.delete(member);
     }
 
@@ -381,7 +392,7 @@ public class ClassService {
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
 
         if (cc.getLecturer() == null || lecturerId == null || !cc.getLecturer().getId().equals(lecturerId)) {
-            throw new AppException(ErrorCode.ACCESS_DENIED);
+            throw new AppException(ErrorCode.FORBIDDEN);
         }
 
         long memberCount = classMemberRepository.countByCourseClassId(classId);
@@ -591,23 +602,28 @@ public class ClassService {
             String dateStr = s.getCreatedAt() != null ? s.getCreatedAt().toString() : "";
 
             Optional<AttendanceRecord> recordOpt = attendanceRecordRepository.findBySessionIdAndStudentId(s.getId(), userId);
+            if (role == Role.ROLE_STUDENT && s.getOccurrenceKey() != null
+                    && s.getStatus() == SessionStatus.CLOSED && recordOpt.isEmpty()) {
+                continue;
+            }
             boolean isPresent = recordOpt.isPresent() && recordOpt.get().getStatus() == AttendanceStatus.PRESENT;
-            String status = isPresent ? "PRESENT" : "ABSENT";
+            boolean open = s.isOpenAt(now);
+            String status = isPresent ? "PRESENT" : recordOpt.isEmpty() && open ? "PENDING" : "ABSENT";
             String scannedAt = isPresent && recordOpt.get().getScannedAt() != null
                     ? recordOpt.get().getScannedAt().toString()
                     : null;
 
             if (isPresent) {
                 presentCount++;
-            } else {
+            } else if ("ABSENT".equals(status)) {
                 absentCount++;
             }
 
-            if (s.getStatus() == SessionStatus.OPEN) {
+            if (s.getOccurrenceKey() != null && open) {
                 openSessionAnnouncements.add(new ClassDetailResponse.AnnouncementItem(
                         "att-" + s.getId(),
                         "Điểm danh đang mở: " + cc.getName(),
-                        "Phiên điểm danh lớp " + cc.getCode() + " đang mở. Nhấn 'Tải mã QR' để lưu ảnh QR về máy.",
+                        "Phiên điểm danh lớp " + cc.getCode() + " đang mở. Hãy mở Uni-Class để điểm danh.",
                         s.getCreatedAt() != null ? s.getCreatedAt().toString() : "",
                         true,
                         !isPresent
@@ -619,26 +635,21 @@ public class ClassService {
                     sessionNumber,
                     dateStr,
                     status,
-                    scannedAt
+                    scannedAt,
+                    recordOpt.map(AttendanceRecord::getSource).orElse(null)
             ));
         }
 
         announcements.addAll(0, openSessionAnnouncements);
 
-        int totalSessions = sessions.size();
+        int totalSessions = attendanceRecords.size();
         int attendanceRate;
         if (role == Role.ROLE_LECTURER) {
-            long closedSessions = attendanceSessionRepository.countByCourseClassIdAndStatus(classId, SessionStatus.CLOSED);
-            long classPossible = closedSessions * enrolledCount;
-            long classPresent = classPossible > 0
-                    ? attendanceRecordRepository.countPresentInClosedSessions(classId)
-                    : 0;
-            attendanceRate = classPossible > 0
-                    ? (int) Math.round((classPresent * 100.0) / classPossible)
-                    : (totalSessions > 0 ? (int) Math.round((presentCount * 100.0) / totalSessions) : 0);
+            attendanceRate = closedClassAttendanceRate(classId);
         } else {
-            attendanceRate = totalSessions > 0
-                    ? (int) Math.round((presentCount * 100.0) / totalSessions)
+            int recordedSessions = presentCount + absentCount;
+            attendanceRate = recordedSessions > 0
+                    ? (int) Math.round((presentCount * 100.0) / recordedSessions)
                     : 0;
         }
 
@@ -747,14 +758,14 @@ public class ClassService {
             List<AttendanceSession> sessions = attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(cc.getId());
             if (sessions != null) {
                 for (AttendanceSession s : sessions) {
-                    if (s.getStatus() == SessionStatus.OPEN) {
+                    if (s.getOccurrenceKey() != null && s.isOpenAt(now)) {
                         boolean isPresent = attendanceRecordRepository.findBySessionIdAndStudentId(s.getId(), userId)
                                 .map(r -> r.getStatus() == AttendanceStatus.PRESENT)
                                 .orElse(false);
                         openSessionNotifications.add(new NotificationItemResponse(
                                 "att-" + s.getId(),
                                 "Điểm danh đang mở: " + cc.getName(),
-                                "Phiên điểm danh lớp " + cc.getCode() + " đang mở. Nhấn 'Tải mã QR' để lưu ảnh QR về máy.",
+                                "Phiên điểm danh lớp " + cc.getCode() + " đang mở. Hãy mở Uni-Class để điểm danh.",
                                 cc.getCode(),
                                 s.getCreatedAt() != null ? s.getCreatedAt().toString() : "",
                                 "URGENT",
@@ -858,19 +869,15 @@ public class ClassService {
 
     private CourseClassItem buildCourseClassItem(CourseClass cc, UUID userId, Role role) {
         int enrolled = (int) classMemberRepository.countByCourseClassId(cc.getId());
-        long closedSessions = attendanceSessionRepository.countByCourseClassIdAndStatus(cc.getId(), SessionStatus.CLOSED);
         int progress;
         if (role == Role.ROLE_STUDENT) {
+            long closedSessions = attendanceSessionRepository.countEligibleClosedSessions(cc.getId(), userId);
             long presentSessions = closedSessions > 0
                     ? attendanceRecordRepository.countPresentInClosedSessionsByStudent(cc.getId(), userId)
                     : 0;
             progress = closedSessions > 0 ? (int) Math.round((presentSessions * 100.0) / closedSessions) : 0;
         } else {
-            long classPossible = closedSessions * enrolled;
-            long classPresent = classPossible > 0
-                    ? attendanceRecordRepository.countPresentInClosedSessions(cc.getId())
-                    : 0;
-            progress = classPossible > 0 ? (int) Math.round((classPresent * 100.0) / classPossible) : 0;
+            progress = closedClassAttendanceRate(cc.getId());
         }
 
         String lecturerName = cc.getLecturer() != null ? cc.getLecturer().getFullName() : "";
@@ -887,6 +894,11 @@ public class ClassService {
                 progress,
                 enrolled
         );
+    }
+
+    private int closedClassAttendanceRate(UUID classId) {
+        return attendanceSessionRepository.summarizeClosedAttendance(List.of(classId)).stream()
+                .findFirst().map(AttendanceSessionRepository.ClosedAttendanceTotals::getRate).orElse(0);
     }
 
     private String generateUniqueInviteCode() {

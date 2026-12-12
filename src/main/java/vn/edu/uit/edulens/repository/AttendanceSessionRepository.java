@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.Collection;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.entity.AttendanceSession;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
 
@@ -32,8 +33,24 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
             Instant cutoff
     );
     List<AttendanceSession> findByCourseClassIdOrderByCreatedAtDesc(UUID classId);
-    Optional<AttendanceSession> findFirstByCourseClassIdAndStatus(UUID classId, SessionStatus status);
-    Optional<AttendanceSession> findFirstByStatusOrderByCreatedAtDesc(SessionStatus status);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from AttendanceSession s where s.courseClass.id = :classId and s.occurrenceKey = :key")
+    Optional<AttendanceSession> findForUpdateByOccurrence(@Param("classId") UUID classId, @Param("key") String key);
+    List<AttendanceSession> findByCourseClassIdInAndOccurrenceKeyIn(Collection<UUID> classIds, Collection<String> occurrenceKeys);
+
+    @Transactional
+    @Query(value = """
+            select id from attendance_sessions where status = 'OPEN' and scheduled_end_at <= :cutoff
+            order by scheduled_end_at, id limit 100 for update skip locked
+            """, nativeQuery = true)
+    List<UUID> findDueIds(@Param("cutoff") Instant cutoff);
+
+    @Query(value = "select * from attendance_sessions where id = :id for update skip locked", nativeQuery = true)
+    Optional<AttendanceSession> findForExpiryById(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from AttendanceSession s where s.courseClass.id = :classId and s.status = OPEN order by s.id")
+    List<AttendanceSession> findOpenForRosterChange(@Param("classId") UUID classId);
     boolean existsByCourseClassIdAndStatus(UUID classId, SessionStatus status);
     boolean existsByIdAndCourseClassLecturerId(UUID id, UUID lecturerId);
 
@@ -41,15 +58,16 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
     @Query("select s from AttendanceSession s where s.id = :id")
     Optional<AttendanceSession> findForUpdateById(@Param("id") UUID id);
 
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select s from AttendanceSession s where s.courseClass.id = :classId and s.status = :status order by s.createdAt desc")
-    List<AttendanceSession> findForUpdateByCourseClassIdAndStatusOrderByCreatedAtDesc(
-            @Param("classId") UUID classId,
-            @Param("status") SessionStatus status
-    );
-
     @EntityGraph(attributePaths = {"courseClass", "courseClass.lecturer"})
     Optional<AttendanceSession> findWithClassAndLecturerById(UUID id);
+    @Query("""
+            select count(s.id) from AttendanceSession s
+            where s.courseClass.id = :classId and s.status = CLOSED
+              and (s.occurrenceKey is null or exists (
+                  select r.id from AttendanceRecord r where r.session = s and r.student.id = :studentId))
+            """)
+    long countEligibleClosedSessions(@Param("classId") UUID classId, @Param("studentId") UUID studentId);
+
     long countByCourseClassIdAndStatus(UUID classId, SessionStatus status);
     long countByCourseClassIdInAndStatus(Collection<UUID> classIds, SessionStatus status);
 
@@ -64,11 +82,14 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
 
     @Query("""
             select s.courseClass.id as classId, count(distinct s.id) as closedSessionCount,
-                   count(m.id) as expectedCount, count(r.id) as presentCount
+                   count(m.id) + count(case when s.occurrenceKey is not null then r.id else null end) as expectedCount,
+                   count(case when r.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT
+                              then r.id else null end) as presentCount
             from AttendanceSession s
-            left join ClassMember m on m.courseClass.id = s.courseClass.id and m.joinedAt <= s.createdAt
-            left join AttendanceRecord r on r.session.id = s.id and r.student.id = m.student.id
-                    and r.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT
+            left join ClassMember m on s.occurrenceKey is null and m.courseClass.id = s.courseClass.id
+                    and m.joinedAt <= s.createdAt
+            left join AttendanceRecord r on r.session.id = s.id
+                    and (s.occurrenceKey is not null or r.student.id = m.student.id)
             where s.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
                     and s.courseClass.id in :classIds
             group by s.courseClass.id
@@ -77,11 +98,14 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
 
     @Query("""
             select s.id as sessionId, s.createdAt as createdAt,
-                   count(m.id) as expectedCount, count(r.id) as presentCount
+                   count(m.id) + count(case when s.occurrenceKey is not null then r.id else null end) as expectedCount,
+                   count(case when r.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT
+                              then r.id else null end) as presentCount
             from AttendanceSession s
-            left join ClassMember m on m.courseClass.id = s.courseClass.id and m.joinedAt <= s.createdAt
-            left join AttendanceRecord r on r.session.id = s.id and r.student.id = m.student.id
-                    and r.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT
+            left join ClassMember m on s.occurrenceKey is null and m.courseClass.id = s.courseClass.id
+                    and m.joinedAt <= s.createdAt
+            left join AttendanceRecord r on r.session.id = s.id
+                    and (s.occurrenceKey is not null or r.student.id = m.student.id)
             where s.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
               and s.courseClass.id in :classIds
               and s.createdAt >= :since
@@ -94,11 +118,14 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
 
     @Query("""
             select s.id as sessionId, s.createdAt as createdAt,
-                   count(m.id) as expectedCount, count(r.id) as presentCount
+                   count(m.id) + count(case when s.occurrenceKey is not null then r.id else null end) as expectedCount,
+                   count(case when r.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT
+                              then r.id else null end) as presentCount
             from AttendanceSession s
-            left join ClassMember m on m.courseClass.id = s.courseClass.id and m.joinedAt <= s.createdAt
-            left join AttendanceRecord r on r.session.id = s.id and r.student.id = m.student.id
-                    and r.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT
+            left join ClassMember m on s.occurrenceKey is null and m.courseClass.id = s.courseClass.id
+                    and m.joinedAt <= s.createdAt
+            left join AttendanceRecord r on r.session.id = s.id
+                    and (s.occurrenceKey is not null or r.student.id = m.student.id)
             where s.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
               and s.id in :sessionIds
             group by s.id, s.createdAt
@@ -110,6 +137,10 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
         long getClosedSessionCount();
         long getExpectedCount();
         long getPresentCount();
+
+        default int getRate() {
+            return getExpectedCount() == 0 ? 0 : (int) Math.round(getPresentCount() * 100.0 / getExpectedCount());
+        }
     }
 
     interface SessionAttendanceTotals {

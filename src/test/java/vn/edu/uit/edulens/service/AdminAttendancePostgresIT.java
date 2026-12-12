@@ -8,9 +8,11 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.edu.uit.edulens.dto.request.AttendanceCheckInRequest;
-import vn.edu.uit.edulens.dto.request.OpenQrSessionRequest;
+import vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest;
+import vn.edu.uit.edulens.dto.request.AttendanceLocationRequest;
 import vn.edu.uit.edulens.dto.response.LiveAttendanceSessionResponse;
 import vn.edu.uit.edulens.entity.AttendanceRecord;
 import vn.edu.uit.edulens.entity.AttendanceSession;
@@ -78,6 +80,7 @@ class AdminAttendancePostgresIT {
     @Autowired private UserRepository users;
 
     @MockBean private SimpMessagingTemplate messagingTemplate;
+    @MockBean private AttendanceExpiryJob expiryJob;
 
     @BeforeEach
     void resetMocks() {
@@ -133,60 +136,129 @@ class AdminAttendancePostgresIT {
     }
 
     @Test
-    void concurrentCloseAndOpenSessionNeverMutatesClosedSessionInBothOrders() throws Exception {
-        // Order A: Admin locks & closes existing OPEN session while Lecturer calls openSession with new config
-        CourseClass c1 = newCourse();
-        UUID lecturer1 = c1.getLecturer().getId();
-        AttendanceSession original = openSession(c1, "11:22:33:44:55:66", 10.1000, 106.1000, 30.0);
-        OpenQrSessionRequest newConfig = OpenQrSessionRequest.builder()
-                .wifiBssid("99:88:77:66:55:44").latitude(10.9900).longitude(106.9900).radiusMeters(80.0).build();
+    void closingBeforeAnOpenRetryKeepsTheSameSessionAndLocation() throws Exception {
+        CourseClass course = newCourse();
+        AttendanceSession original = openSession(course, null, 10.10, 106.10, 50);
+        UUID lecturerId = course.getLecturer().getId();
+        var retry = new OpenAttendanceSessionRequest(original.getOccurrenceKey(),
+                new AttendanceLocationRequest(10.99, 106.99, 5.0, false, 0L));
 
-        LiveAttendanceSessionResponse reopened = runLockedPair(
+        var reopened = runLockedPair(
                 () -> adminAttendance.closeSession(original.getId()),
-                () -> attendance.openSession(c1.getId(), newConfig, lecturer1)
+                () -> attendance.openSession(course.getId(), retry, lecturerId)
         );
 
-        AttendanceSession persistedOriginal = sessions.findById(original.getId()).orElseThrow();
-        assertThat(persistedOriginal.getStatus()).isEqualTo(SessionStatus.CLOSED);
-        assertThat(persistedOriginal.getClosedAt()).isNotNull();
-        assertThat(persistedOriginal.getWifiBssid()).isEqualTo("11:22:33:44:55:66");
-        assertThat(persistedOriginal.getLatitude()).isEqualTo(10.1000);
-        assertThat(persistedOriginal.getLongitude()).isEqualTo(106.1000);
-        assertThat(persistedOriginal.getRadiusMeters()).isEqualTo(30.0);
+        var persisted = sessions.findById(original.getId()).orElseThrow();
+        assertThat(persisted.getStatus()).isEqualTo(SessionStatus.CLOSED);
+        assertThat(persisted.getLatitude()).isEqualTo(10.10);
+        assertThat(reopened.getSessionId()).isEqualTo(original.getId());
+        assertThat(sessions.findByCourseClassIdOrderByCreatedAtDesc(course.getId())).hasSize(1);
+    }
 
-        assertThat(reopened.getSessionId()).isNotEqualTo(original.getId());
-        assertThat(reopened.getStatus()).isEqualTo("OPEN");
-        assertThat(reopened.getWifiBssid()).isEqualTo("99:88:77:66:55:44");
+    @Test
+    void manualEditsWaitForCloseAndDoNotWriteWhenTheSessionWasSealed() throws Exception {
+        CourseClass course = newCourse();
+        User student = newUser(Role.ROLE_STUDENT);
+        members.save(ClassMember.builder().courseClass(course).student(student).build());
+        AttendanceSession session = openSession(course, null, 10.87, 106.8031, 50);
+        UUID owner = course.getLecturer().getId();
+        attendance.updateStudent(session.getId(), student.getId(), AttendanceStatus.PRESENT, owner);
 
-        // Order B: Lecturer locks CourseClass -> AttendanceSession to update config first, then Admin closes cleanly
-        CourseClass c2 = newCourse();
-        UUID lecturer2 = c2.getLecturer().getId();
-        AttendanceSession s2 = openSession(c2, "00:00:00:00:00:01", 10.2000, 106.2000, 25.0);
-        OpenQrSessionRequest updatedConfig = OpenQrSessionRequest.builder()
-                .wifiBssid("22:33:44:55:66:77").latitude(10.5000).longitude(106.5000).radiusMeters(60.0).build();
+        var errorCode = runLockedPair(
+                () -> attendance.closeSession(session.getId(), owner),
+                () -> {
+                    try {
+                        attendance.updateStudent(session.getId(), student.getId(), AttendanceStatus.ABSENT, owner);
+                        return null;
+                    } catch (AppException error) {
+                        return error.getErrorCode();
+                    }
+                });
 
-        var closedAfterUpdate = runLockedPair(
-                () -> attendance.openSession(c2.getId(), updatedConfig, lecturer2),
-                () -> adminAttendance.closeSession(s2.getId())
-        );
+        assertThat(errorCode).isEqualTo(ErrorCode.SESSION_CLOSED);
+        assertThat(records.findBySessionIdAndStudentId(session.getId(), student.getId()).orElseThrow().getStatus())
+                .isEqualTo(AttendanceStatus.PRESENT);
+        assertThat(sessions.findById(session.getId()).orElseThrow().getRevision()).isEqualTo(2);
+    }
 
-        assertThat(closedAfterUpdate.sessionId()).isEqualTo(s2.getId());
-        assertThat(closedAfterUpdate.status()).isEqualTo(SessionStatus.CLOSED);
-        AttendanceSession persistedS2 = sessions.findById(s2.getId()).orElseThrow();
-        assertThat(persistedS2.getWifiBssid()).isEqualTo("22:33:44:55:66:77");
-        assertThat(persistedS2.getStatus()).isEqualTo(SessionStatus.CLOSED);
+    @Test
+    @Transactional
+    void expiryRejectsManualEditsAndClosesAtScheduledTime() {
+        CourseClass course = newCourse();
+        User student = newUser(Role.ROLE_STUDENT);
+        var session = openSession(course, null, 10.87, 106.8031, 50);
+        Instant deadline = Instant.now().minusSeconds(5).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        members.save(ClassMember.builder().courseClass(course).student(student)
+                .joinedAt(deadline.minusSeconds(60)).build());
+        session.setScheduledEndAt(deadline);
+        sessions.saveAndFlush(session);
+
+        assertThat(sessions.findById(session.getId()).orElseThrow().getStatus()).isEqualTo(SessionStatus.OPEN);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> attendance.updateStudent(session.getId(),
+                        student.getId(), AttendanceStatus.PRESENT, course.getLecturer().getId()))
+                .isInstanceOfSatisfying(AppException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.SESSION_CLOSED));
+        assertThat(sessions.findById(session.getId()).orElseThrow().getStatus()).isEqualTo(SessionStatus.OPEN);
+
+        attendance.closeExpiredSession(session.getId());
+
+        var sealed = sessions.findById(session.getId()).orElseThrow();
+        assertThat(sealed.getStatus()).isEqualTo(SessionStatus.CLOSED);
+        assertThat(sealed.getClosedAt()).isEqualTo(deadline);
+        assertThat(records.findBySessionId(session.getId())).singleElement().satisfies(record -> {
+            assertThat(record.getStudent().getId()).isEqualTo(student.getId());
+            assertThat(record.getStatus()).isEqualTo(AttendanceStatus.ABSENT);
+        });
+    }
+
+    @Test
+    void differentManualRecordsDoNotClaimADeviceAndDeviceIsReservedOnlyAfterSuccessfulCheckIn() {
+        CourseClass course = newCourse();
+        User first = newUser(Role.ROLE_STUDENT);
+        User second = newUser(Role.ROLE_STUDENT);
+        members.save(ClassMember.builder().courseClass(course).student(first).build());
+        members.save(ClassMember.builder().courseClass(course).student(second).build());
+        AttendanceSession session = openSession(course, null, 10.87, 106.8031, 50);
+        UUID owner = course.getLecturer().getId();
+        attendance.updateStudent(session.getId(), first.getId(), AttendanceStatus.PRESENT, owner);
+        attendance.updateStudent(session.getId(), second.getId(), AttendanceStatus.PRESENT, owner);
+
+        assertThat(records.findBySessionId(session.getId())).hasSize(2)
+                .allSatisfy(record -> assertThat(record.getDeviceId()).isNull());
+        var wrong = new AttendanceCheckInRequest(session.getId(), "one-phone",
+                new AttendanceLocationRequest(11.0, 106.8031, 5.0, false, 0L));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> attendance.checkIn(first.getId(), wrong))
+                .isInstanceOfSatisfying(AppException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo(ErrorCode.GPS_OUT_OF_RANGE));
+        var right = new AttendanceCheckInRequest(session.getId(), "one-phone",
+                new AttendanceLocationRequest(10.87, 106.8031, 5.0, false, 0L));
+        var manual = records.findBySessionIdAndStudentId(session.getId(), second.getId()).orElseThrow();
+        var checkIn = attendance.checkIn(second.getId(), right);
+        var stored = records.findBySessionIdAndStudentId(session.getId(), second.getId()).orElseThrow();
+        assertThat(stored.getManuallyUpdatedAt()).isEqualTo(manual.getManuallyUpdatedAt());
+        assertThat(stored.getScannedAt()).isAfter(manual.getManuallyUpdatedAt());
+        assertThat(Instant.parse(checkIn.getScannedAt())).isEqualTo(stored.getScannedAt());
+        assertThat(attendance.checkIn(second.getId(), right).getScannedAt()).isEqualTo(checkIn.getScannedAt());
+
+        var detail = adminAttendance.getSessionDetail(session.getId());
+        assertThat(detail.attendees()).filteredOn(row -> row.studentId().equals(second.getId())).singleElement()
+                .satisfies(row -> assertThat(row.source()).isEqualTo(AttendanceRecord.Source.DEVICE_REPORTED_GPS));
+        assertThat(detail.attendees()).filteredOn(row -> row.studentId().equals(first.getId())).singleElement()
+                .satisfies(row -> assertThat(row.source()).isEqualTo(AttendanceRecord.Source.LECTURER));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> attendance.checkIn(first.getId(), right))
+                .isInstanceOfSatisfying(AppException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo(ErrorCode.DEVICE_ALREADY_USED));
     }
 
     @Test
     void concurrentAdminCloseAndStudentCheckInSerializeOnSessionRowInBothOrders() throws Exception {
-        // Order A: Admin locks & closes first -> concurrent checkIn fails QR_EXPIRED and inserts 0 records
+        // Order A: Admin locks & closes first -> concurrent checkIn returns SESSION_CLOSED and only the finalized absence remains
         CourseClass c1 = newCourse();
         User st1 = newUser(Role.ROLE_STUDENT);
         members.save(ClassMember.builder().courseClass(c1).student(st1).joinedAt(Instant.now().minusSeconds(60)).build());
         AttendanceSession s1 = openSession(c1, "00:11:22:33:44:55", 10.8700, 106.8031, 50.0);
         AttendanceCheckInRequest req1 = AttendanceCheckInRequest.builder()
-                .sessionId(s1.getId().toString()).wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8700).longitude(106.8031).deviceId("DEV-A1").build();
+                .sessionId(s1.getId()).location(new AttendanceLocationRequest(10.87, 106.8031, 5.0, false, 0L)).deviceId("DEV-A1").build();
 
         ErrorCode checkInError = runLockedPair(
                 () -> adminAttendance.closeSession(s1.getId()),
@@ -200,8 +272,11 @@ class AdminAttendancePostgresIT {
                 }
         );
 
-        assertThat(checkInError).isEqualTo(ErrorCode.QR_EXPIRED);
-        assertThat(records.findBySessionId(s1.getId())).isEmpty();
+        assertThat(checkInError).isEqualTo(ErrorCode.SESSION_CLOSED);
+        assertThat(records.findBySessionId(s1.getId())).singleElement().satisfies(record -> {
+            assertThat(record.getStatus()).isEqualTo(AttendanceStatus.ABSENT);
+            assertThat(record.getDeviceId()).isNull();
+        });
 
         // Order B: checkIn locks session first & commits record before Admin closes -> close reflects the check-in
         CourseClass c2 = newCourse();
@@ -210,8 +285,7 @@ class AdminAttendancePostgresIT {
         members.save(ClassMember.builder().courseClass(c2).student(st2).joinedAt(joinedAt).build());
         AttendanceSession s2 = openSession(c2, "00:11:22:33:44:55", 10.8700, 106.8031, 50.0);
         AttendanceCheckInRequest req2 = AttendanceCheckInRequest.builder()
-                .sessionId(s2.getId().toString()).wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8700).longitude(106.8031).deviceId("DEV-B1").build();
+                .sessionId(s2.getId()).location(new AttendanceLocationRequest(10.87, 106.8031, 5.0, false, 0L)).deviceId("DEV-B1").build();
 
         var closedItem = runLockedPair(
                 () -> attendance.checkIn(st2.getId(), req2),
@@ -221,6 +295,33 @@ class AdminAttendancePostgresIT {
         assertThat(closedItem.status()).isEqualTo(SessionStatus.CLOSED);
         assertThat(closedItem.presentCount()).isEqualTo(1L);
         assertThat(closedItem.expectedCount()).isEqualTo(1L);
+    }
+
+    @Test
+    void sealedRosterSurvivesStudentsLeavingAndJoiningTheClass() {
+        CourseClass course = newCourse();
+        User present = newUser(Role.ROLE_STUDENT);
+        User absent = newUser(Role.ROLE_STUDENT);
+        User joinedLater = newUser(Role.ROLE_STUDENT);
+        ClassMember presentMember = members.save(ClassMember.builder().courseClass(course).student(present).build());
+        members.save(ClassMember.builder().courseClass(course).student(absent).build());
+        AttendanceSession session = openSession(course, null, 10.87, 106.8031, 50);
+        UUID lecturer = course.getLecturer().getId();
+        attendance.updateStudent(session.getId(), present.getId(), AttendanceStatus.PRESENT, lecturer);
+        var sealed = attendance.closeSession(session.getId(), lecturer);
+
+        members.deleteById(presentMember.getId());
+        members.save(ClassMember.builder().courseClass(course).student(joinedLater).build());
+
+        var snapshot = attendance.getLiveSession(session.getId(), lecturer);
+        assertThat(snapshot.getRevision()).isEqualTo(sealed.getRevision());
+        assertThat(snapshot.getAttendees()).extracting(LiveAttendanceSessionResponse.AttendeeItem::getStudentId)
+                .containsExactlyInAnyOrder(present.getId(), absent.getId());
+        assertThat(snapshot.getPresentCount()).isEqualTo(1);
+        assertThat(snapshot.getAbsentCount()).isEqualTo(1);
+        assertThat(adminAttendance.getSessionDetail(session.getId()).expectedCount()).isEqualTo(2);
+        assertThat(sessions.summarizeClosedAttendanceBySessionIds(java.util.List.of(session.getId())).getFirst()
+                .getPresentCount()).isEqualTo(1);
     }
 
     @Test
@@ -331,6 +432,8 @@ class AdminAttendancePostgresIT {
         return sessions.save(AttendanceSession.builder()
                 .courseClass(course)
                 .wifiBssid(bssid)
+                .occurrenceKey("fixture/" + UUID.randomUUID())
+                .scheduledEndAt(Instant.now().plusSeconds(120))
                 .latitude(lat)
                 .longitude(lon)
                 .radiusMeters(radius)

@@ -19,6 +19,7 @@ import java.util.UUID;
 
 @Repository
 public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>, JpaSpecificationExecutor<CourseClass> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<CourseClass> findByInviteCode(String inviteCode);
     List<CourseClass> findByLecturerId(UUID lecturerId);
     long countByLecturerId(UUID lecturerId);

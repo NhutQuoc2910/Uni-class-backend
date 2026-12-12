@@ -32,7 +32,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
-class ClassAndDeleteAndQrNotificationTest {
+class ClassAndAttendanceNotificationTest {
 
     @Mock
     private CourseClassRepository courseClassRepository;
@@ -83,7 +83,8 @@ class ClassAndDeleteAndQrNotificationTest {
                 attendanceRecordRepository,
                 classScheduleRepository,
                 classAccess,
-                mock(FileAccessService.class)
+                mock(FileAccessService.class),
+                mock(AttendanceService.class)
         );
 
         assignmentService = new AssignmentService(
@@ -100,7 +101,8 @@ class ClassAndDeleteAndQrNotificationTest {
                 courseClassRepository,
                 classScheduleRepository,
                 scheduleExceptionRepository,
-                classMemberRepository
+                classMemberRepository,
+                attendanceSessionRepository
         );
 
         homeService = new HomeService(
@@ -290,7 +292,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 .relatedException(ex1)
                 .build();
 
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
         when(classScheduleRepository.findById(scheduleId)).thenReturn(Optional.of(schedule));
         when(scheduleExceptionRepository.findByClassScheduleId(scheduleId)).thenReturn(new ArrayList<>(List.of(ex1)));
         when(scheduleExceptionRepository.findByRelatedExceptionId(ex1.getId())).thenReturn(new ArrayList<>(List.of(dependentEx)));
@@ -308,7 +310,7 @@ class ClassAndDeleteAndQrNotificationTest {
     @DisplayName("deleteSchedule: Ném lỗi FORBIDDEN khi người gọi không phải giảng viên của lớp")
     void deleteSchedule_ForbiddenWhenNotLecturer() {
         UUID scheduleId = UUID.randomUUID();
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
 
         AppException ex = assertThrows(AppException.class, () ->
                 scheduleService.deleteSchedule(classId, scheduleId, otherLecturerId)
@@ -372,6 +374,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 .id(UUID.randomUUID())
                 .courseClass(courseClass)
                 .status(SessionStatus.OPEN)
+                .occurrenceKey("test-occurrence").scheduledEndAt(Instant.now().plusSeconds(60))
                 .createdAt(Instant.now())
                 .build();
 
@@ -391,7 +394,7 @@ class ClassAndDeleteAndQrNotificationTest {
         assertTrue(topItem.isUrgent());
         assertTrue(topItem.isUnread());
         assertTrue(topItem.getTitle().contains("Điểm danh đang mở"));
-        assertTrue(topItem.getContent().contains("Tải mã QR"));
+        assertTrue(topItem.getContent().contains("mở Uni-Class"));
     }
 
     @Test
@@ -402,6 +405,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 .id(UUID.randomUUID())
                 .courseClass(courseClass)
                 .status(SessionStatus.OPEN)
+                .occurrenceKey("test-occurrence").scheduledEndAt(Instant.now().plusSeconds(60))
                 .createdAt(Instant.now())
                 .build();
 
@@ -435,6 +439,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 .id(UUID.randomUUID())
                 .courseClass(courseClass)
                 .status(SessionStatus.OPEN)
+                .occurrenceKey("test-occurrence").scheduledEndAt(Instant.now().plusSeconds(60))
                 .createdAt(Instant.now())
                 .build();
 
@@ -457,7 +462,7 @@ class ClassAndDeleteAndQrNotificationTest {
         assertEquals("URGENT", topNotif.getCategory());
         assertTrue(topNotif.isUnread());
         assertTrue(topNotif.getTitle().contains("Điểm danh đang mở"));
-        assertTrue(topNotif.getBody().contains("Tải mã QR"));
+        assertTrue(topNotif.getBody().contains("mở Uni-Class"));
     }
 
     // ==========================================
@@ -502,7 +507,7 @@ class ClassAndDeleteAndQrNotificationTest {
                 classService.deleteClass(classId, otherLecturerId)
         );
 
-        assertEquals(ErrorCode.ACCESS_DENIED, ex.getErrorCode());
+        assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
         verify(courseClassRepository, never()).delete(any(CourseClass.class));
         verify(classScheduleRepository, never()).deleteAllByCourseClassId(any());
         verify(materialRepository, never()).deleteAllByCourseClassId(any());

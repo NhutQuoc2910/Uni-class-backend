@@ -8,6 +8,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import vn.edu.uit.edulens.dto.request.AttendanceCheckInRequest;
+import vn.edu.uit.edulens.dto.request.AttendanceLocationRequest;
 import vn.edu.uit.edulens.dto.request.SubmitAssignmentRequest;
 import vn.edu.uit.edulens.dto.response.AssignmentDetailResponse;
 import vn.edu.uit.edulens.dto.response.AttendanceCheckInResponse;
@@ -76,7 +77,7 @@ class AssignmentAndAttendanceServiceTest {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
         classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, null, classAccess, fileAccess);
+                attendanceRecordRepository, null, classAccess, fileAccess, mock(AttendanceService.class));
         assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
                 courseClassRepository, classMemberRepository, classAccess, fileAccess);
         studentId = UUID.randomUUID();
@@ -124,7 +125,7 @@ class AssignmentAndAttendanceServiceTest {
         openSession = AttendanceSession.builder()
                 .id(sessionId)
                 .courseClass(sampleClass)
-                .wifiBssid("00:11:22:33:44:55")
+                .occurrenceKey("test-occurrence").scheduledEndAt(Instant.now().plusSeconds(60))
                 .latitude(10.8700)
                 .longitude(106.8031)
                 .radiusMeters(50.0)
@@ -196,246 +197,100 @@ class AssignmentAndAttendanceServiceTest {
     }
 
     @Test
-    @DisplayName("checkIn: Điểm danh 3 lớp thành công (QR OPEN + WiFi BSSID khớp + GPS trong bán kính + Device hợp lệ)")
-    void checkIn_ThreeLayerSuccess() {
-        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
-        when(attendanceRecordRepository.findBySessionIdAndDeviceId(sessionId, "ANDROID-DEV-001")).thenReturn(Optional.empty());
-        when(attendanceRecordRepository.findBySessionIdAndStudentId(sessionId, studentId)).thenReturn(Optional.empty());
-        when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
-        when(attendanceRecordRepository.save(any(AttendanceRecord.class))).thenAnswer(inv -> inv.getArgument(0));
+    void freshGpsRecordsOnceAndTheSameDeviceCanReadTheResultAfterClose() {
+        stubMember();
+        when(attendanceRecordRepository.saveAndFlush(any(AttendanceRecord.class))).thenAnswer(invocation -> {
+            AttendanceRecord record = invocation.getArgument(0);
+            record.setId(UUID.randomUUID());
+            return record;
+        });
+        var request = checkInRequest(new AttendanceLocationRequest(10.87, 106.8031, 50.0, false, 30_000L));
 
-        AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                .sessionId(sessionId.toString())
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8701)
-                .longitude(106.8032)
-                .deviceId("ANDROID-DEV-001")
-                .build();
+        AttendanceCheckInResponse result = attendanceService.checkIn(studentId, request);
+        assertEquals("PRESENT", result.getStatus());
+        assertEquals(AttendanceRecord.Source.DEVICE_REPORTED_GPS, result.getSource());
+        assertEquals(0.0, result.getDistanceMeters());
 
-        AttendanceCheckInResponse response = attendanceService.checkIn(studentId, request);
-
-        assertNotNull(response);
-        assertEquals(sessionId, response.getSessionId());
-        assertEquals("NT118.Q11", response.getClassCode());
-        assertEquals("B1.12", response.getRoom());
-        assertEquals("PRESENT", response.getStatus());
-        assertTrue(response.isQrVerified());
-        assertTrue(response.isWifiVerified());
-        assertTrue(response.isGpsVerified());
-        assertTrue(response.getDistanceMeters() <= 50.0);
-        verify(attendanceRecordRepository, times(1)).save(any(AttendanceRecord.class));
-    }
-
-    @Test
-    @DisplayName("checkIn: Ném lỗi QR_EXPIRED khi phiên điểm danh đã đóng")
-    void checkIn_ClosedSession_ThrowsQrExpired() {
+        AttendanceRecord stored = AttendanceRecord.builder().id(result.getRecordId()).student(student)
+                .deviceId("physical-device").latitude(10.87).longitude(106.8031).build();
+        when(attendanceRecordRepository.findBySessionIdAndStudentId(sessionId, studentId))
+                .thenReturn(Optional.of(stored));
         openSession.setStatus(SessionStatus.CLOSED);
-        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
 
-        AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                .sessionId(sessionId.toString())
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8700)
-                .longitude(106.8031)
-                .deviceId("ANDROID-DEV-001")
-                .build();
-
-        AppException ex = assertThrows(AppException.class, () -> attendanceService.checkIn(studentId, request));
-        assertEquals(ErrorCode.QR_EXPIRED, ex.getErrorCode());
+        assertEquals(result.getRecordId(), attendanceService.checkIn(studentId, request).getRecordId());
+        verify(attendanceRecordRepository, times(1)).saveAndFlush(any(AttendanceRecord.class));
     }
 
     @Test
-    @DisplayName("checkIn: Ném lỗi WIFI_MISMATCH khi BSSID không khớp phòng học")
-    void checkIn_WrongWifiBssid_ThrowsWifiMismatch() {
-        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
-
-        AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                .sessionId(sessionId.toString())
-                .wifiBssid("AA:BB:CC:DD:EE:FF")
-                .latitude(10.8700)
-                .longitude(106.8031)
-                .deviceId("ANDROID-DEV-001")
-                .build();
-
-        AppException ex = assertThrows(AppException.class, () -> attendanceService.checkIn(studentId, request));
-        assertEquals(ErrorCode.WIFI_MISMATCH, ex.getErrorCode());
-    }
-
-    @Test
-    @DisplayName("checkIn: Ném lỗi GPS_OUT_OF_RANGE khi khoảng cách vượt quá bán kính 50m")
-    void checkIn_GpsTooFar_ThrowsGpsOutOfRange() {
-        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
-
-        AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                .sessionId(sessionId.toString())
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8800) // ~1.1km away
-                .longitude(106.8100)
-                .deviceId("ANDROID-DEV-001")
-                .build();
-
-        AppException ex = assertThrows(AppException.class, () -> attendanceService.checkIn(studentId, request));
-        assertEquals(ErrorCode.GPS_OUT_OF_RANGE, ex.getErrorCode());
-    }
-
-    @Test
-    @DisplayName("checkIn: Ném lỗi DEVICE_ALREADY_USED khi thiết bị đã điểm danh hộ tài khoản khác")
-    void checkIn_DeviceUsedByAnotherStudent_ThrowsDeviceAlreadyUsed() {
-        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
-
-        AttendanceRecord otherStudentRecord = AttendanceRecord.builder()
-                .id(UUID.randomUUID())
-                .session(openSession)
-                .student(otherStudent)
-                .deviceId("SHARED-DEVICE-999")
-                .build();
-        when(attendanceRecordRepository.findBySessionIdAndDeviceId(sessionId, "SHARED-DEVICE-999"))
-                .thenReturn(Optional.of(otherStudentRecord));
-
-        AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                .sessionId(sessionId.toString())
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8700)
-                .longitude(106.8031)
-                .deviceId("SHARED-DEVICE-999")
-                .build();
-
-        AppException ex = assertThrows(AppException.class, () -> attendanceService.checkIn(studentId, request));
-        assertEquals(ErrorCode.DEVICE_ALREADY_USED, ex.getErrorCode());
-    }
-
-    @Test
-    @DisplayName("checkIn: Payload rotating QR hợp lệ UNICLASS:<classCode>:<sessionId>:<timestampMs> điểm danh thành công")
-    void checkIn_RotatingQr_ValidTimestamp_Success() {
-        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
-        when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
-        when(attendanceRecordRepository.findBySessionIdAndDeviceId(sessionId, "ANDROID-DEV-001"))
-                .thenReturn(Optional.empty());
+    void firstGpsAfterManualPresentHasItsOwnTimeAndRetryPreservesIt() {
+        stubMember();
+        Instant manualTime = Instant.parse("2020-01-01T00:00:00Z");
+        AttendanceRecord record = AttendanceRecord.builder().session(openSession).student(student)
+                .scannedAt(manualTime).manuallyUpdatedAt(manualTime)
+                .manuallyUpdatedBy(sampleClass.getLecturer().getId()).build();
         when(attendanceRecordRepository.findBySessionIdAndStudentId(sessionId, studentId))
-                .thenReturn(Optional.empty());
-        when(attendanceRecordRepository.save(any(AttendanceRecord.class))).thenAnswer(i -> i.getArgument(0));
+                .thenReturn(Optional.of(record));
+        when(attendanceRecordRepository.saveAndFlush(record)).thenReturn(record);
+        var request = checkInRequest(new AttendanceLocationRequest(10.87, 106.8031, 10.0, false, 0L));
 
-        long currentTimestamp = System.currentTimeMillis() - 5000; // 5 seconds ago
-        String rotatingQrPayload = "UNICLASS:NT118.Q11:" + sessionId + ":" + currentTimestamp;
-
-        AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                .sessionId(rotatingQrPayload)
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8701)
-                .longitude(106.8032)
-                .deviceId("ANDROID-DEV-001")
-                .build();
-
-        AttendanceCheckInResponse response = attendanceService.checkIn(studentId, request);
-
-        assertNotNull(response);
-        assertEquals(sessionId, response.getSessionId());
-        assertTrue(response.isQrVerified());
+        assertEquals(AttendanceRecord.Source.LECTURER, record.getSource());
+        var first = attendanceService.checkIn(studentId, request);
+        assertEquals(AttendanceRecord.Source.DEVICE_REPORTED_GPS, first.getSource());
+        assertTrue(Instant.parse(first.getScannedAt()).isAfter(manualTime));
+        assertEquals(manualTime, record.getManuallyUpdatedAt());
+        assertEquals(first.getScannedAt(), attendanceService.checkIn(studentId, request).getScannedAt());
     }
 
     @Test
-    @DisplayName("checkIn: Payload rotating QR đã hết hạn (>60s) ném lỗi QR_EXPIRED")
-    void checkIn_RotatingQr_ExpiredTimestamp_ThrowsQrExpired() {
-        long expiredTimestamp = System.currentTimeMillis() - 65000; // 65 seconds ago (> 60s)
-        String expiredPayload = "UNICLASS:NT118.Q11:" + sessionId + ":" + expiredTimestamp;
-
-        AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                .sessionId(expiredPayload)
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8700)
-                .longitude(106.8031)
-                .deviceId("ANDROID-DEV-001")
-                .build();
-
-        AppException ex = assertThrows(AppException.class, () -> attendanceService.checkIn(studentId, request));
-        assertEquals(ErrorCode.QR_EXPIRED, ex.getErrorCode());
+    void outOfRangeAndInvalidLocationDoNotRecordAttendance() {
+        stubMember();
+        expectCheckInError(ErrorCode.GPS_OUT_OF_RANGE,
+                new AttendanceLocationRequest(11.0, 106.8031, 5.0, false, 0L));
+        expectCheckInError(ErrorCode.LOCATION_UNAVAILABLE,
+                new AttendanceLocationRequest(10.87, 106.8031, 5.0, false, 30_001L));
+        expectCheckInError(ErrorCode.LOCATION_INACCURATE,
+                new AttendanceLocationRequest(10.87, 106.8031, 50.01, false, 0L));
+        expectCheckInError(ErrorCode.LOCATION_MOCK,
+                new AttendanceLocationRequest(10.87, 106.8031, 5.0, true, 0L));
+        verify(attendanceRecordRepository, never()).saveAndFlush(any(AttendanceRecord.class));
     }
 
     @Test
-    @DisplayName("checkIn: Payload rotating QR thời gian tương lai (>10s) ném lỗi QR_EXPIRED")
-    void checkIn_RotatingQr_FutureSkew_ThrowsQrExpired() {
-        long futureTimestamp = System.currentTimeMillis() + 15000; // 15 seconds in future (> 10s)
-        String futurePayload = "UNICLASS:NT118.Q11:" + sessionId + ":" + futureTimestamp;
-
-        AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                .sessionId(futurePayload)
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8700)
-                .longitude(106.8031)
-                .deviceId("ANDROID-DEV-001")
-                .build();
-
-        AppException ex = assertThrows(AppException.class, () -> attendanceService.checkIn(studentId, request));
-        assertEquals(ErrorCode.QR_EXPIRED, ex.getErrorCode());
+    void deviceAlreadyUsedByAnotherStudentIsRejected() {
+        stubMember();
+        when(attendanceRecordRepository.findBySessionIdAndDeviceId(sessionId, "physical-device"))
+                .thenReturn(Optional.of(AttendanceRecord.builder().student(otherStudent).build()));
+        expectCheckInError(ErrorCode.DEVICE_ALREADY_USED, null);
     }
 
     @Test
-    @DisplayName("checkIn: Payload static QR UNICLASS:<classCode>:<sessionId> điểm danh thành công")
-    void checkIn_StaticStructuredQr_Success() {
+    void nonMemberCannotCheckIn() {
         when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
-        when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
-        when(attendanceRecordRepository.findBySessionIdAndDeviceId(sessionId, "ANDROID-DEV-001"))
-                .thenReturn(Optional.empty());
-        when(attendanceRecordRepository.findBySessionIdAndStudentId(sessionId, studentId))
-                .thenReturn(Optional.empty());
-        when(attendanceRecordRepository.save(any(AttendanceRecord.class))).thenAnswer(i -> i.getArgument(0));
-
-        String staticPayload = "UNICLASS:NT118.Q11:" + sessionId;
-
-        AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                .sessionId(staticPayload)
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8700)
-                .longitude(106.8031)
-                .deviceId("ANDROID-DEV-001")
-                .build();
-
-        AttendanceCheckInResponse response = attendanceService.checkIn(studentId, request);
-        assertNotNull(response);
-        assertEquals(sessionId, response.getSessionId());
+        expectCheckInError(ErrorCode.FORBIDDEN, null);
+        verifyNoInteractions(attendanceRecordRepository);
     }
 
     @Test
-    @DisplayName("checkIn: Demo bypass bị tắt (allowDemoBypass=false) ném SESSION_NOT_FOUND với DEMO_OPEN")
-    void checkIn_DemoBypassDisabled_ThrowsSessionNotFound() {
-        attendanceService.setAllowDemoBypass(false);
-
-        AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                .sessionId("DEMO_OPEN")
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8700)
-                .longitude(106.8031)
-                .deviceId("ANDROID-DEV-001")
-                .build();
-
-        AppException ex = assertThrows(AppException.class, () -> attendanceService.checkIn(studentId, request));
-        assertEquals(ErrorCode.SESSION_NOT_FOUND, ex.getErrorCode());
+    void expiredSessionCannotReceiveANewCheckInWhileDatabaseStatusIsOpen() {
+        stubMember();
+        openSession.setScheduledEndAt(Instant.now().minusSeconds(1));
+        expectCheckInError(ErrorCode.SESSION_CLOSED, null);
+        verify(attendanceRecordRepository, never()).saveAndFlush(any(AttendanceRecord.class));
     }
 
-    @Test
-    @DisplayName("checkIn: Demo bypass được bật (allowDemoBypass=true) thành công với DEMO_OPEN")
-    void checkIn_DemoBypassEnabled_Success() {
-        attendanceService.setAllowDemoBypass(true);
-        when(attendanceSessionRepository.findFirstByStatusOrderByCreatedAtDesc(SessionStatus.OPEN))
-                .thenReturn(Optional.of(openSession));
-        when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
-        when(attendanceRecordRepository.findBySessionIdAndDeviceId(sessionId, "ANDROID-DEV-001"))
-                .thenReturn(Optional.empty());
-        when(attendanceRecordRepository.findBySessionIdAndStudentId(sessionId, studentId))
-                .thenReturn(Optional.empty());
-        when(attendanceRecordRepository.save(any(AttendanceRecord.class))).thenAnswer(i -> i.getArgument(0));
+    private void stubMember() {
+        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(openSession));
+        when(classMemberRepository.findByCourseClassIdAndStudentId(classId, studentId))
+                .thenReturn(Optional.of(ClassMember.builder().student(student).build()));
+    }
 
-        AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                .sessionId("DEMO_OPEN")
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8700)
-                .longitude(106.8031)
-                .deviceId("ANDROID-DEV-001")
-                .build();
+    private AttendanceCheckInRequest checkInRequest(AttendanceLocationRequest location) {
+        return new AttendanceCheckInRequest(sessionId, "physical-device", location);
+    }
 
-        AttendanceCheckInResponse response = attendanceService.checkIn(studentId, request);
-        assertNotNull(response);
-        assertEquals(sessionId, response.getSessionId());
+    private void expectCheckInError(ErrorCode expected, AttendanceLocationRequest location) {
+        assertEquals(expected, assertThrows(AppException.class,
+                () -> attendanceService.checkIn(studentId, checkInRequest(location))).getErrorCode());
     }
 
     @Test

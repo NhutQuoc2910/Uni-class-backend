@@ -178,12 +178,12 @@ public class ClassController {
     }
 
     @PreAuthorize("hasAuthority('ROLE_LECTURER')")
-    @Operation(summary = "Giảng viên mở phiên điểm danh QR động cho lớp học")
+    @Operation(summary = "Giảng viên mở phiên điểm danh cho lớp học")
     @PostMapping("/{classId}/attendance-sessions")
     public ResponseEntity<ApiResponse<LiveAttendanceSessionResponse>> openAttendanceSession(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID classId,
-            @RequestBody(required = false) OpenQrSessionRequest request
+            @Valid @RequestBody OpenAttendanceSessionRequest request
     ) {
         UUID lecturerId = userDetails != null ? userDetails.getId() : null;
         LiveAttendanceSessionResponse session = attendanceService.openSession(classId, request, lecturerId);

@@ -27,7 +27,10 @@ import vn.edu.uit.edulens.config.WebSocketConfig;
 import vn.edu.uit.edulens.dto.request.AttendanceCheckInRequest;
 import vn.edu.uit.edulens.dto.request.CreateAssignmentRequest;
 import vn.edu.uit.edulens.dto.request.CreateMaterialRequest;
-import vn.edu.uit.edulens.dto.request.OpenQrSessionRequest;
+import vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest;
+import vn.edu.uit.edulens.dto.request.AttendanceLocationRequest;
+import vn.edu.uit.edulens.dto.response.TodayScheduleItem;
+import vn.edu.uit.edulens.entity.ClassMember;
 import vn.edu.uit.edulens.dto.response.LiveAttendanceSessionResponse;
 import vn.edu.uit.edulens.entity.AttendanceRecord;
 import vn.edu.uit.edulens.entity.AttendanceSession;
@@ -288,6 +291,9 @@ public class RealtimeAndNotificationIntegrationTest {
         @Mock
         private UserRepository userRepository;
         @Mock
+        private ScheduleService scheduleService;
+
+        @Mock
         private SimpMessagingTemplate messagingTemplate;
         @Mock
         private FirebaseService firebaseService;
@@ -335,38 +341,26 @@ public class RealtimeAndNotificationIntegrationTest {
                     .id(sessionId)
                     .courseClass(courseClass)
                     .status(SessionStatus.OPEN)
-                    .wifiBssid("00:11:22:33:44:55")
+                    .occurrenceKey("test-occurrence").scheduledEndAt(Instant.now().plusSeconds(60))
                     .latitude(10.8700)
                     .longitude(106.8031)
                     .radiusMeters(50.0)
                     .createdAt(Instant.now())
                     .build();
 
-            attendanceService.setMessagingTemplate(messagingTemplate);
-            attendanceService.setFirebaseService(firebaseService);
+            org.springframework.test.util.ReflectionTestUtils.setField(attendanceService, "messagingTemplate", messagingTemplate);
+            org.springframework.test.util.ReflectionTestUtils.setField(attendanceService, "firebaseService", firebaseService);
         }
 
         @Test
         @DisplayName("checkIn broadcasts live attendance snapshot via WebSocket")
         void testCheckInBroadcastsLiveSnapshot() {
-            long timestampMs = System.currentTimeMillis();
-            String qrPayload = "UNICLASS:" + courseClass.getCode() + ":" + sessionId + ":" + timestampMs;
-
-            AttendanceCheckInRequest request = AttendanceCheckInRequest.builder()
-                    .sessionId(qrPayload)
-                    .wifiBssid("00:11:22:33:44:55")
-                    .latitude(10.8700)
-                    .longitude(106.8031)
-                    .deviceId("DEVICE-UUID-1234")
-                    .build();
-
+            AttendanceCheckInRequest request = new AttendanceCheckInRequest(sessionId, "DEVICE-UUID-1234",
+                    new AttendanceLocationRequest(10.87, 106.8031, 8.0, false, 0L));
             when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(session));
-            when(attendanceRecordRepository.findBySessionIdAndDeviceId(sessionId, "DEVICE-UUID-1234")).thenReturn(Optional.empty());
-            when(attendanceRecordRepository.findBySessionIdAndStudentId(sessionId, studentId)).thenReturn(Optional.empty());
-            when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
-            when(attendanceRecordRepository.save(any(AttendanceRecord.class))).thenAnswer(i -> i.getArgument(0));
-            when(classMemberRepository.countByCourseClassId(classId)).thenReturn(40L);
-            when(attendanceRecordRepository.findBySessionId(sessionId)).thenReturn(Collections.emptyList());
+            when(classMemberRepository.findByCourseClassIdAndStudentId(classId, studentId))
+                    .thenReturn(Optional.of(ClassMember.builder().student(student).build()));
+            when(attendanceRecordRepository.saveAndFlush(any(AttendanceRecord.class))).thenAnswer(i -> i.getArgument(0));
 
             attendanceService.checkIn(studentId, request);
 
@@ -381,8 +375,6 @@ public class RealtimeAndNotificationIntegrationTest {
         void testCloseSessionBroadcastsClosedStatus() {
             when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(session));
             when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(i -> i.getArgument(0));
-            when(classMemberRepository.countByCourseClassId(classId)).thenReturn(30L);
-            when(attendanceRecordRepository.findBySessionId(sessionId)).thenReturn(Collections.emptyList());
 
             LiveAttendanceSessionResponse resp = attendanceService.closeSession(sessionId, lecturerId);
 
@@ -400,8 +392,6 @@ public class RealtimeAndNotificationIntegrationTest {
             session.setStatus(SessionStatus.CLOSED);
             session.setClosedAt(originalClosedAt);
             when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(session));
-            when(classMemberRepository.countByCourseClassId(classId)).thenReturn(30L);
-            when(attendanceRecordRepository.findBySessionId(sessionId)).thenReturn(Collections.emptyList());
 
             LiveAttendanceSessionResponse resp = attendanceService.closeSession(sessionId, lecturerId);
 
@@ -414,17 +404,18 @@ public class RealtimeAndNotificationIntegrationTest {
         @Test
         @DisplayName("openSession triggers FCM push notification to class students")
         void testOpenSessionNotifiesStudents() {
-            OpenQrSessionRequest request = OpenQrSessionRequest.builder()
-                    .wifiBssid("00:11:22:33:44:55")
-                    .latitude(10.8700)
-                    .longitude(106.8031)
-                    .radiusMeters(50.0)
-                    .build();
-
+            var date = java.time.LocalDate.now(ScheduleService.SCHOOL_ZONE);
+            OpenAttendanceSessionRequest request = new OpenAttendanceSessionRequest("test-occurrence",
+                    new AttendanceLocationRequest(10.87, 106.8031, 8.0, false, 0L));
             when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
-            when(attendanceSessionRepository.findForUpdateByCourseClassIdAndStatusOrderByCreatedAtDesc(classId, SessionStatus.OPEN))
-                    .thenReturn(List.of());
-            when(attendanceSessionRepository.save(any(AttendanceSession.class))).thenAnswer(i -> i.getArgument(0));
+            when(scheduleService.occurrencesOn(List.of(classId), date)).thenReturn(List.of(
+                    TodayScheduleItem.builder().date(date).occurrenceKey("test-occurrence")
+                            .startTime(java.time.LocalTime.MIN).endTime(java.time.LocalTime.MAX).build()));
+            when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(i -> {
+                AttendanceSession saved = i.getArgument(0);
+                saved.setId(sessionId);
+                return saved;
+            });
 
             attendanceService.openSession(classId, request, lecturerId);
 
@@ -432,7 +423,7 @@ public class RealtimeAndNotificationIntegrationTest {
             verify(firebaseService).notifyClassStudents(
                     eq(classId),
                     contains("Điểm danh"),
-                    contains("Phiên điểm danh đã được mở"),
+                    contains("Phiên đã mở"),
                     dataCaptor.capture()
             );
 

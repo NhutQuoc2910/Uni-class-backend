@@ -34,7 +34,7 @@ public class AttendanceRecord {
     @JoinColumn(name = "student_id", nullable = false)
     private User student;
 
-    @Column(name = "device_id", nullable = false)
+    @Column(name = "device_id")
     private String deviceId;
 
     @Column(name = "verified_bssid", length = 100)
@@ -49,7 +49,26 @@ public class AttendanceRecord {
     @Builder.Default
     private AttendanceStatus status = AttendanceStatus.PRESENT;
 
-    @Column(name = "scanned_at", nullable = false, updatable = false)
+    @Column(name = "manually_updated_by")
+    private UUID manuallyUpdatedBy;
+
+    @Column(name = "manually_updated_at")
+    private Instant manuallyUpdatedAt;
+
+    @Column(name = "scanned_at", nullable = false)
     @Builder.Default
     private Instant scannedAt = Instant.now();
+
+    public enum Source { DEVICE_REPORTED_GPS, LECTURER }
+
+    /** Provenance of the current mark, derived from its persisted GPS and lecturer audit fields. */
+    public Source getSource() {
+        boolean hasGpsCheckIn = session != null && session.getOccurrenceKey() != null
+                && deviceId != null && latitude != null && longitude != null;
+        if (manuallyUpdatedBy != null && (!hasGpsCheckIn || status == AttendanceStatus.ABSENT
+                || manuallyUpdatedAt == null || !scannedAt.isAfter(manuallyUpdatedAt))) {
+            return Source.LECTURER;
+        }
+        return hasGpsCheckIn ? Source.DEVICE_REPORTED_GPS : null;
+    }
 }

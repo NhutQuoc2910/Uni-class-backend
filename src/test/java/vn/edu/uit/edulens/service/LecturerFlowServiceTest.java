@@ -73,7 +73,7 @@ class LecturerFlowServiceTest {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
         classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, null, classAccess, fileAccess);
+                attendanceRecordRepository, null, classAccess, fileAccess, mock(AttendanceService.class));
         assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
                 courseClassRepository, classMemberRepository, classAccess, fileAccess);
         lecturerId = UUID.randomUUID();
@@ -122,7 +122,6 @@ class LecturerFlowServiceTest {
         when(courseClassRepository.existsByInviteCode(anyString())).thenReturn(false);
         when(courseClassRepository.save(any(CourseClass.class))).thenAnswer(inv -> inv.getArgument(0));
         when(classMemberRepository.countByCourseClassId(any())).thenReturn(0L);
-        when(attendanceSessionRepository.countByCourseClassIdAndStatus(any(), eq(SessionStatus.CLOSED))).thenReturn(0L);
 
         CreateClassRequest req = CreateClassRequest.builder()
                 .name("Phát triển ứng dụng trên thiết bị di động")
@@ -205,6 +204,7 @@ class LecturerFlowServiceTest {
         assertNull(m2.getAverageScore());
 
         when(classMemberRepository.findByCourseClassIdAndStudentId(classId, student2Id)).thenReturn(Optional.of(cm2));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
         classService.removeClassMember(classId, student2Id, lecturerId);
         verify(classMemberRepository, times(1)).delete(cm2);
     }
@@ -334,66 +334,6 @@ class LecturerFlowServiceTest {
     }
 
     @Test
-    @DisplayName("openSession, getLiveSession & closeSession: Mở phiên QR, theo dõi trực tiếp và chốt phiên")
-    void qrAttendanceSessionLifecycle_Success() {
-        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
-        when(attendanceSessionRepository.findForUpdateByCourseClassIdAndStatusOrderByCreatedAtDesc(classId, SessionStatus.OPEN))
-                .thenReturn(List.of());
-        when(attendanceSessionRepository.save(any(AttendanceSession.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(classMemberRepository.countByCourseClassId(classId)).thenReturn(38L);
-        when(attendanceRecordRepository.findBySessionId(any())).thenReturn(List.of());
-
-        OpenQrSessionRequest openReq = OpenQrSessionRequest.builder()
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8700)
-                .longitude(106.8031)
-                .radiusMeters(50.0)
-                .build();
-
-        LiveAttendanceSessionResponse opened = attendanceService.openSession(classId, openReq, lecturerId);
-        assertNotNull(opened.getSessionId());
-        assertEquals("OPEN", opened.getStatus());
-        assertEquals(38, opened.getTotalStudents());
-        assertEquals(0, opened.getPresentCount());
-        assertEquals(38, opened.getAbsentCount());
-
-        UUID sessionId = opened.getSessionId();
-        AttendanceSession sessionEntity = AttendanceSession.builder()
-                .id(sessionId)
-                .courseClass(activeClass)
-                .wifiBssid("00:11:22:33:44:55")
-                .latitude(10.8700)
-                .longitude(106.8031)
-                .radiusMeters(50.0)
-                .status(SessionStatus.OPEN)
-                .createdAt(Instant.now())
-                .build();
-
-        AttendanceRecord rec1 = AttendanceRecord.builder()
-                .id(UUID.randomUUID())
-                .session(sessionEntity)
-                .student(student1)
-                .deviceId("ANDROID-UIT-01")
-                .status(AttendanceStatus.PRESENT)
-                .scannedAt(Instant.now())
-                .build();
-
-        when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(sessionEntity));
-        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(sessionEntity));
-        when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(attendanceRecordRepository.findBySessionId(sessionId)).thenReturn(List.of(rec1));
-
-        LiveAttendanceSessionResponse live = attendanceService.getLiveSession(sessionId, lecturerId);
-        assertEquals(1, live.getPresentCount());
-        assertEquals(37, live.getAbsentCount());
-        assertEquals("Nguyễn Văn An", live.getAttendees().get(0).getStudentName());
-
-        LiveAttendanceSessionResponse closed = attendanceService.closeSession(sessionId, lecturerId);
-        assertEquals("CLOSED", closed.getStatus());
-        assertNotNull(sessionEntity.getClosedAt());
-    }
-
-    @Test
     @DisplayName("openSession, getLiveSession & closeSession: Từ chối giảng viên không phụ trách lớp")
     void attendanceSessionActionsRejectNonOwnerLecturer() {
         UUID otherLecturerId = UUID.randomUUID();
@@ -405,7 +345,6 @@ class LecturerFlowServiceTest {
                 .createdAt(Instant.now())
                 .build();
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
-        when(attendanceSessionRepository.findById(sessionId)).thenReturn(Optional.of(sessionEntity));
         when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(sessionEntity));
 
         assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,

@@ -11,7 +11,6 @@ import vn.edu.uit.edulens.entity.Assignment;
 import vn.edu.uit.edulens.entity.ClassMember;
 import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.enums.Role;
-import vn.edu.uit.edulens.entity.enums.SessionStatus;
 import vn.edu.uit.edulens.repository.*;
 
 import java.time.Instant;
@@ -49,7 +48,7 @@ public class HomeService {
                 if (cc == null) continue;
 
                 int enrolled = (int) classMemberRepository.countByCourseClassId(cc.getId());
-                long closedSessions = attendanceSessionRepository.countByCourseClassIdAndStatus(cc.getId(), SessionStatus.CLOSED);
+                long closedSessions = attendanceSessionRepository.countEligibleClosedSessions(cc.getId(), userId);
                 long presentSessions = closedSessions > 0
                         ? attendanceRecordRepository.countPresentInClosedSessionsByStudent(cc.getId(), userId)
                         : 0;
@@ -89,15 +88,13 @@ public class HomeService {
             List<CourseClass> classes = courseClassRepository.findByLecturerId(userId);
             for (CourseClass cc : classes) {
                 int enrolled = (int) classMemberRepository.countByCourseClassId(cc.getId());
-                long closedSessions = attendanceSessionRepository.countByCourseClassIdAndStatus(cc.getId(), SessionStatus.CLOSED);
-                long classPossible = closedSessions * enrolled;
-                long classPresent = classPossible > 0
-                        ? attendanceRecordRepository.countPresentInClosedSessions(cc.getId())
-                        : 0;
-
-                int progress = classPossible > 0 ? (int) Math.round((classPresent * 100.0) / classPossible) : 0;
-                totalPossibleAttendance += classPossible;
-                totalPresentAttendance += classPresent;
+                var totals = attendanceSessionRepository.summarizeClosedAttendance(List.of(cc.getId())).stream()
+                        .findFirst();
+                int progress = totals.map(AttendanceSessionRepository.ClosedAttendanceTotals::getRate).orElse(0);
+                if (totals.isPresent()) {
+                    totalPossibleAttendance += totals.get().getExpectedCount();
+                    totalPresentAttendance += totals.get().getPresentCount();
+                }
 
                 String lecturerName = cc.getLecturer() != null ? cc.getLecturer().getFullName() : "";
                 String statusStr = cc.getStatus() != null ? cc.getStatus().name() : "ACTIVE";

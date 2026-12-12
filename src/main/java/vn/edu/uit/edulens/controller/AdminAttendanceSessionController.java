@@ -22,7 +22,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/admin/attendance")
 @RequiredArgsConstructor
-public class AdminQrAttendanceController {
+public class AdminAttendanceSessionController {
 
     private final AdminAttendanceService attendanceService;
 

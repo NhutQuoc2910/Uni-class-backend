@@ -25,6 +25,8 @@ Tạo tệp môi trường riêng với quyền đọc `0600`, ví dụ `~/.conf
 | `STORAGE_TRUSTED_ORIGINS` | Origin HTTPS được backend tin cậy khi chuẩn hóa URL tệp tuyệt đối trên môi trường triển khai. |
 
 
+Nếu volume đã chứa dữ liệu từ bản điểm danh QR, thực hiện mục **Chuyển từ QR sang điểm danh theo lịch** bên dưới trước khi chạy khối lệnh.
+
 Chạy khối Bash dưới đây sau khi tạo tệp môi trường. Nó dùng project, database, volume, mạng và container riêng cho demo. Flyway phải chạy thành công thì backend demo mới được khởi động.
 
 ```bash
@@ -71,6 +73,22 @@ Chạy Web Admin hoặc build Android trỏ về backend này theo README của 
 ## Triển khai lên VPS
 
 CD dùng project `uni-class-backend` và tệp `$HOME/.config/uniclass/backend-self-hosted.env`. [Workflow CI/CD](.github/workflows/ci-cd.yml) xác minh cấu hình, volume, Flyway và HTTPS. CI bổ sung `compose.postgres-test.yml` để Maven truy cập PostgreSQL thử qua localhost.
+
+### Chuyển từ QR sang điểm danh theo lịch
+
+Hai API mở phiên và check-in đổi định dạng ngay trên các route hiện tại. Hẹn một cửa sổ chuyển đổi giữa hai buổi học. Chuẩn bị sẵn APK cùng đợt cho cả giảng viên và sinh viên, image backend đã kiểm thử và bản backend/APK QR tương ứng để phục hồi.
+
+1. Ngừng mở phiên QR mới. Để giảng viên và sinh viên hoàn tất các lượt đang diễn ra bằng ứng dụng cũ, đối chiếu danh sách và chốt qua API cũ. Trên V2, truy vấn sau phải trả về **0 dòng** trước khi chuyển. Nếu môi trường đã ở V3, thêm điều kiện `AND occurrence_key IS NULL` để tìm riêng phiên QR.
+
+   ```sql
+   SELECT class_id, id, created_at FROM public.attendance_sessions WHERE status = 'OPEN';
+   ```
+
+2. Chặn lưu lượng vào API, đợi các yêu cầu đang xử lý kết thúc và dừng tất cả instance backend cũ. Chạy lại truy vấn, lưu mốc SHA/image, sao lưu DB bằng `pg_dump -Fc` và volume uploads ở cùng mốc sau khi đã ngừng ghi. Kiểm tra khả năng khôi phục trước khi tiếp tục.
+3. Chạy Flyway `migrate`, `validate`, `info` bằng Compose của môi trường đích. V4 kiểm tra mọi phiên `OPEN` có khóa buổi học, V3 yêu cầu khóa và hạn đóng cùng có giá trị. Nếu V4 báo `attendance_sessions_open_requires_occurrence`, giữ API ở chế độ bảo trì và kiểm tra phiên cụ thể. Nếu cần cho sinh viên hoàn tất bằng QR, khôi phục bộ DB/volume và backend cũ tại mốc ngừng ghi, hoàn tất bước 1 rồi thử lại. CD ở chế độ `validate-only` sẽ dừng khi còn migration Pending.
+4. Khởi động riêng backend mới. Trong cửa sổ bảo trì, dùng APK mới và một lớp thử có buổi học đang diễn ra. Giảng viên lấy `occurrenceKey` từ lịch, gửi khóa và `location` khi mở phiên. Sinh viên gửi `sessionId`, `deviceId` và `location` tới `POST /api/v1/attendance/check-in`. Chốt qua backend mới, kiểm tra danh sách có mặt/vắng, thời điểm đóng, lịch sử QR ở Web Admin rồi mở lưu lượng cho hai nhóm người dùng đã cập nhật APK.
+
+**Quay lui.** Khi chưa mở lại lưu lượng, dừng backend mới, khôi phục DB và uploads từ cùng bản sao tại bước 2, khởi động đúng image QR và dùng lại APK QR. Nếu đã có dữ liệu mới, ngừng ghi và sao lưu thêm trạng thái hiện tại. Ưu tiên sửa tiếp trên backend hỗ trợ phiên theo lịch. Nếu bắt buộc quay về QR, khôi phục bộ cũ trong môi trường cô lập, đối soát và chuyển các thay đổi phát sinh trước khi chuyển lưu lượng. Các phiên theo lịch cần được chốt bằng backend mới và đối soát danh sách trước khi xuất kết quả. Bật image QR trực tiếp trên DB đã nâng cấp có thể ghi lượt quá hạn hoặc chốt thiếu sinh viên. Giữ các bản sao đến khi đối soát xong.
 
 ### Kiểm kê kho tệp khi chuyển từ bản Compose cũ
 

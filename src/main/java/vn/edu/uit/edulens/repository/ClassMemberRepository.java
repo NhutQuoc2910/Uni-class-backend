@@ -49,25 +49,31 @@ public interface ClassMemberRepository extends JpaRepository<ClassMember, UUID> 
                   select count(s1.id) from AttendanceSession s1
                   where s1.courseClass.id = m.courseClass.id
                     and s1.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
-                    and m.joinedAt <= s1.createdAt
+                    and ((s1.occurrenceKey is null and m.joinedAt <= s1.createdAt)
+                         or (s1.occurrenceKey is not null and exists (select 1 from AttendanceRecord eligible
+                             where eligible.session.id = s1.id and eligible.student.id = m.student.id)))
               ) > 0
               and 5L * (
                   (select count(s2.id) from AttendanceSession s2
                    where s2.courseClass.id = m.courseClass.id
                      and s2.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
-                     and m.joinedAt <= s2.createdAt)
+                     and ((s2.occurrenceKey is null and m.joinedAt <= s2.createdAt)
+                          or (s2.occurrenceKey is not null and exists (select 1 from AttendanceRecord eligible
+                              where eligible.session.id = s2.id and eligible.student.id = m.student.id))))
                   -
                   (select count(r2.id) from AttendanceRecord r2
                    where r2.session.courseClass.id = m.courseClass.id
                      and r2.session.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
-                     and m.joinedAt <= r2.session.createdAt
+                     and (r2.session.occurrenceKey is not null or m.joinedAt <= r2.session.createdAt)
                      and r2.student.id = m.student.id
                      and r2.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT)
               ) > (
                   select count(s3.id) from AttendanceSession s3
                   where s3.courseClass.id = m.courseClass.id
                     and s3.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
-                    and m.joinedAt <= s3.createdAt
+                    and ((s3.occurrenceKey is null and m.joinedAt <= s3.createdAt)
+                         or (s3.occurrenceKey is not null and exists (select 1 from AttendanceRecord eligible
+                             where eligible.session.id = s3.id and eligible.student.id = m.student.id)))
               )
             """)
     long countHighAbsenceStudentsByActiveClassIds(@Param("activeClassIds") Collection<UUID> activeClassIds);
@@ -89,7 +95,9 @@ public interface ClassMemberRepository extends JpaRepository<ClassMember, UUID> 
                     join m.courseClass c
                     join AttendanceSession sess on sess.courseClass.id = c.id
                          and sess.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
-                         and m.joinedAt <= sess.createdAt
+                         and ((sess.occurrenceKey is null and m.joinedAt <= sess.createdAt)
+                              or (sess.occurrenceKey is not null and exists (select 1 from AttendanceRecord eligible
+                                  where eligible.session.id = sess.id and eligible.student.id = m.student.id)))
                     left join AttendanceRecord rec on rec.session.id = sess.id
                          and rec.student.id = st.id
                          and rec.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT
@@ -129,25 +137,31 @@ public interface ClassMemberRepository extends JpaRepository<ClassMember, UUID> 
                           select count(s1.id) from AttendanceSession s1
                           where s1.courseClass.id = c.id
                             and s1.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
-                            and m.joinedAt <= s1.createdAt
+                            and ((s1.occurrenceKey is null and m.joinedAt <= s1.createdAt)
+                                 or (s1.occurrenceKey is not null and exists (select 1 from AttendanceRecord eligible
+                                     where eligible.session.id = s1.id and eligible.student.id = m.student.id)))
                       ) > 0
                       and 5L * (
                           (select count(s2.id) from AttendanceSession s2
                            where s2.courseClass.id = c.id
                              and s2.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
-                             and m.joinedAt <= s2.createdAt)
+                             and ((s2.occurrenceKey is null and m.joinedAt <= s2.createdAt)
+                                  or (s2.occurrenceKey is not null and exists (select 1 from AttendanceRecord eligible
+                                      where eligible.session.id = s2.id and eligible.student.id = m.student.id))))
                           -
                           (select count(r2.id) from AttendanceRecord r2
                            where r2.session.courseClass.id = c.id
                              and r2.session.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
-                             and m.joinedAt <= r2.session.createdAt
+                             and (r2.session.occurrenceKey is not null or m.joinedAt <= r2.session.createdAt)
                              and r2.student.id = st.id
                              and r2.status = vn.edu.uit.edulens.entity.enums.AttendanceStatus.PRESENT)
                       ) > (
                           select count(s3.id) from AttendanceSession s3
                           where s3.courseClass.id = c.id
                             and s3.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
-                            and m.joinedAt <= s3.createdAt
+                            and ((s3.occurrenceKey is null and m.joinedAt <= s3.createdAt)
+                                 or (s3.occurrenceKey is not null and exists (select 1 from AttendanceRecord eligible
+                                     where eligible.session.id = s3.id and eligible.student.id = m.student.id)))
                       )
                     """
     )
