@@ -100,7 +100,11 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
             throw new AccessDeniedException("Authentication required to subscribe to destination: " + accessor.getDestination());
         }
         String destination = accessor.getDestination();
-        if (!StringUtils.hasText(destination) || destination.contains("*") || destination.contains("?")) {
+        if (!StringUtils.hasText(destination)
+                || destination.contains("*")
+                || destination.contains("?")
+                || destination.contains("{")
+                || destination.contains("}")) {
             log.warn("WebSocket SUBSCRIBE rejected: wildcard or empty destination {}", destination);
             throw new AccessDeniedException("Wildcard or invalid subscription destination is not permitted");
         }
