@@ -30,12 +30,12 @@ class AdminSearchPostgresIT {
         jdbc.update("""
                 insert into users(id, full_name, email, lecturer_id, role, status, password_hash,
                                   created_at, updated_at, otp_failed_attempts)
-                values (?, 'Điện An', 'dien@example.test', '00118', 'ROLE_LECTURER', 'ACTIVE', 'test', now(), now(), 0)
+                values (?, 'Điện An', 'dien@example.test', '00118', 'ROLE_LECTURER', 'ACTIVE', 'test', now(), now(), 0)
                 """, user);
         UUID course = UUID.randomUUID();
         jdbc.update("""
                 insert into classes(id,lecturer_id,name,code,semester,invite_code,status,created_at)
-                values (?,?,'Điện tử','NT118','HK2','SEARCHTEST','ACTIVE',now())
+                values (?,?,'Điện tử','NT918','HK2','SEARCHTEST','ACTIVE',now())
                 """, course, user);
         jdbc.update("""
                 insert into assignments(id,class_id,title,created_at,deadline)
@@ -62,10 +62,10 @@ class AdminSearchPostgresIT {
         assertThat(search.search("001234")).first().extracting(AdminSearchItem::id).isEqualTo(student);
         jdbc.update("""
                 insert into classes(id,lecturer_id,name,code,semester,invite_code,status,created_at)
-                values (gen_random_uuid(),?,'Lớp học kỳ cũ','NT118.1','HK1','SEARCHHK1','ARCHIVED',now())
+                values (gen_random_uuid(),?,'Lớp học kỳ cũ','NT918.1','HK1','SEARCHHK1','ARCHIVED',now())
                 """, user);
-        assertThat(search.search("NT118")).extracting(AdminSearchItem::subtitle)
-                .contains("NT118 · HK2", "NT118.1 · HK1");
+        assertThat(search.search("NT918")).extracting(AdminSearchItem::subtitle)
+                .contains("NT918 · HK2", "NT918.1 · HK1");
         assertThat(search.search("00118")).first().extracting(AdminSearchItem::id).isEqualTo(user);
         assertThat(search.search("DIEN@example.test")).first().extracting(AdminSearchItem::id).isEqualTo(user);
         assertThat(search.search("%_")).hasSize(2);
@@ -76,8 +76,8 @@ class AdminSearchPostgresIT {
                 insert into attendance_sessions(id,class_id,status,created_at)
                 select gen_random_uuid(),?,'CLOSED',now() - n * interval '1 hour' from generate_series(1,14) n
                 """, course);
-        var found = search.search("nt118");
-        assertThat(found).hasSize(12).isEqualTo(search.search("nt118"));
+        var found = search.search("nt918");
+        assertThat(found).hasSize(12).isEqualTo(search.search("nt918"));
         assertThat(found.getFirst().id()).isEqualTo(course);
         var sessions = found.stream().filter(item -> item.type() == AdminSearchItem.Type.SESSION)
                 .map(AdminSearchItem::id).toList();
