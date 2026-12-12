@@ -26,6 +26,11 @@ import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.repository.PendingRegistrationRepository;
 
 import java.security.SecureRandom;
+import java.time.Clock;
+import java.util.List;
+import java.util.Locale;
+import org.springframework.beans.factory.annotation.Autowired;
+import vn.edu.uit.edulens.dto.response.AcademicUnitResponse;
 import java.time.Duration;
 import java.time.Instant;
 
@@ -39,6 +44,18 @@ public class AuthService {
     private final EmailService emailService;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
+    private final AcademicCodeIssuer academicCodeIssuer;
+    private Clock clock = Clock.systemUTC();
+
+    @Autowired(required = false)
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    public List<AcademicUnitResponse> academicUnits(Role role) {
+        return academicCodeIssuer.list(role);
+    }
+
     private final SecureRandom secureRandom = new SecureRandom();
     @Value("${jwt.otp-hmac-secret:${OTP_HMAC_SECRET:UniClassDefaultHmacSecretKey2026Fixed}}")
     private String otpHmacSecret;
@@ -46,7 +63,7 @@ public class AuthService {
     @Transactional(readOnly = true)
     public AuthResponse login(LoginRequest request) {
         String identifier = request.getIdentifier().trim();
-        User user = userRepository.findByEmailOrPhone(identifier.toLowerCase(), identifier)
+        User user = userRepository.findByEmailOrPhone(identifier.toLowerCase(Locale.ROOT), identifier)
                 .orElseThrow(() -> new AppException(ErrorCode.INVALID_CREDENTIALS));
 
         if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
@@ -68,14 +85,14 @@ public class AuthService {
     @Transactional
     public String forgotPassword(ForgotPasswordRequest request) {
 
-        String email = request.getEmail().trim().toLowerCase();
+        String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
 
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() ->
                         new AppException(ErrorCode.USER_NOT_FOUND)
                 );
 
-        Instant now = Instant.now();
+        Instant now = clock.instant();
 
         // Giới hạn thời gian gửi lại OTP: tối thiểu 60 giây
         if (user.getOtpLastSentAt() != null &&
@@ -86,7 +103,7 @@ public class AuthService {
 
         // Tạo OTP ngẫu nhiên gồm 6 chữ số
         String otpCode = String.format(
-                "%06d",
+                Locale.ROOT, "%06d",
                 secureRandom.nextInt(1_000_000)
         );
 
@@ -118,14 +135,22 @@ public class AuthService {
 
         return "Mã OTP gồm 6 chữ số đã được gửi tới email của bạn";
     }
-    @Transactional(noRollbackFor = AppException.class)
+    // Only pre-issuance OTP failures need their attempt count or cleanup committed.
+    private static final class OtpStateChanged extends AppException {
+        private OtpStateChanged(ErrorCode errorCode) {
+            super(errorCode);
+        }
+    }
+
+    @Transactional(noRollbackFor = OtpStateChanged.class)
     public boolean verifyOtp(VerifyOtpRequest request) {
 
-        String email = request.getEmail().trim().toLowerCase();
+        String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
         String inputOtp = request.getOtpCode().trim();
 
         // LUỒNG 1: XÁC THỰC ĐĂNG KÝ
         if (request.getPurpose() == OtpPurpose.REGISTER) {
+            pendingRegistrationRepository.lockRegistrationEmail(email);
 
             PendingRegistration pending = pendingRegistrationRepository
                     .findByEmail(email)
@@ -140,15 +165,15 @@ public class AuthService {
             }
 
             // Kiểm tra hết hạn
-            if (!Instant.now().isBefore(pending.getOtpExpiresAt())) {
+            if (!clock.instant().isBefore(pending.getOtpExpiresAt())) {
                 pendingRegistrationRepository.delete(pending);
-                throw new AppException(ErrorCode.OTP_EXPIRED);
+                throw new OtpStateChanged(ErrorCode.OTP_EXPIRED);
             }
 
             // Giới hạn 5 lần nhập sai
             if (pending.getFailedAttempts() >= 5) {
                 pendingRegistrationRepository.delete(pending);
-                throw new AppException(ErrorCode.OTP_MAX_ATTEMPTS_EXCEEDED);
+                throw new OtpStateChanged(ErrorCode.OTP_MAX_ATTEMPTS_EXCEEDED);
             }
 
             // Kiểm tra OTP
@@ -164,26 +189,26 @@ public class AuthService {
 
                 if (pending.getFailedAttempts() >= 5) {
                     pendingRegistrationRepository.delete(pending);
-                    throw new AppException(
+                    throw new OtpStateChanged(
                             ErrorCode.OTP_MAX_ATTEMPTS_EXCEEDED
                     );
                 }
 
                 pendingRegistrationRepository.save(pending);
-                throw new AppException(ErrorCode.INVALID_OTP);
+                throw new OtpStateChanged(ErrorCode.INVALID_OTP);
             }
 
             // Kiểm tra lại email và số điện thoại trước khi tạo User
             if (userRepository.existsByEmail(email)) {
                 pendingRegistrationRepository.delete(pending);
-                throw new AppException(ErrorCode.USER_ALREADY_EXISTS);
+                throw new OtpStateChanged(ErrorCode.USER_ALREADY_EXISTS);
             }
 
             if (pending.getPhone() != null &&
                     !pending.getPhone().isBlank() &&
                     userRepository.existsByPhone(pending.getPhone())) {
                 pendingRegistrationRepository.delete(pending);
-                throw new AppException(ErrorCode.PHONE_ALREADY_EXISTS);
+                throw new OtpStateChanged(ErrorCode.PHONE_ALREADY_EXISTS);
             }
 
             // Chỉ tạo tài khoản sau khi OTP hợp lệ
@@ -196,6 +221,7 @@ public class AuthService {
                     .status(UserStatus.ACTIVE)
                     .build();
 
+            academicCodeIssuer.issue(user, pending.getAcademicUnitKey(), clock.instant());
             userRepository.save(user);
 
             // Xóa dữ liệu đăng ký tạm
@@ -228,7 +254,7 @@ public class AuthService {
     @Transactional(noRollbackFor = AppException.class)
     public String resetPassword(ResetPasswordRequest request) {
 
-        String email = request.getEmail().trim().toLowerCase();
+        String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
 
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() ->
@@ -281,7 +307,7 @@ public class AuthService {
         }
 
         // 3. Kiểm tra OTP đã hết hạn chưa
-        if (!Instant.now().isBefore(user.getOtpExpiresAt())) {
+        if (!clock.instant().isBefore(user.getOtpExpiresAt())) {
 
             // Xóa OTP hết hạn
             user.setOtpCode(null);
@@ -289,7 +315,7 @@ public class AuthService {
             user.setOtpPurpose(null);
             user.setOtpFailedAttempts(0);
 
-            throw new AppException(ErrorCode.OTP_EXPIRED);
+            throw new OtpStateChanged(ErrorCode.OTP_EXPIRED);
         }
 
         // 4. Kiểm tra số lần nhập sai đã đạt giới hạn chưa
@@ -301,7 +327,7 @@ public class AuthService {
             user.setOtpPurpose(null);
             user.setOtpFailedAttempts(0);
 
-            throw new AppException(ErrorCode.OTP_MAX_ATTEMPTS_EXCEEDED);
+            throw new OtpStateChanged(ErrorCode.OTP_MAX_ATTEMPTS_EXCEEDED);
         }
 
         // 5. So sánh OTP nhập vào với HMAC đã lưu trong database
@@ -323,10 +349,10 @@ public class AuthService {
                 user.setOtpPurpose(null);
                 user.setOtpFailedAttempts(0);
 
-                throw new AppException(ErrorCode.OTP_MAX_ATTEMPTS_EXCEEDED);
+                throw new OtpStateChanged(ErrorCode.OTP_MAX_ATTEMPTS_EXCEEDED);
             }
 
-            throw new AppException(ErrorCode.INVALID_OTP);
+            throw new OtpStateChanged(ErrorCode.INVALID_OTP);
         }
 
         // 6. OTP hợp lệ
@@ -347,7 +373,7 @@ public class AuthService {
 
             mac.init(secretKey);
 
-            String data = email.trim().toLowerCase()
+            String data = email.trim().toLowerCase(Locale.ROOT)
                     + "|" + purpose.name()
                     + "|" + otpCode.trim();
 
@@ -392,8 +418,9 @@ public class AuthService {
             throw new AppException(ErrorCode.INVALID_OTP_PURPOSE);
         }
 
-        String email = request.getEmail().trim().toLowerCase();
+        String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
 
+        pendingRegistrationRepository.lockRegistrationEmail(email);
         // Kiểm tra email đã đăng ký chưa
         if (userRepository.existsByEmail(email)) {
             throw new AppException(ErrorCode.USER_ALREADY_EXISTS);
@@ -427,6 +454,11 @@ public class AuthService {
             throw new AppException(ErrorCode.INVALID_OTP_PURPOSE);
         }
 
+        if (request.getAcademicUnitKey() == null || request.getAcademicUnitKey().isBlank()) {
+            throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng chọn ngành hoặc đơn vị và gửi lại yêu cầu đăng ký");
+        }
+        var unit = academicCodeIssuer.requireUnit(role, request.getAcademicUnitKey());
+
         // Lấy hoặc tạo dữ liệu đăng ký tạm
         PendingRegistration pending = pendingRegistrationRepository
                 .findByEmail(email)
@@ -444,29 +476,30 @@ public class AuthService {
                 passwordEncoder.encode(request.getPassword())
         );
         pending.setRole(role);
+        pending.setAcademicUnitKey(unit.key());
 
         // Nếu đã gửi OTP trong vòng 60s và mã vẫn còn hiệu lực, cập nhật thông tin và tái sử dụng OTP để tránh spam email
         if (pending.getLastSentAt() != null
-                && Instant.now().isBefore(pending.getLastSentAt().plusSeconds(60))
+                && clock.instant().isBefore(pending.getLastSentAt().plusSeconds(60))
                 && pending.getOtpHash() != null
                 && pending.getOtpExpiresAt() != null
-                && Instant.now().isBefore(pending.getOtpExpiresAt())) {
+                && clock.instant().isBefore(pending.getOtpExpiresAt())) {
             pendingRegistrationRepository.save(pending);
             return "Mã OTP đã được gửi trước đó vào email của bạn. Vui lòng kiểm tra hộp thư.";
         }
 
         // Tạo OTP 6 chữ số mới
         String otpCode = String.format(
-                "%06d",
+                Locale.ROOT, "%06d",
                 secureRandom.nextInt(1_000_000)
         );
 
         pending.setOtpHash(
                 hashOtp(email, OtpPurpose.REGISTER, otpCode)
         );
-        pending.setOtpExpiresAt(Instant.now().plus(Duration.ofMinutes(5)));
+        pending.setOtpExpiresAt(clock.instant().plus(Duration.ofMinutes(5)));
         pending.setFailedAttempts(0);
-        pending.setLastSentAt(Instant.now());
+        pending.setLastSentAt(clock.instant());
 
         pendingRegistrationRepository.save(pending);
 

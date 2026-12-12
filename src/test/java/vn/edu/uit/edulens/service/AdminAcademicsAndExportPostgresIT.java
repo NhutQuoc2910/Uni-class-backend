@@ -106,10 +106,10 @@ class AdminAcademicsAndExportPostgresIT {
 
     @Test
     void summaryMatchesOverviewAcrossAllAndSemesterAndFiltersByClassId() {
-        User lecturer = saveUser("GV Trần Lan", "gv.lan@uit.vn", null, "GV001", Role.ROLE_LECTURER);
-        User s1 = saveUser("Nguyễn Văn A", "sv.a@uit.vn", "00123456", null, Role.ROLE_STUDENT);
-        User s2 = saveUser("Lê Thị B", "sv.b@uit.vn", "24520002", null, Role.ROLE_STUDENT);
-        User dropped = saveUser("Phạm Văn C", "sv.c@uit.vn", "24520003", null, Role.ROLE_STUDENT);
+        User lecturer = saveUser("GV Trần Lan", "gv.lan@uit.vn", null, "GV9303001", Role.ROLE_LECTURER);
+        User s1 = saveUser("Nguyễn Văn A", "sv.a@uit.vn", "SV9306501", null, Role.ROLE_STUDENT);
+        User s2 = saveUser("Lê Thị B", "sv.b@uit.vn", "SV9306502", null, Role.ROLE_STUDENT);
+        User dropped = saveUser("Phạm Văn C", "sv.c@uit.vn", "SV9306503", null, Role.ROLE_STUDENT);
 
         CourseClass hk1Cls = saveClass("NT118", "Lập trình Mobile", "2026-2027 HK1", lecturer, ClassStatus.ACTIVE);
         CourseClass hk2Cls = saveClass("SE104", "Nhập môn CNPM", "2026-2027 HK2", lecturer, ClassStatus.ACTIVE);
@@ -182,7 +182,7 @@ class AdminAcademicsAndExportPostgresIT {
 
     @Test
     void exportHighAbsenceStudentsCrosses500BatchBoundaryWithDeterministicOrderAndNoDuplicates() {
-        User lecturer = saveUser("GV Điểm Danh", "gv.dd@uit.vn", null, "GV010", Role.ROLE_LECTURER);
+        User lecturer = saveUser("GV Điểm Danh", "gv.dd@uit.vn", null, "GV9303010", Role.ROLE_LECTURER);
         CourseClass cls = saveClass("IT001", "Nhập môn lập trình", "2026-2027 HK1", lecturer, ClassStatus.ACTIVE);
 
         Instant joinedAt = Instant.parse("2026-09-01T00:00:00Z");
@@ -197,11 +197,13 @@ class AdminAcademicsAndExportPostgresIT {
         transactions.executeWithoutResult(status -> {
             List<User> batchUsers = new ArrayList<>(501);
             for (int i = 0; i < 501; i++) {
-                String padded = String.format("%08d", i + 1);
+                String padded = String.format(java.util.Locale.ROOT, "%03d", i);
                 batchUsers.add(User.builder()
                         .fullName("Nguyễn Trùng Tên")
                         .email("sv" + padded + "@uit.vn")
-                        .studentId(padded)
+                        .studentId("SV9306" + padded)
+                        .academicUnitKey("major-information-systems")
+                        .academicIssueYear(2093)
                         .passwordHash("hash")
                         .role(Role.ROLE_STUDENT)
                         .status(UserStatus.ACTIVE)
@@ -239,16 +241,16 @@ class AdminAcademicsAndExportPostgresIT {
             pageItems.stream().map(AdminStudentAbsenceAlertItem::email).forEach(tableEmails::add);
         }
         assertThat(csvEmails).containsExactlyElementsOf(tableEmails);
-        assertThat(parseCsvLines(csv.bytes()).get(1)[1]).matches("\\d{8}");
+        assertThat(parseCsvLines(csv.bytes()).get(1)[1]).matches("SV9306[0-9]{3}");
     }
 
     @Test
     void exportUsersUsesRepeatableReadSnapshotAcrossTwoTransactionsAndEnforcesRowCapBoundary() throws Exception {
         saveUser("Admin Hệ Thống", "admin@uit.vn", null, null, Role.ROLE_ADMIN);
-        User sv1 = saveUser("SV 01", "sv1@uit.vn", "00000001", null, Role.ROLE_STUDENT);
-        saveUser("SV 02", "sv2@uit.vn", "00000002", null, Role.ROLE_STUDENT);
-        User sv3 = saveUser("SV 03", "sv3@uit.vn", "00000003", null, Role.ROLE_STUDENT);
-        saveUser("SV 04", "sv4@uit.vn", "00000004", null, Role.ROLE_STUDENT);
+        User sv1 = saveUser("SV 01", "sv1@uit.vn", "SV9306001", null, Role.ROLE_STUDENT);
+        saveUser("SV 02", "sv2@uit.vn", "SV9306002", null, Role.ROLE_STUDENT);
+        User sv3 = saveUser("SV 03", "sv3@uit.vn", "SV9306003", null, Role.ROLE_STUDENT);
+        saveUser("SV 04", "sv4@uit.vn", "SV9306004", null, Role.ROLE_STUDENT);
 
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
@@ -262,7 +264,9 @@ class AdminAcademicsAndExportPostgresIT {
                             users.saveAndFlush(User.builder()
                                     .fullName("SV 05 MỚI THÊM")
                                     .email("sv5@uit.vn")
-                                    .studentId("00000005")
+                                    .studentId("SV9306005")
+                                    .academicUnitKey("major-information-systems")
+                                    .academicIssueYear(2093)
                                     .passwordHash("hash")
                                     .role(Role.ROLE_STUDENT)
                                     .status(UserStatus.ACTIVE)
@@ -282,7 +286,7 @@ class AdminAcademicsAndExportPostgresIT {
             assertThat(csvText).doesNotContain("SV 03 ĐÃ ĐỔI SAU KHI XUẤT");
             assertThat(csvText).doesNotContain("SV 05 MỚI THÊM");
             assertThat(csvText).doesNotContain("Admin Hệ Thống");
-            assertThat(csvText).contains("00000001");
+            assertThat(csvText).contains("SV9306001");
         } finally {
             pool.shutdownNow();
         }
@@ -299,8 +303,8 @@ class AdminAcademicsAndExportPostgresIT {
 
     @Test
     void remainingExportsMatchUiOrderingAndNeutralizeFormulas() {
-        User lecturer = saveUser("GV Võ Minh", "gv.minh@uit.vn", null, "GV099", Role.ROLE_LECTURER);
-        User st = saveUser("Trần Quốc", "st@uit.vn", "24520999", null, Role.ROLE_STUDENT);
+        User lecturer = saveUser("GV Võ Minh", "gv.minh@uit.vn", null, "GV9303099", Role.ROLE_LECTURER);
+        User st = saveUser("Trần Quốc", "st@uit.vn", "SV9306999", null, Role.ROLE_STUDENT);
         CourseClass cls = saveClass("CS101", "Hệ điều hành", "2026-2027 HK1", lecturer, ClassStatus.ACTIVE);
         saveMember(cls, st, Instant.parse("2026-09-01T00:00:00Z"));
 
@@ -343,7 +347,7 @@ class AdminAcademicsAndExportPostgresIT {
 
     @Test
     void materialCategoryNormalizationIsConsistentAcrossSummaryTableAndCsv() {
-        User lecturer = saveUser("GV Bình", "gv.binh@uit.vn", null, "GV055", Role.ROLE_LECTURER);
+        User lecturer = saveUser("GV Bình", "gv.binh@uit.vn", null, "GV9303055", Role.ROLE_LECTURER);
         CourseClass cls = saveClass("IT009", "Mạng máy tính", "2026-2027 HK1", lecturer, ClassStatus.ACTIVE);
 
         saveMaterial(cls, "Tệp chuẩn", "/api/v1/storage/files/materials/net.pdf", " pdf ");
@@ -389,9 +393,14 @@ class AdminAcademicsAndExportPostgresIT {
     }
 
     private User saveUser(String name, String email, String studentId, String lecturerId, Role role) {
-        return users.saveAndFlush(User.builder()
+        var fixture = User.builder()
                 .fullName(name).email(email).studentId(studentId).lecturerId(lecturerId)
-                .passwordHash("hash").role(role).status(UserStatus.ACTIVE).build());
+                .passwordHash("hash").role(role).status(UserStatus.ACTIVE);
+        if (role != Role.ROLE_ADMIN) {
+            fixture.academicIssueYear(2093)
+                    .academicUnitKey(role == Role.ROLE_STUDENT ? "major-information-systems" : "faculty-information-systems");
+        }
+        return users.saveAndFlush(fixture.build());
     }
 
     private CourseClass saveClass(String code, String name, String semester, User lecturer, ClassStatus status) {

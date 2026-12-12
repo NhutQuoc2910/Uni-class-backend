@@ -139,6 +139,15 @@ class AuthServiceTest {
         assertEquals(ErrorCode.ACCOUNT_LOCKED, ex.getErrorCode());
     }
 
+    @Test
+    void registrationNeedsAcademicUnitBeforeSendingMail() {
+        var request = SendOtpRequest.builder().email("new@example.test").purpose(OtpPurpose.REGISTER)
+                .fullName("Nguyễn An").password("abcdef").role(Role.ROLE_STUDENT).build();
+        AppException error = assertThrows(AppException.class, () -> authService.sendOtp(request));
+        assertEquals(ErrorCode.INVALID_INPUT, error.getErrorCode());
+        verifyNoInteractions(emailService);
+    }
+
     private String computeHmac(String email, OtpPurpose purpose, String otp) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec("UniClassDefaultHmacSecretKey2026Fixed".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));

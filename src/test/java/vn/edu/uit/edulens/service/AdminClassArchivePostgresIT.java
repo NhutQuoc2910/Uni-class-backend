@@ -90,6 +90,7 @@ class AdminClassArchivePostgresIT {
     @Autowired private AttendanceRecordRepository records;
     @Autowired private ClassMemberRepository members;
     @Autowired private UserRepository users;
+    @Autowired private AcademicCodeIssuer academicCodes;
     @Autowired private AssignmentRepository assignments;
     @Autowired private SubmissionRepository submissions;
 
@@ -233,7 +234,7 @@ class AdminClassArchivePostgresIT {
 
         var detail = queries.getClassDetail(course.getId());
         assertThat(detail.memberCount()).isEqualTo(2);
-        assertThat(detail.members()).allSatisfy(member -> assertThat(member.studentCode()).isNull());
+        assertThat(detail.members()).allSatisfy(member -> assertThat(member.studentCode()).matches("SV9106[0-9]{3}"));
         assertThat(detail.attendance().closedSessionCount()).isEqualTo(1);
         assertThat(detail.attendance().presentCount()).isEqualTo(1);
         assertThat(detail.openSessionCount()).isEqualTo(1);
@@ -288,8 +289,15 @@ class AdminClassArchivePostgresIT {
     }
 
     private User newUser(Role role) {
-        return users.save(User.builder().fullName("Tài khoản thử").email(UUID.randomUUID() + "@example.test")
-                .passwordHash("disposable-test-fixture").role(role).build());
+        User fixture = User.builder().fullName("Tài khoản thử").email(UUID.randomUUID() + "@example.test")
+                .passwordHash("disposable-test-fixture").role(role).build();
+        return transactions.execute(status -> {
+            if (role != Role.ROLE_ADMIN) {
+                String unit = role == Role.ROLE_STUDENT ? "major-information-systems" : "faculty-information-systems";
+                academicCodes.issue(fixture, unit, Instant.parse("2091-01-01T00:00:00Z"));
+            }
+            return users.save(fixture);
+        });
     }
 
     private AttendanceSession newSession(CourseClass course, Instant opened, SessionStatus status) {

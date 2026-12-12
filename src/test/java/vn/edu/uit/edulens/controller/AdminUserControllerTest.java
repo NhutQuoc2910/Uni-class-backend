@@ -24,6 +24,7 @@ import vn.edu.uit.edulens.security.CustomUserDetailsService;
 import vn.edu.uit.edulens.security.JwtAuthenticationFilter;
 import vn.edu.uit.edulens.security.JwtTokenProvider;
 import vn.edu.uit.edulens.service.AdminUserService;
+import vn.edu.uit.edulens.service.AcademicCodeIssuer;
 import vn.edu.uit.edulens.service.AuthService;
 import vn.edu.uit.edulens.service.EmailService;
 import vn.edu.uit.edulens.service.UserService;
@@ -56,6 +57,7 @@ class AdminUserControllerTest {
     @MockBean private CourseClassRepository courseClasses;
     @MockBean private PendingRegistrationRepository registrations;
     @MockBean private EmailService email;
+    @MockBean private AcademicCodeIssuer academicCodes;
     @MockBean private vn.edu.uit.edulens.service.FileAccessService fileAccess;
 
     private User admin;

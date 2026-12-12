@@ -1,5 +1,6 @@
 package vn.edu.uit.edulens.dto.request;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.*;
 
 @Getter
@@ -7,15 +8,13 @@ import lombok.*;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
+@JsonIgnoreProperties({"studentId", "lecturerId", "cohort"})
 public class UpdateProfileRequest {
     private String fullName;
     private String phone;
     private String avatarUrl;
     private String fcmToken;
-    private String studentId;
-    private String lecturerId;
     private String faculty;
-    private String cohort;
     private String educationProgram;
     private String academicDegree;
     private String academicRank;

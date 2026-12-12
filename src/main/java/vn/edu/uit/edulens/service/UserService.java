@@ -9,6 +9,7 @@ import vn.edu.uit.edulens.dto.request.ChangePasswordRequest;
 import vn.edu.uit.edulens.dto.request.UpdateProfileRequest;
 import vn.edu.uit.edulens.dto.response.UserResponse;
 import vn.edu.uit.edulens.entity.User;
+import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.UserRepository;
@@ -57,20 +58,8 @@ public class UserService {
             user.setFcmToken(request.getFcmToken());
         }
 
-        if (request.getStudentId() != null) {
-            user.setStudentId(request.getStudentId().trim());
-        }
-
-        if (request.getLecturerId() != null) {
-            user.setLecturerId(request.getLecturerId().trim());
-        }
-
-        if (request.getFaculty() != null) {
+        if (request.getFaculty() != null && user.getRole() == Role.ROLE_LECTURER) {
             user.setFaculty(request.getFaculty().trim());
-        }
-
-        if (request.getCohort() != null) {
-            user.setCohort(request.getCohort().trim());
         }
 
         if (request.getEducationProgram() != null) {

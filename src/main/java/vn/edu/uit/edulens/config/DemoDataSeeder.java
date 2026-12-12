@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.entity.*;
 import vn.edu.uit.edulens.entity.enums.*;
 import vn.edu.uit.edulens.repository.*;
+import vn.edu.uit.edulens.service.AcademicCodeIssuer;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -28,6 +29,7 @@ public class DemoDataSeeder {
     private final MaterialRepository materialRepository;
     private final AttendanceSessionRepository attendanceSessionRepository;
     private final AttendanceRecordRepository attendanceRecordRepository;
+    private final AcademicCodeIssuer academicCodeIssuer;
     private final PasswordEncoder passwordEncoder;
 
     @Value("${app.demo.seed-enabled:false}")
@@ -44,6 +46,12 @@ public class DemoDataSeeder {
     }
 
     private static final String DEMO_PDF_URL = "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf";
+
+    private User saveAcademicUser(User user) {
+        String unitKey = user.getRole() == Role.ROLE_STUDENT ? "major-information-systems" : "faculty-information-systems";
+        academicCodeIssuer.issue(user, unitKey, Instant.now());
+        return userRepository.save(user);
+    }
 
     @Transactional
     public void seed() {
@@ -64,7 +72,7 @@ public class DemoDataSeeder {
         String encodedPassword = passwordEncoder.encode(demoAccountPassword.isBlank() ? "Demo@123" : demoAccountPassword);
 
         // 1. Users
-        User lecturer = userRepository.save(User.builder()
+        User lecturer = saveAcademicUser(User.builder()
                 .email("lecturer@uit.edu.vn")
                 .fullName("ThS. Trần Minh Khoa")
                 .phone("0901000001")
@@ -73,7 +81,7 @@ public class DemoDataSeeder {
                 .status(UserStatus.ACTIVE)
                 .build());
 
-        User student1 = userRepository.save(User.builder()
+        User student1 = saveAcademicUser(User.builder()
                 .email("student1@uit.edu.vn")
                 .fullName("Nguyễn Văn An")
                 .phone("0901000011")
@@ -82,7 +90,7 @@ public class DemoDataSeeder {
                 .status(UserStatus.ACTIVE)
                 .build());
 
-        User student2 = userRepository.save(User.builder()
+        User student2 = saveAcademicUser(User.builder()
                 .email("student2@uit.edu.vn")
                 .fullName("Trần Thị Bình")
                 .phone("0901000012")
@@ -91,7 +99,7 @@ public class DemoDataSeeder {
                 .status(UserStatus.ACTIVE)
                 .build());
 
-        User student3 = userRepository.save(User.builder()
+        User student3 = saveAcademicUser(User.builder()
                 .email("student3@uit.edu.vn")
                 .fullName("Lê Hoàng Cường")
                 .phone("0901000013")
@@ -168,7 +176,6 @@ public class DemoDataSeeder {
                 Instant sessionTime = now.minus(Duration.ofDays((6 - i) * 7L));
                 AttendanceSession session = attendanceSessionRepository.save(AttendanceSession.builder()
                         .courseClass(cc)
-                        .wifiBssid("00:11:22:33:44:55")
                         .latitude(10.8700)
                         .longitude(106.8031)
                         .radiusMeters(50.0)

@@ -15,7 +15,12 @@ import vn.edu.uit.edulens.dto.response.ApiResponse;
 import vn.edu.uit.edulens.dto.response.AuthResponse;
 import vn.edu.uit.edulens.service.AuthService;
 
+import java.util.List;
 import java.util.Map;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import vn.edu.uit.edulens.dto.response.AcademicUnitResponse;
+import vn.edu.uit.edulens.entity.enums.Role;
 
 @Tag(name = "1. Authentication", description = "Các API xác thực và tài khoản (Public)")
 @SecurityRequirements
@@ -25,6 +30,11 @@ import java.util.Map;
 public class AuthController {
 
     private final AuthService authService;
+    @GetMapping("/academic-units")
+    public ApiResponse<List<AcademicUnitResponse>> academicUnits(@RequestParam Role role) {
+        return ApiResponse.success(authService.academicUnits(role));
+    }
+
     @Operation(summary = "Gửi OTP xác thực đăng ký")
     @SecurityRequirements
     @PostMapping("/send-otp")

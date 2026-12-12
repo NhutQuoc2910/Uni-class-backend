@@ -48,11 +48,20 @@ public class User {
     @Column(name = "avatar_url")
     private String avatarUrl;
 
-    @Column(name = "student_id", length = 30)
+    @Column(name = "student_id", length = 30, updatable = false)
     private String studentId;
 
-    @Column(name = "lecturer_id", length = 30)
+    @Column(name = "lecturer_id", length = 30, updatable = false)
     private String lecturerId;
+
+    @Column(name = "academic_unit_key", length = 80, updatable = false)
+    private String academicUnitKey;
+
+    @org.hibernate.annotations.Formula("(SELECT au.name FROM academic_units au WHERE au.unit_key = academic_unit_key)")
+    private String academicUnitName;
+
+    @Column(name = "academic_issue_year", updatable = false)
+    private Integer academicIssueYear;
 
     @Column(name = "faculty", length = 100)
     private String faculty;

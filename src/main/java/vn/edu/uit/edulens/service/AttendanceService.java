@@ -365,7 +365,8 @@ public class AttendanceService {
                         .map(ClassMember::getStudent);
         List<LiveAttendanceSessionResponse.AttendeeItem> attendees = roster
                 .map(student -> attendee(student, byStudent.get(student.getId()), open))
-                .sorted(Comparator.comparing(LiveAttendanceSessionResponse.AttendeeItem::getStudentCode)
+                .sorted(Comparator.comparing(LiveAttendanceSessionResponse.AttendeeItem::getStudentCode,
+                                Comparator.nullsLast(Comparator.naturalOrder()))
                         .thenComparing(LiveAttendanceSessionResponse.AttendeeItem::getStudentId))
                 .toList();
         int present = (int) attendees.stream().filter(item -> "PRESENT".equals(item.getStatus())).count();
@@ -382,10 +383,9 @@ public class AttendanceService {
 
     private LiveAttendanceSessionResponse.AttendeeItem attendee(User student, AttendanceRecord record, boolean open) {
         String status = record == null ? (open ? "PENDING" : "ABSENT") : record.getStatus().name();
-        String code = student.getStudentId();
         return LiveAttendanceSessionResponse.AttendeeItem.builder()
                 .studentId(student.getId()).studentName(student.getFullName())
-                .studentCode(code == null || code.isBlank() ? ClassService.extractStudentCode(student) : code)
+                .studentCode(student.getStudentId())
                 .avatarInitial(ClassService.extractLecturerInitial(student.getFullName()))
                 .source(record == null ? null : record.getSource())
                 .status(status).scannedAt("PRESENT".equals(status) ? record.getScannedAt().toString() : null)

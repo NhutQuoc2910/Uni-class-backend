@@ -78,6 +78,7 @@ class AdminAttendancePostgresIT {
     @Autowired private AttendanceRecordRepository records;
     @Autowired private ClassMemberRepository members;
     @Autowired private UserRepository users;
+    @Autowired private AcademicCodeIssuer academicCodes;
 
     @MockBean private SimpMessagingTemplate messagingTemplate;
     @MockBean private AttendanceExpiryJob expiryJob;
@@ -420,12 +421,19 @@ class AdminAttendancePostgresIT {
     }
 
     private User newUser(Role role) {
-        return users.save(User.builder()
+        User fixture = User.builder()
                 .fullName("Người dùng " + UUID.randomUUID().toString().substring(0, 6))
                 .email(UUID.randomUUID() + "@uniclass.app")
                 .passwordHash("disposable-test-fixture")
                 .role(role)
-                .build());
+                .build();
+        return transactions.execute(status -> {
+            if (role != Role.ROLE_ADMIN) {
+                String unit = role == Role.ROLE_STUDENT ? "major-information-systems" : "faculty-information-systems";
+                academicCodes.issue(fixture, unit, Instant.parse("2091-01-01T00:00:00Z"));
+            }
+            return users.save(fixture);
+        });
     }
 
     private AttendanceSession openSession(CourseClass course, String bssid, double lat, double lon, double radius) {

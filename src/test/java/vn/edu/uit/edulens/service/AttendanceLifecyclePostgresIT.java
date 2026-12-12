@@ -48,6 +48,7 @@ class AttendanceLifecyclePostgresIT {
     @Autowired AttendanceRecordRepository records;
     @Autowired CourseClassRepository courses;
     @Autowired UserRepository users;
+    @Autowired private AcademicCodeIssuer academicCodes;
     @Autowired ClassMemberRepository members;
     @Autowired TransactionTemplate transactions;
     @MockBean AttendanceExpiryJob scheduler;
@@ -152,7 +153,14 @@ class AttendanceLifecyclePostgresIT {
     }
 
     private User user(Role role) {
-        return users.save(User.builder().fullName("Sinh viên").email(UUID.randomUUID() + "@example.edu")
-                .role(role).passwordHash("disposable-fixture").build());
+        User fixture = User.builder().fullName("Sinh viên").email(UUID.randomUUID() + "@example.edu")
+                .role(role).passwordHash("disposable-fixture").build();
+        return transactions.execute(status -> {
+            if (role != Role.ROLE_ADMIN) {
+                String unit = role == Role.ROLE_STUDENT ? "major-information-systems" : "faculty-information-systems";
+                academicCodes.issue(fixture, unit, Instant.parse("2091-01-01T00:00:00Z"));
+            }
+            return users.save(fixture);
+        });
     }
 }

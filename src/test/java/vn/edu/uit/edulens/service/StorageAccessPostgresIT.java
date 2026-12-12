@@ -63,6 +63,7 @@ class StorageAccessPostgresIT {
     @Autowired private MockMvc mvc;
     @Autowired private ObjectMapper mapper;
     @Autowired private UserRepository users;
+    @Autowired private AcademicCodeIssuer academicCodes;
     @Autowired private CourseClassRepository classes;
     @Autowired private ClassMemberRepository members;
     @Autowired private AssignmentRepository assignments;
@@ -245,8 +246,15 @@ class StorageAccessPostgresIT {
     }
 
     private User createUser(Role role) {
-        return users.save(User.builder().email(UUID.randomUUID() + "@example.test")
-                .passwordHash("integration-only").fullName(role.name()).role(role).build());
+        User fixture = User.builder().email(UUID.randomUUID() + "@example.test")
+                .passwordHash("integration-only").fullName(role.name()).role(role).build();
+        return transactions.execute(status -> {
+            if (role != Role.ROLE_ADMIN) {
+                String unit = role == Role.ROLE_STUDENT ? "major-information-systems" : "faculty-information-systems";
+                academicCodes.issue(fixture, unit, Instant.parse("2091-01-01T00:00:00Z"));
+            }
+            return users.save(fixture);
+        });
     }
 
     private String upload(User actor, String folder, MockMultipartFile file) throws Exception {

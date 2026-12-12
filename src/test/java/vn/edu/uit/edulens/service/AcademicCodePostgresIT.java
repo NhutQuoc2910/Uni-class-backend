@@ -1,0 +1,244 @@
+package vn.edu.uit.edulens.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
+import vn.edu.uit.edulens.dto.request.SendOtpRequest;
+import vn.edu.uit.edulens.dto.request.VerifyOtpRequest;
+import vn.edu.uit.edulens.entity.User;
+import vn.edu.uit.edulens.entity.enums.Role;
+import vn.edu.uit.edulens.entity.enums.OtpPurpose;
+import vn.edu.uit.edulens.exception.AppException;
+import vn.edu.uit.edulens.exception.ErrorCode;
+import vn.edu.uit.edulens.repository.UserRepository;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=validate", "app.demo.seed-enabled=false",
+        "firebase.config-path=disabled-for-admin-postgres-tests.json"})
+@AutoConfigureMockMvc
+class AcademicCodePostgresIT {
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        AdminAcademicsAndExportPostgresIT.useDisposableDatabase(registry);
+    }
+
+    private static final String STUDENT = "ROLE_STUDENT";
+    private static final String LECTURER = "ROLE_LECTURER";
+    private static final String MAJOR = "major-information-systems";
+    private static final String FACULTY = "faculty-information-systems";
+    private static final String FIRST = "academic-1@example.test";
+    private static final String SECOND = "academic-2@example.test";
+    private Instant beforeMidnight;
+    private int issueYear;
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired TransactionTemplate tx;
+    @Autowired AuthService auth;
+    @Autowired ObjectMapper mapper;
+    @Autowired UserRepository users;
+    @MockBean EmailService email;
+    @MockBean Clock clock;
+    @MockBean SimpMessagingTemplate messaging;
+    final Map<String, String> inbox = new ConcurrentHashMap<>();
+
+    @BeforeEach
+    void reset() {
+        jdbc.update("DELETE FROM pending_registrations WHERE email IN (?,?)", FIRST, SECOND);
+        jdbc.update("DELETE FROM users WHERE email IN (?,?)", FIRST, SECOND);
+        // Counters survive account removal. Reserve unused years for each test and each rerun.
+        issueYear = jdbc.queryForObject("SELECT coalesce(max(issue_year), 2025) + 1 FROM academic_code_counters", Integer.class);
+        beforeMidnight = LocalDateTime.of(issueYear, 12, 31, 23, 59).atZone(ScheduleService.SCHOOL_ZONE).toInstant();
+        when(clock.instant()).thenReturn(beforeMidnight);
+        doAnswer(call -> {
+            inbox.put(call.getArgument(0), call.getArgument(1));
+            return null;
+        }).when(email).sendOtpEmail(anyString(), anyString(), eq(OtpPurpose.REGISTER));
+    }
+
+    @Test
+    void publicCatalogIncludesApprovedFacultyAndVietnameseOrder() throws Exception {
+        mvc.perform(get("/api/v1/auth/academic-units").param("role", STUDENT))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(23))
+                .andExpect(jsonPath("$.data[0].name").value("An toàn thông tin"))
+                .andExpect(jsonPath("$.data[2].facultyName").value("Công nghệ thông tin"))
+                .andExpect(jsonPath("$.data[5].code").value("06"))
+                .andExpect(jsonPath("$.data[5].key").value(MAJOR))
+                .andExpect(jsonPath("$.data[19].name").value("Toán tin"))
+                .andExpect(jsonPath("$.data[19].facultyName").value("Khoa học và Kỹ thuật thông tin"));
+        mvc.perform(get("/api/v1/auth/academic-units").param("role", LECTURER))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(7))
+                .andExpect(jsonPath("$.data[0].name").value("Bộ môn Toán - Lý"))
+                .andExpect(jsonPath("$.data[2].key").value(FACULTY));
+        mvc.perform(get("/api/v1/auth/academic-units").param("role", "ROLE_ADMIN"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void concurrentVerificationOfOneOtpConsumesOneOrdinal() throws Exception {
+        send(FIRST, STUDENT, MAJOR);
+        assertThat(concurrent(() -> verifyResult(FIRST), () -> verifyResult(FIRST)))
+                .containsExactlyInAnyOrder("ok", "REGISTRATION_DATA_NOT_FOUND");
+        assertThat(users.findByEmail(FIRST).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06000"));
+    }
+
+    @Test
+    void twoSuccessfulRegistrationsSerializeInTheSameGroup() throws Exception {
+        send(FIRST, STUDENT, MAJOR);
+        send(SECOND, STUDENT, MAJOR);
+        assertThat(concurrent(() -> verifyResult(FIRST), () -> verifyResult(SECOND))).containsExactly("ok", "ok");
+        assertThat(List.of(users.findByEmail(FIRST).orElseThrow().getStudentId(),
+                users.findByEmail(SECOND).orElseThrow().getStudentId())).containsExactlyInAnyOrder(code("SV", issueYear, "06000"), code("SV", issueYear, "06001"));
+    }
+
+    @Test
+    void replacingSelectionUsesNewRoleAndYearWhenVerificationSucceeds() {
+        send(FIRST, STUDENT, MAJOR);
+        send(FIRST, LECTURER, FACULTY);
+        verify(email, times(1)).sendOtpEmail(anyString(), anyString(), any());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM academic_code_counters WHERE issue_year=?", Integer.class, issueYear)).isZero();
+        when(clock.instant()).thenReturn(beforeMidnight.plusSeconds(120));
+        assertThat(verifyResult(FIRST)).isEqualTo("ok");
+        var user = users.findByEmail(FIRST).orElseThrow();
+        assertThat(user.getLecturerId()).isEqualTo(code("GV", issueYear + 1, "03000"));
+        assertThat(user.getStudentId()).isNull();
+        assertThat(user.getFaculty()).isEqualTo("Hệ thống thông tin");
+    }
+
+    @Test
+    void wrongAndExpiredOtpPersistFailureWithoutIssuingCode() {
+        send(FIRST, STUDENT, MAJOR);
+        assertThatThrownBy(() -> verifyOtp(FIRST, "wrong")).isInstanceOf(AppException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_OTP);
+        assertThat(jdbc.queryForObject("SELECT failed_attempts FROM pending_registrations WHERE email=?", Integer.class, FIRST)).isOne();
+        when(clock.instant()).thenReturn(beforeMidnight.plusSeconds(301));
+        assertThat(verifyResult(FIRST)).isEqualTo("OTP_EXPIRED");
+        assertThat(verifyResult(FIRST)).isEqualTo("REGISTRATION_DATA_NOT_FOUND");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM academic_code_counters WHERE issue_year=?", Integer.class, issueYear)).isZero();
+    }
+
+    @Test
+    void fullGroupRejectsNextRegistrationButSeparateGroupStartsAtZero() {
+        jdbc.update("INSERT INTO academic_code_counters(role,issue_year,unit_key,last_ordinal) VALUES (?,?,?,998)", STUDENT, issueYear, MAJOR);
+        send(FIRST, STUDENT, MAJOR);
+        assertThat(verifyResult(FIRST)).isEqualTo("ok");
+        assertThat(users.findByEmail(FIRST).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06999"));
+        send(SECOND, STUDENT, MAJOR);
+        assertThat(verifyResult(SECOND)).isEqualTo("ACADEMIC_CODE_EXHAUSTED");
+        assertThat(users.findByEmail(SECOND)).isEmpty();
+        send(SECOND, LECTURER, FACULTY);
+        assertThat(verifyResult(SECOND)).isEqualTo("ok");
+        assertThat(users.findByEmail(SECOND).orElseThrow().getLecturerId()).isEqualTo(code("GV", issueYear, "03000"));
+    }
+
+    @Test
+    void rollbackAfterVerificationPreservesPendingAndReturnsOrdinal() {
+        send(FIRST, STUDENT, MAJOR);
+        tx.executeWithoutResult(s -> {
+            assertThat(verifyResult(FIRST)).isEqualTo("ok");
+            s.setRollbackOnly();
+        });
+        assertThat(users.findByEmail(FIRST)).isEmpty();
+        assertThat(verifyResult(FIRST)).isEqualTo("ok");
+        assertThat(users.findByEmail(FIRST).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06000"));
+    }
+
+    @Test
+    void legacyPendingAndRoleMismatchRequireAValidNewSelection() {
+        assertThatThrownBy(() -> send(FIRST, STUDENT, FACULTY))
+                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+        verifyNoInteractions(email);
+        send(FIRST, STUDENT, MAJOR);
+        jdbc.update("UPDATE pending_registrations SET academic_unit_key=NULL WHERE email=?", FIRST);
+        assertThat(verifyResult(FIRST)).isEqualTo("INVALID_INPUT");
+        send(FIRST, STUDENT, MAJOR);
+        assertThat(verifyResult(FIRST)).isEqualTo("ok");
+        var user = users.findByEmail(FIRST).orElseThrow();
+        assertThat(user.getAcademicUnitName()).isEqualTo("Hệ thống thông tin");
+        assertThat(user.getAcademicIssueYear()).isEqualTo(issueYear);
+        assertThat(user.getStudentId()).isEqualTo(code("SV", issueYear, "06000"));
+    }
+
+    @Test
+    void failingUserInsertRollsBackCounterAndLeavesOtpUsable() {
+        // Occupy the next identifier with a direct fixture to exercise a failure at commit time.
+        users.saveAndFlush(User.builder().email(SECOND).passwordHash("hash").fullName("Fixture")
+                .role(Role.ROLE_STUDENT).academicIssueYear(issueYear).academicUnitKey(MAJOR)
+                .studentId(code("SV", issueYear, "06000")).build());
+        send(FIRST, STUDENT, MAJOR);
+        assertThatThrownBy(() -> verifyResult(FIRST)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(users.findByEmail(FIRST)).isEmpty();
+        jdbc.update("DELETE FROM users WHERE email=?", SECOND);
+        assertThat(verifyResult(FIRST)).isEqualTo("ok");
+        assertThat(users.findByEmail(FIRST).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06000"));
+    }
+
+    @Test
+    void deletingIssuedAccountDoesNotRecycleItsNumber() {
+        send(FIRST, STUDENT, MAJOR);
+        assertThat(verifyResult(FIRST)).isEqualTo("ok");
+        jdbc.update("DELETE FROM users WHERE email=?", FIRST);
+        send(SECOND, STUDENT, MAJOR);
+        assertThat(verifyResult(SECOND)).isEqualTo("ok");
+        assertThat(users.findByEmail(SECOND).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06001"));
+    }
+
+    private static String code(String prefix, int year, String suffix) {
+        return String.format(Locale.ROOT, "%s%02d%s", prefix, year % 100, suffix);
+    }
+
+    private void send(String address, String role, String unit) {
+        auth.sendOtp(mapper.convertValue(Map.of("email", address, "purpose", "REGISTER",
+                "fullName", "Nguyễn An", "password", "test-password", "role", role,
+                "academicUnitKey", unit), SendOtpRequest.class));
+    }
+
+    private void verifyOtp(String address, String otp) {
+        auth.verifyOtp(VerifyOtpRequest.builder().email(address).otpCode(otp).purpose(OtpPurpose.REGISTER).build());
+    }
+
+    private String verifyResult(String address) {
+        try {
+            verifyOtp(address, inbox.get(address));
+            return "ok";
+        } catch (AppException ex) {
+            return ex.getErrorCode().name();
+        }
+    }
+
+    private static List<String> concurrent(Callable<String> first, Callable<String> second) throws Exception {
+        var start = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var left = pool.submit(() -> { start.await(10, TimeUnit.SECONDS); return first.call(); });
+            var right = pool.submit(() -> { start.await(10, TimeUnit.SECONDS); return second.call(); });
+            return List.of(left.get(15, TimeUnit.SECONDS), right.get(15, TimeUnit.SECONDS));
+        }
+    }
+}

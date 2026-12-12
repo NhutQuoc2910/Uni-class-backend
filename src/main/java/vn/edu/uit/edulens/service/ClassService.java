@@ -264,7 +264,7 @@ public class ClassService {
                     .studentId(student.getId())
                     .fullName(student.getFullName())
                     .email(student.getEmail())
-                    .studentCode(extractStudentCode(student))
+                    .studentCode(student.getStudentId())
                     .avatarInitial(extractLecturerInitial(student.getFullName()))
                     .attendanceRate(attendanceRate)
                     .absentSessions(absentSessions)
@@ -918,21 +918,6 @@ public class ClassService {
         return UUID.randomUUID().toString().substring(0, 3).toUpperCase()
                 + "-"
                 + UUID.randomUUID().toString().substring(4, 7).toUpperCase();
-    }
-
-    static String extractStudentCode(User student) {
-        if (student != null && student.getEmail() != null && !student.getEmail().isBlank()) {
-            String email = student.getEmail().trim();
-            int atIdx = email.indexOf('@');
-            String prefix = atIdx > 0 ? email.substring(0, atIdx) : email;
-            if (!prefix.isBlank()) {
-                return prefix.toUpperCase();
-            }
-        }
-        if (student != null && student.getId() != null) {
-            return "SV-" + student.getId().toString().substring(0, 6).toUpperCase();
-        }
-        return "SV-UIT";
     }
 
     static String extractLecturerInitial(String fullName) {
