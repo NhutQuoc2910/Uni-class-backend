@@ -205,11 +205,23 @@ class AdminAcademicsServiceTest {
     }
 
     @Test
+    void materialDetailUsesTheSameProjectionAsTheList() {
+        CourseClass course = courseClass(UUID.randomUUID(), "NT118", "HK1");
+        for (String type : List.of(" urgent_announcement ", "PDF")) {
+            Material item = Material.builder().id(UUID.randomUUID()).courseClass(course).title("Cùng tên")
+                    .fileUrl("/api/v1/storage/files/materials/ch1.pdf").fileType(type).build();
+            when(materials.findById(item.getId())).thenReturn(Optional.of(item));
+            assertThat(service.getMaterialDetail(item.getId())).isEqualTo(service.toMaterialItem(item));
+        }
+        assertThrows(AppException.class, () -> service.getMaterialDetail(UUID.randomUUID()));
+    }
+
+    @Test
     void listMaterialsSeparatesFilesFromAnnouncementsAndSanitizesUrls() {
         CourseClass cls = courseClass(UUID.randomUUID(), "NT118", "2026-2027 HK1");
         Material fileMat = Material.builder()
                 .id(UUID.randomUUID()).courseClass(cls).title("Slide chương 1")
-                .fileUrl("https://demo.supabase.co/storage/v1/object/public/uniclass-files/materials/ch1.pdf")
+                .fileUrl("https://files.example.test/storage/v1/object/public/uniclass-files/materials/ch1.pdf")
                 .fileType(null)
                 .createdAt(Instant.parse("2026-11-29T08:00:00Z"))
                 .build();
@@ -236,7 +248,7 @@ class AdminAcademicsServiceTest {
         AdminMaterialItem first = page.items().get(0);
         assertThat(first.category()).isEqualTo(AdminMaterialCategory.FILE);
         assertThat(first.fileType()).isEqualTo("PDF");
-        assertThat(first.downloadUrl()).startsWith("https://demo.supabase.co/");
+        assertThat(first.downloadUrl()).startsWith("https://files.example.test/");
         assertThat(first.externalLink()).isTrue();
         assertThat(first.announcementContent()).isNull();
 

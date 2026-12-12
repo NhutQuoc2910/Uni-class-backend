@@ -74,9 +74,8 @@ jobs:
           chmod 0600 "$ci_env"
 
           ci_compose() {
-            UNICLASS_ENV_FILE="$ci_env" \
-              docker compose --env-file "$ci_env" -p "$ci_proj" \
-              -f docker-compose.yml -f compose.self-hosted.yml -f compose.postgres-test.yml "$@"
+            docker compose --env-file "$ci_env" -p "$ci_proj" \
+              -f docker-compose.yml -f compose.postgres-test.yml "$@"
           }
 
           echo "==> Validating merged Compose configuration..."
@@ -109,9 +108,8 @@ jobs:
         run: |
           set -u
           if [ -n "${CI_ENV_FILE:-}" ] && [ -f "${CI_ENV_FILE}" ] && [ -n "${CI_PG_PROJECT:-}" ]; then
-            UNICLASS_ENV_FILE="${CI_ENV_FILE}" \
-              docker compose --env-file "${CI_ENV_FILE}" -p "${CI_PG_PROJECT}" \
-              -f docker-compose.yml -f compose.self-hosted.yml -f compose.postgres-test.yml \
+            docker compose --env-file "${CI_ENV_FILE}" -p "${CI_PG_PROJECT}" \
+              -f docker-compose.yml -f compose.postgres-test.yml \
               down -v --remove-orphans || true
           fi
           if [ -n "${CI_EDGE_NETWORK:-}" ]; then
@@ -209,9 +207,8 @@ jobs:
 
           self_hosted_env="$HOME/.config/uniclass/backend-self-hosted.env"
           be() {
-            UNICLASS_ENV_FILE="$self_hosted_env" \
-              docker compose --env-file "$self_hosted_env" -p uni-class-backend \
-              -f docker-compose.yml -f compose.self-hosted.yml "$@"
+            docker compose --env-file "$self_hosted_env" -p uni-class-backend \
+              -f docker-compose.yml "$@"
           }
 
           export BACKEND_REPO_DIR="$PWD"

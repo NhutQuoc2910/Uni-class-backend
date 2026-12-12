@@ -37,10 +37,6 @@ firebase:
   config-path: firebase-service-account.json
 
 storage:
-  supabase:
-    url: ""
-    key: ""
-    bucket: uniclass-files
   local-dir: target/test-uploads
 
 app:
