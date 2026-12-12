@@ -28,13 +28,13 @@ class AdminUrlValidatorTest {
     }
 
     @Test
-    void preservesSupabaseLinksAsExternal() {
-        String supabaseUrl = "https://demo.supabase.co/storage/v1/object/public/uniclass-files/assignments/de-thi.pdf";
+    void preservesExternalStorageLinks() {
+        String externalStorageUrl = "https://files.example.test/storage/v1/object/public/uniclass-files/assignments/de-thi.pdf";
 
-        AdminUrlValidator.UrlInspection result = validator.inspect(supabaseUrl);
+        AdminUrlValidator.UrlInspection result = validator.inspect(externalStorageUrl);
 
         assertThat(result).isNotNull();
-        assertThat(result.safeUrl()).isEqualTo(supabaseUrl);
+        assertThat(result.safeUrl()).isEqualTo(externalStorageUrl);
         assertThat(result.externalLink()).isTrue();
     }
 
@@ -72,7 +72,7 @@ class AdminUrlValidatorTest {
         assertThat(validator.inspect("data:text/html,<script>alert(1)</script>")).isNull();
         assertThat(validator.inspect("vbscript:msgbox(1)")).isNull();
         assertThat(validator.inspect("file:///etc/passwd")).isNull();
-        assertThat(validator.inspect("https://demo.supabase.co@evil.com/file.pdf")).isNull();
+        assertThat(validator.inspect("https://files.example.test@evil.com/file.pdf")).isNull();
         assertThat(validator.inspect("https://drive.google.com/a\nb")).isNull();
         assertThat(validator.inspect("/api/v1/storage/files\\materials\\a.pdf")).isNull();
         assertThat(validator.inspect("materials/slide.pdf")).isNull();

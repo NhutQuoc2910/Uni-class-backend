@@ -18,7 +18,7 @@ EOF
 BACKEND_REPO_DIR="${BACKEND_REPO_DIR:-$PWD}"
 BACKEND_PROJECT_NAME="${BACKEND_PROJECT_NAME:-uni-class-backend}"
 BACKEND_ENV_FILE="${BACKEND_ENV_FILE:-$HOME/.config/uniclass/backend-self-hosted.env}"
-BACKEND_COMPOSE_FILES="${BACKEND_COMPOSE_FILES:-docker-compose.yml:compose.self-hosted.yml}"
+BACKEND_COMPOSE_FILES="${BACKEND_COMPOSE_FILES:-docker-compose.yml}"
 EXPECTED_DB_NAME="${EXPECTED_DB_NAME:-uniclass}"
 EXPECTED_EDGE_NETWORK="${EXPECTED_EDGE_NETWORK:-uniclass-edge}"
 EXPECTED_POSTGRES_VOLUME="${EXPECTED_POSTGRES_VOLUME:-${BACKEND_PROJECT_NAME}_uniclass-postgres}"
@@ -65,8 +65,7 @@ run_compose() {
   build_compose_file_args
   (
     cd "$BACKEND_REPO_DIR"
-    UNICLASS_ENV_FILE="$BACKEND_ENV_FILE" \
-      docker compose --env-file "$BACKEND_ENV_FILE" -p "$BACKEND_PROJECT_NAME" \
+    docker compose --env-file "$BACKEND_ENV_FILE" -p "$BACKEND_PROJECT_NAME" \
       "${COMPOSE_FILE_ARGS[@]}" "$@"
   )
 }

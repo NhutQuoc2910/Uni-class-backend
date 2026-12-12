@@ -1,28 +1,17 @@
 package vn.edu.uit.edulens.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
-import lombok.AllArgsConstructor;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Builder;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
+import lombok.extern.jackson.Jacksonized;
 
-@Getter
-@Setter
-@NoArgsConstructor
-@AllArgsConstructor
+import java.util.UUID;
+
 @Builder
-public class AttendanceCheckInRequest {
-
-    @NotBlank(message = "Thiếu mã phiên điểm danh")
-    private String sessionId;
-
-    private String wifiBssid;
-
-    private Double latitude;
-
-    private Double longitude;
-
-    @NotBlank(message = "Thiếu mã thiết bị")
-    private String deviceId;
-}
+@Jacksonized
+public record AttendanceCheckInRequest(
+        @NotNull UUID sessionId,
+        @NotBlank @Size(max = 255) String deviceId,
+        AttendanceLocationRequest location
+) {}

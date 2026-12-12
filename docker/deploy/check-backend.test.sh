@@ -67,9 +67,8 @@ cleanup() {
     wait "$HTTP_PID" 2>/dev/null || true
   fi
   if [ -f "$TMP_ROOT/valid.env" ]; then
-    UNICLASS_ENV_FILE="$TMP_ROOT/valid.env" UNICLASS_EDGE_NETWORK="$EDGE_NET" \
       docker compose --env-file "$TMP_ROOT/valid.env" -p "$PG_PROJ" \
-      -f "$REPO_ROOT/docker-compose.yml" -f "$REPO_ROOT/compose.self-hosted.yml" \
+      -f "$REPO_ROOT/docker-compose.yml" \
       down -v --remove-orphans >/dev/null 2>&1 || true
   fi
   docker rm -fv "retry-1-$TEST_ID" "retry-2-$TEST_ID" >/dev/null 2>&1 || true
@@ -206,10 +205,12 @@ pass "checkout-sha fast-forwards to exact SHA and supports idempotent workflow_d
 # Create a clean repo copy WITHOUT any .env file so we also prove Compose works without .env
 CLEAN_REPO="$TMP_ROOT/clean-backend"
 mkdir -p "$CLEAN_REPO/docker/postgres" "$CLEAN_REPO/src/main/resources/db"
-cp "$REPO_ROOT/docker-compose.yml" "$REPO_ROOT/compose.self-hosted.yml" "$REPO_ROOT/compose.postgres-test.yml" "$CLEAN_REPO/"
+cp "$REPO_ROOT/docker-compose.yml" "$REPO_ROOT/compose.postgres-test.yml" "$CLEAN_REPO/"
 cp "$REPO_ROOT/docker/postgres/10-roles.sh" "$CLEAN_REPO/docker/postgres/10-roles.sh"
 chmod +x "$CLEAN_REPO/docker/postgres/10-roles.sh"
-cp -R "$REPO_ROOT/src/main/resources/db/migration" "$CLEAN_REPO/src/main/resources/db/migration"
+# This rehearsal adds its own V3 and V4 after the deployed V1/V2 baseline.
+mkdir -p "$CLEAN_REPO/src/main/resources/db/migration"
+cp "$REPO_ROOT/src/main/resources/db/migration/"V[12]__*.sql "$CLEAN_REPO/src/main/resources/db/migration/"
 
 SENTINEL_SECRET="SENTINEL_JWT_DO_NOT_PRINT_88421"
 umask 077
@@ -225,6 +226,22 @@ UNICLASS_EDGE_NETWORK=${EDGE_NET}
 EOF
 chmod 0600 "$TMP_ROOT/valid.env"
 
+DB_URL=jdbc:postgresql://legacy.example.test/unused \
+  docker compose --env-file "$TMP_ROOT/valid.env" -p "$PG_PROJ" \
+  -f "$CLEAN_REPO/docker-compose.yml" --profile migration config --format json | \
+  python3 -c '
+import json, sys
+config = json.load(sys.stdin)
+services = config["services"]
+backend = services["edulens-backend"]
+assert {"postgres", "migrate", "edulens-backend"} == set(services)
+assert backend["environment"]["SPRING_DATASOURCE_URL"] == "jdbc:postgresql://postgres:5432/uniclass"
+assert "DB_URL" not in backend["environment"]
+assert not services["postgres"].get("ports")
+assert {v["name"] for v in config["volumes"].values()} == {sys.argv[1], sys.argv[2]}
+' "$PG_VOL" "$UP_VOL"
+pass "default Compose connects only to project PostgreSQL and keeps both official volume names"
+
 # Exercise Compose interpolation with test-only placeholders, without logging its environment.
 for smtp_case in app legacy explicit; do
   case "$smtp_case" in
@@ -233,8 +250,8 @@ for smtp_case in app legacy explicit; do
     explicit) legacy=legacy; explicit=explicit; expected=explicit ;;
   esac
   MAIL_PASSWORD="$explicit" GMAIL_PASSWORD="$legacy" GMAIL_APP_PASSWORD=app \
-    UNICLASS_ENV_FILE="$TMP_ROOT/valid.env" docker compose --env-file "$TMP_ROOT/valid.env" \
-    -f "$CLEAN_REPO/docker-compose.yml" -f "$CLEAN_REPO/compose.self-hosted.yml" config --format json | \
+    docker compose --env-file "$TMP_ROOT/valid.env" \
+    -f "$CLEAN_REPO/docker-compose.yml" config --format json | \
     python3 -c 'import json,sys; sys.exit(json.load(sys.stdin)["services"]["edulens-backend"]["environment"]["MAIL_PASSWORD"] != sys.argv[1])' "$expected" \
     || fail "SMTP password interpolation failed for $smtp_case"
 done
@@ -302,7 +319,7 @@ expect_fail_containing "network $EDGE_NET" env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
-  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   REQUIRE_RUNNING_POSTGRES=false \
   "$CHECK_SCRIPT" preflight
@@ -321,7 +338,7 @@ expect_fail_containing "required Docker volume does not exist: $UP_VOL" env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
-  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   REQUIRE_RUNNING_POSTGRES=false \
   "$CHECK_SCRIPT" preflight
@@ -339,7 +356,7 @@ expect_fail_containing "PORT must be '8080'" env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/bad-port.env" \
-  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   REQUIRE_RUNNING_POSTGRES=false \
   "$CHECK_SCRIPT" preflight
@@ -351,7 +368,7 @@ expect_fail_containing "belongs to" env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
-  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   CHECK_FIXED_CONTAINER_NAME=true \
   REQUIRE_RUNNING_POSTGRES=false \
@@ -365,7 +382,7 @@ expect_fail_containing "port 127.0.0.1:28089" env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
-  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   CHECK_FIXED_CONTAINER_NAME=true \
   REQUIRE_RUNNING_POSTGRES=false \
@@ -378,7 +395,7 @@ expect_fail_containing "mount at /app/uploads resolves to" env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
-  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml:$TMP_ROOT/bad-mount.yml" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:$TMP_ROOT/test-ports.yml:$TMP_ROOT/bad-mount.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   REQUIRE_RUNNING_POSTGRES=false \
   "$CHECK_SCRIPT" preflight
@@ -390,7 +407,7 @@ expect_fail_containing "SEED_DEMO_DATA must be 'false'" env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/seed-on.env" \
-  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   REQUIRE_RUNNING_POSTGRES=false \
   "$CHECK_SCRIPT" preflight
@@ -401,7 +418,7 @@ expect_fail_containing "expected exactly 1 container for ${PG_PROJ}/postgres" en
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
-  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   CHECK_FIXED_CONTAINER_NAME=true \
   REQUIRE_RUNNING_POSTGRES=true \
@@ -409,14 +426,12 @@ expect_fail_containing "expected exactly 1 container for ${PG_PROJ}/postgres" en
 pass "preflight stops when REQUIRE_RUNNING_POSTGRES=true and postgres is not running"
 
 # Start disposable Postgres 16 + apply baseline V1 & V2 using exact self-hosted compose stack
-UNICLASS_ENV_FILE="$TMP_ROOT/valid.env" UNICLASS_EDGE_NETWORK="$EDGE_NET" \
   docker compose --env-file "$TMP_ROOT/valid.env" -p "$PG_PROJ" \
-  -f "$CLEAN_REPO/docker-compose.yml" -f "$CLEAN_REPO/compose.self-hosted.yml" \
+  -f "$CLEAN_REPO/docker-compose.yml" \
   up -d --wait postgres >/dev/null
 
-UNICLASS_ENV_FILE="$TMP_ROOT/valid.env" UNICLASS_EDGE_NETWORK="$EDGE_NET" \
   docker compose --env-file "$TMP_ROOT/valid.env" -p "$PG_PROJ" \
-  -f "$CLEAN_REPO/docker-compose.yml" -f "$CLEAN_REPO/compose.self-hosted.yml" \
+  -f "$CLEAN_REPO/docker-compose.yml" \
   run --rm -T --no-deps migrate migrate </dev/null >/dev/null
 
 PG_CID_BEFORE=$(docker ps -q --filter "label=com.docker.compose.project=${PG_PROJ}" --filter "label=com.docker.compose.service=postgres")
@@ -428,7 +443,7 @@ PREFLIGHT_OUT=$(env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
-  BACKEND_COMPOSE_FILES="docker-compose.yml:compose.self-hosted.yml:$TMP_ROOT/test-ports.yml" \
+  BACKEND_COMPOSE_FILES="docker-compose.yml:$TMP_ROOT/test-ports.yml" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   CHECK_FIXED_CONTAINER_NAME=true \
   REQUIRE_RUNNING_POSTGRES=true \

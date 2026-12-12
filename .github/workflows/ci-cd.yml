@@ -74,9 +74,8 @@ jobs:
           chmod 0600 "$ci_env"
 
           ci_compose() {
-            UNICLASS_ENV_FILE="$ci_env" \
-              docker compose --env-file "$ci_env" -p "$ci_proj" \
-              -f docker-compose.yml -f compose.self-hosted.yml -f compose.postgres-test.yml "$@"
+            docker compose --env-file "$ci_env" -p "$ci_proj" \
+              -f docker-compose.yml -f compose.postgres-test.yml "$@"
           }
 
           echo "==> Validating merged Compose configuration..."
@@ -102,16 +101,17 @@ jobs:
           ./docker/deploy/check-backend.sh verify-surefire-it
 
           echo "==> Building backend Docker image from checked-out SHA..."
-          ci_compose build edulens-backend
+          ci_compose build --build-arg "GIT_REVISION=$GITHUB_SHA" edulens-backend
+          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ci_proj-edulens-backend")
+          test "$revision" = "$GITHUB_SHA"
 
       - name: Clean up CI PostgreSQL resources
         if: always()
         run: |
           set -u
           if [ -n "${CI_ENV_FILE:-}" ] && [ -f "${CI_ENV_FILE}" ] && [ -n "${CI_PG_PROJECT:-}" ]; then
-            UNICLASS_ENV_FILE="${CI_ENV_FILE}" \
-              docker compose --env-file "${CI_ENV_FILE}" -p "${CI_PG_PROJECT}" \
-              -f docker-compose.yml -f compose.self-hosted.yml -f compose.postgres-test.yml \
+            docker compose --env-file "${CI_ENV_FILE}" -p "${CI_PG_PROJECT}" \
+              -f docker-compose.yml -f compose.postgres-test.yml \
               down -v --remove-orphans || true
           fi
           if [ -n "${CI_EDGE_NETWORK:-}" ]; then
@@ -209,9 +209,8 @@ jobs:
 
           self_hosted_env="$HOME/.config/uniclass/backend-self-hosted.env"
           be() {
-            UNICLASS_ENV_FILE="$self_hosted_env" \
-              docker compose --env-file "$self_hosted_env" -p uni-class-backend \
-              -f docker-compose.yml -f compose.self-hosted.yml "$@"
+            docker compose --env-file "$self_hosted_env" -p uni-class-backend \
+              -f docker-compose.yml "$@"
           }
 
           export BACKEND_REPO_DIR="$PWD"
@@ -226,7 +225,10 @@ jobs:
           ./docker/deploy/check-backend.sh preserve-rollback
 
           echo "==> Building candidate edulens-backend image for SHA $deploy_sha..."
-          be build edulens-backend
+          be build --build-arg "GIT_REVISION=$deploy_sha" edulens-backend
+          candidate_id=$(docker image inspect --format '{{.Id}}' "$BACKEND_PROJECT_NAME-edulens-backend")
+          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$candidate_id")
+          test "$revision" = "$deploy_sha"
 
           # Wave 1 policy (pinned per commit): validate-only (requires V1 & V2 Success, stops on Pending).
           # Switch to 'migrate' via reviewed workflow change in Wave 2 after Wave 1 acceptance.
@@ -248,6 +250,7 @@ jobs:
             exit 1
           fi
           new_image_id="$(docker inspect --format '{{.Image}}' "$new_cid")"
+          test "$new_image_id" = "$candidate_id"
           echo "DEPLOYED_SHA=${deploy_sha}"
           echo "DEPLOYED_IMAGE_ID=${new_image_id}"
 

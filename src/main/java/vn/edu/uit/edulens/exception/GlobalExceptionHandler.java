@@ -1,6 +1,7 @@
 package vn.edu.uit.edulens.exception;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -21,6 +22,12 @@ public class GlobalExceptionHandler {
         ErrorCode errorCode = ex.getErrorCode();
         ApiResponse<Void> response = ApiResponse.error(errorCode.getCode(), ex.getMessage());
         return new ResponseEntity<>(response, errorCode.getHttpStatus());
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnreadableBody() {
+        ErrorCode error = ErrorCode.INVALID_INPUT;
+        return ResponseEntity.badRequest().body(ApiResponse.error(error.getCode(), error.getMessage()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

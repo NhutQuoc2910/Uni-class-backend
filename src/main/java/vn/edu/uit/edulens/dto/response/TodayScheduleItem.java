@@ -30,4 +30,8 @@ public class TodayScheduleItem {
     private String room;
 
     private String scheduleType;
+
+    private String occurrenceKey;
+    private UUID attendanceSessionId;
+    private String attendanceSessionStatus;
 }

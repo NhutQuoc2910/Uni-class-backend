@@ -219,16 +219,31 @@ public class AdminAttendanceService {
                         .thenComparing(m -> m.getStudent().getId()))
                 .toList();
 
-        Map<UUID, AttendanceRecord> presentByStudent = new HashMap<>();
-        for (AttendanceRecord record : records.findWithStudentBySessionId(id)) {
-            if (record.getStudent() != null && record.getStatus() == AttendanceStatus.PRESENT) {
-                presentByStudent.put(record.getStudent().getId(), record);
+        List<AttendanceRecord> sessionRecords = records.findWithStudentBySessionId(id);
+        Map<UUID, AttendanceRecord> recordsByStudent = new HashMap<>();
+        for (AttendanceRecord record : sessionRecords) {
+            if (record.getStudent() != null) {
+                recordsByStudent.put(record.getStudent().getId(), record);
             }
         }
 
-        List<AdminSessionAttendeeItem> attendees = eligibleMembers.stream()
-                .map(member -> toAttendeeItem(member, presentByStudent.get(member.getStudent().getId()), session))
-                .toList();
+        List<AdminSessionAttendeeItem> attendees;
+        if (session.getOccurrenceKey() != null && session.getStatus() == SessionStatus.CLOSED) {
+            Map<UUID, Instant> joinedDates = allMembers.stream().filter(m -> m.getJoinedAt() != null)
+                    .collect(java.util.stream.Collectors.toMap(m -> m.getStudent().getId(), ClassMember::getJoinedAt));
+            attendees = sessionRecords.stream()
+                    .sorted(Comparator.comparing((AttendanceRecord r) -> r.getStudent().getFullName(),
+                                    Comparator.nullsLast(String::compareToIgnoreCase))
+                            .thenComparing(r -> r.getStudent().getId()))
+                    .map(record -> toAttendeeItem(record.getStudent(), joinedDates.get(record.getStudent().getId()),
+                            record, session))
+                    .toList();
+        } else {
+            attendees = eligibleMembers.stream()
+                    .map(member -> toAttendeeItem(member.getStudent(), member.getJoinedAt(),
+                            recordsByStudent.get(member.getStudent().getId()), session))
+                    .toList();
+        }
 
         long expectedCount = attendees.size();
         long presentCount = attendees.stream().filter(a -> "PRESENT".equals(a.status())).count();
@@ -265,8 +280,8 @@ public class AdminAttendanceService {
                 .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
 
         if (session.getStatus() != SessionStatus.CLOSED) {
-            session.setStatus(SessionStatus.CLOSED);
-            session.setClosedAt(clock.instant());
+            AttendanceService.markClosed(session, clock.instant());
+            attendanceService.freezeRoster(session);
             AttendanceSession saved = sessions.saveAndFlush(session);
             session = saved != null ? saved : session;
             LiveAttendanceSessionResponse payload = attendanceService.toLiveSessionResponse(session);
@@ -424,17 +439,17 @@ public class AdminAttendanceService {
     }
 
     private AdminSessionAttendeeItem toAttendeeItem(
-            ClassMember member, AttendanceRecord record, AttendanceSession session
+            User student, Instant joinedAt, AttendanceRecord record, AttendanceSession session
     ) {
-        User student = member.getStudent();
-        boolean present = record != null;
+        boolean present = record != null && record.getStatus() == AttendanceStatus.PRESENT;
         return new AdminSessionAttendeeItem(
                 student.getId(),
                 student.getFullName(),
                 student.getEmail(),
                 AdminClassQueryService.normalizeCode(student.getStudentId()),
-                member.getJoinedAt(),
+                joinedAt,
                 present ? "PRESENT" : "ABSENT",
+                record == null ? null : record.getSource(),
                 present ? record.getScannedAt() : null,
                 present ? record.getDeviceId() : null,
                 present ? record.getVerifiedBssid() : null,

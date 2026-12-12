@@ -44,6 +44,19 @@ public class AttendanceSession {
     @Builder.Default
     private Instant createdAt = Instant.now();
 
+    @Column(name = "occurrence_key")
+    private String occurrenceKey;
+
+    @Column(name = "scheduled_end_at")
+    private Instant scheduledEndAt;
+
+    private long revision;
+
+    public boolean isOpenAt(Instant instant) {
+        return status == SessionStatus.OPEN
+                && (scheduledEndAt == null || instant.isBefore(scheduledEndAt));
+    }
+
     @Column(name = "closed_at")
     private Instant closedAt;
 }

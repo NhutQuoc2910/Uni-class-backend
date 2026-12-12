@@ -50,6 +50,15 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     List<PresentSessionStudent> findPresentSessionStudentsByClassId(@Param("classId") UUID classId);
 
     @Query("""
+            select r.session.id as sessionId, r.student.id as studentId
+            from AttendanceRecord r
+            where r.session.courseClass.id = :classId
+              and r.session.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
+              and r.session.occurrenceKey is not null
+            """)
+    List<AttendanceSessionStudent> findSealedSessionStudentsByClassId(@Param("classId") UUID classId);
+
+    @Query("""
             select count(r)
             from AttendanceRecord r
             join ClassMember m on m.courseClass.id = r.session.courseClass.id and m.student.id = r.student.id
@@ -67,6 +76,11 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
             group by r.session.id
             """)
     List<SessionPresentCount> countPresentMembersBySessionIds(@Param("sessionIds") Collection<UUID> sessionIds);
+
+    interface AttendanceSessionStudent {
+        UUID getSessionId();
+        UUID getStudentId();
+    }
 
     interface PresentSessionStudent {
         UUID getSessionId();

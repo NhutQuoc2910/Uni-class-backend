@@ -9,6 +9,7 @@ import vn.edu.uit.edulens.dto.response.ClassScheduleResponse;
 import vn.edu.uit.edulens.dto.response.ScheduleExceptionResponse;
 import vn.edu.uit.edulens.dto.response.SemesterScheduleResponse;
 import vn.edu.uit.edulens.dto.response.TodayScheduleItem;
+import vn.edu.uit.edulens.entity.AttendanceSession;
 import vn.edu.uit.edulens.entity.ClassMember;
 import vn.edu.uit.edulens.entity.ClassSchedule;
 import vn.edu.uit.edulens.entity.CourseClass;
@@ -19,11 +20,13 @@ import vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus;
 import vn.edu.uit.edulens.entity.enums.ScheduleExceptionType;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
+import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.ClassScheduleRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.ScheduleExceptionRepository;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -34,10 +37,13 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ScheduleService {
 
+    static final ZoneId SCHOOL_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
     private final CourseClassRepository courseClassRepository;
     private final ClassScheduleRepository classScheduleRepository;
     private final ScheduleExceptionRepository scheduleExceptionRepository;
     private final ClassMemberRepository classMemberRepository;
+    private final AttendanceSessionRepository attendanceSessions;
 
     @Transactional
     public ClassScheduleResponse createSchedule(
@@ -136,7 +142,7 @@ public class ScheduleService {
             UUID lecturerId,
             CreateClassScheduleRequest request
     ) {
-        CourseClass cc = getOwnedClass(classId, lecturerId);
+        CourseClass cc = lockOwnedClass(classId, lecturerId);
 
         validateScheduleRequest(request);
 
@@ -148,10 +154,28 @@ public class ScheduleService {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
 
+        LocalDate today = LocalDate.now(SCHOOL_ZONE);
+        String room = normalizeRoom(request.getRoom(), cc.getRoom());
+        if (!request.getDayOfWeek().equals(schedule.getDayOfWeek())
+                || !request.getStartTime().equals(schedule.getStartTime())
+                || !request.getEndTime().equals(schedule.getEndTime())
+                || !Objects.equals(room, schedule.getRoom())
+                || today.isBefore(request.getStartDate()) || today.isAfter(request.getEndDate())) {
+            requireNoIssuedSession(classId, List.of(regularKey(scheduleId, today)));
+        }
+
+        for (ScheduleException change : scheduleExceptionRepository.findByClassScheduleId(scheduleId)) {
+            if (change.getStatus() == ScheduleExceptionStatus.PUBLISHED
+                    && change.getExceptionType() == ScheduleExceptionType.MODIFIED
+                    && appliesOn(request, change.getOriginalDate())) {
+                validateEffectiveTimes(request.getStartTime(), request.getEndTime(), change);
+            }
+        }
+
         schedule.setDayOfWeek(request.getDayOfWeek());
         schedule.setStartTime(request.getStartTime());
         schedule.setEndTime(request.getEndTime());
-        schedule.setRoom(normalizeRoom(request.getRoom(), cc.getRoom()));
+        schedule.setRoom(room);
         schedule.setStartDate(request.getStartDate());
         schedule.setEndDate(request.getEndDate());
 
@@ -162,7 +186,7 @@ public class ScheduleService {
 
     @Transactional
     public void deleteSchedule(UUID classId, UUID scheduleId, UUID lecturerId) {
-        CourseClass cc = getOwnedClass(classId, lecturerId);
+        lockOwnedClass(classId, lecturerId);
 
         ClassSchedule schedule = classScheduleRepository.findById(scheduleId)
                 .orElseThrow(() -> new AppException(ErrorCode.SCHEDULE_NOT_FOUND));
@@ -172,7 +196,15 @@ public class ScheduleService {
         }
 
         List<ScheduleException> exceptions = scheduleExceptionRepository.findByClassScheduleId(scheduleId);
-        if (exceptions != null && !exceptions.isEmpty()) {
+        LocalDate today = LocalDate.now(SCHOOL_ZONE);
+        List<String> keys = new ArrayList<>(List.of(regularKey(scheduleId, today)));
+        for (ScheduleException ex : exceptions) {
+            if (ex.getExceptionType() == ScheduleExceptionType.MAKEUP && today.equals(ex.getOccurrenceDate())) {
+                keys.add(makeupKey(ex.getId()));
+            }
+        }
+        requireNoIssuedSession(classId, keys);
+        if (!exceptions.isEmpty()) {
             for (ScheduleException ex : exceptions) {
                 List<ScheduleException> dependents = scheduleExceptionRepository.findByRelatedExceptionId(ex.getId());
                 if (dependents != null && !dependents.isEmpty()) {
@@ -271,8 +303,15 @@ public class ScheduleService {
   
 
     private CourseClass getOwnedClass(UUID classId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findById(classId)
-                .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
+        return requireOwnedClass(courseClassRepository.findById(classId), lecturerId);
+    }
+
+    private CourseClass lockOwnedClass(UUID classId, UUID lecturerId) {
+        return requireOwnedClass(courseClassRepository.findForUpdateById(classId), lecturerId);
+    }
+
+    private CourseClass requireOwnedClass(Optional<CourseClass> result, UUID lecturerId) {
+        CourseClass cc = result.orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
 
         if (cc.getLecturer() == null
                 || !cc.getLecturer().getId().equals(lecturerId)) {
@@ -379,7 +418,12 @@ public class ScheduleService {
                 exception.setRoom(null);
                 exception.setOccurrenceDate(null);
             } else {
-                validateModifiedTime(schedule, request);
+                validateEffectiveTimes(schedule.getStartTime(), schedule.getEndTime(), exception);
+                if (request.getStartTime() == null && request.getEndTime() == null
+                        && (request.getRoom() == null || request.getRoom().isBlank())) {
+                    throw new AppException(ErrorCode.INVALID_SCHEDULE_EXCEPTION,
+                            "Cần cung cấp ít nhất giờ bắt đầu, giờ kết thúc hoặc phòng học mới");
+                }
             }
 
         } else if (type == ScheduleExceptionType.MAKEUP) {
@@ -436,7 +480,7 @@ public class ScheduleService {
             UUID exceptionId,
             UUID lecturerId
     ) {
-        getOwnedClass(classId, lecturerId);
+        lockOwnedClass(classId, lecturerId);
 
         ScheduleException exception = getExceptionInClass(classId, exceptionId);
 
@@ -454,6 +498,11 @@ public class ScheduleService {
             );
         }
 
+        requireNoIssuedSession(classId, List.of(exceptionOccurrenceKey(exception)));
+        if (exception.getExceptionType() == ScheduleExceptionType.MODIFIED) {
+            ClassSchedule schedule = exception.getClassSchedule();
+            validateEffectiveTimes(schedule.getStartTime(), schedule.getEndTime(), exception);
+        }
         exception.setStatus(ScheduleExceptionStatus.PUBLISHED);
 
         return toExceptionResponse(scheduleExceptionRepository.save(exception));
@@ -464,7 +513,7 @@ public class ScheduleService {
             UUID exceptionId,
             UUID lecturerId
     ) {
-        getOwnedClass(classId, lecturerId);
+        lockOwnedClass(classId, lecturerId);
 
         ScheduleException exception = getExceptionInClass(classId, exceptionId);
 
@@ -472,9 +521,34 @@ public class ScheduleService {
             throw new AppException(ErrorCode.SCHEDULE_EXCEPTION_ALREADY_PROCESSED);
         }
 
+        if (exception.getStatus() == ScheduleExceptionStatus.PUBLISHED) {
+            requireNoIssuedSession(classId, List.of(exceptionOccurrenceKey(exception)));
+        }
         exception.setStatus(ScheduleExceptionStatus.REVOKED);
 
         return toExceptionResponse(scheduleExceptionRepository.save(exception));
+    }
+
+    // Schedule changes and attendance opening serialize on the same class row.
+    private void requireNoIssuedSession(UUID classId, List<String> occurrenceKeys) {
+        if (!attendanceSessions.findByCourseClassIdInAndOccurrenceKeyIn(List.of(classId), occurrenceKeys).isEmpty()) {
+            throw new AppException(ErrorCode.SCHEDULE_CONFLICT,
+                    "Buổi học đã mở điểm danh. Vui lòng giữ lịch của buổi này.");
+        }
+    }
+
+    private static String exceptionOccurrenceKey(ScheduleException exception) {
+        return exception.getExceptionType() == ScheduleExceptionType.MAKEUP
+                ? makeupKey(exception.getId())
+                : regularKey(exception.getClassSchedule().getId(), exception.getOriginalDate());
+    }
+
+    private static String regularKey(UUID scheduleId, LocalDate date) {
+        return "schedule/" + scheduleId + "/" + date;
+    }
+
+    private static String makeupKey(UUID exceptionId) {
+        return "makeup/" + exceptionId;
     }
 
     private ClassSchedule getScheduleInClass(
@@ -520,32 +594,17 @@ public class ScheduleService {
         }
     }
 
-    private void validateModifiedTime(
-            ClassSchedule schedule,
-            CreateScheduleExceptionRequest request
-    ) {
-        LocalTime start = request.getStartTime() != null
-                ? request.getStartTime()
-                : schedule.getStartTime();
+    private static boolean appliesOn(CreateClassScheduleRequest schedule, LocalDate date) {
+        return date.getDayOfWeek().getValue() == schedule.getDayOfWeek()
+                && !date.isBefore(schedule.getStartDate()) && !date.isAfter(schedule.getEndDate());
+    }
 
-        LocalTime end = request.getEndTime() != null
-                ? request.getEndTime()
-                : schedule.getEndTime();
-
+    private static void validateEffectiveTimes(LocalTime baseStart, LocalTime baseEnd, ScheduleException change) {
+        LocalTime start = change.getStartTime() == null ? baseStart : change.getStartTime();
+        LocalTime end = change.getEndTime() == null ? baseEnd : change.getEndTime();
         if (!end.isAfter(start)) {
-            throw new AppException(
-                    ErrorCode.INVALID_SCHEDULE_EXCEPTION,
-                    "Giờ kết thúc phải sau giờ bắt đầu"
-            );
-        }
-
-        if (request.getStartTime() == null
-                && request.getEndTime() == null
-                && (request.getRoom() == null || request.getRoom().isBlank())) {
-            throw new AppException(
-                    ErrorCode.INVALID_SCHEDULE_EXCEPTION,
-                    "Cần cung cấp ít nhất giờ bắt đầu, giờ kết thúc hoặc phòng học mới"
-            );
+            throw new AppException(ErrorCode.INVALID_SCHEDULE_EXCEPTION,
+                    "Giờ kết thúc của buổi " + change.getOriginalDate() + " phải sau giờ bắt đầu");
         }
     }
 
@@ -613,12 +672,28 @@ public class ScheduleService {
     @Transactional(readOnly = true)
     public List<TodayScheduleItem> getTodaySchedule(UUID userId, Role role) {
 
-        ZoneId zoneId = ZoneId.of("Asia/Ho_Chi_Minh");
-        LocalDate today = LocalDate.now(zoneId);
-
-        int dayOfWeek = today.getDayOfWeek().getValue();
-
+        Instant now = Instant.now();
+        LocalDate today = now.atZone(SCHOOL_ZONE).toLocalDate();
         List<UUID> classIds = getClassIdsForUser(userId, role);
+        List<TodayScheduleItem> result = occurrencesOn(classIds, today);
+        List<String> keys = result.stream().map(TodayScheduleItem::getOccurrenceKey)
+                .filter(Objects::nonNull).toList();
+        if (!keys.isEmpty()) {
+            Map<String, AttendanceSession> byOccurrence = attendanceSessions.findByCourseClassIdInAndOccurrenceKeyIn(classIds, keys).stream()
+                    .collect(Collectors.toMap(AttendanceSession::getOccurrenceKey, session -> session));
+            for (TodayScheduleItem item : result) {
+                AttendanceSession session = byOccurrence.get(item.getOccurrenceKey());
+                if (session != null && item.getClassId().equals(session.getCourseClass().getId())) {
+                    item.setAttendanceSessionId(session.getId());
+                    item.setAttendanceSessionStatus(session.isOpenAt(now) ? "OPEN" : "CLOSED");
+                }
+            }
+        }
+        return result;
+    }
+
+    List<TodayScheduleItem> occurrencesOn(List<UUID> classIds, LocalDate today) {
+        int dayOfWeek = today.getDayOfWeek().getValue();
         if (classIds.isEmpty()) {
             return new ArrayList<>();
         }
@@ -709,6 +784,7 @@ public class ScheduleService {
                     .room(modified && exception.getRoom() != null
                             ? exception.getRoom()
                             : schedule.getRoom())
+                    .occurrenceKey(regularKey(schedule.getId(), today))
                     .scheduleType(modified ? "MODIFIED" : "REGULAR")
                     .build());
         }
@@ -748,6 +824,7 @@ public class ScheduleService {
                     .room(makeup.getRoom() != null
                             ? makeup.getRoom()
                             : cc.getRoom())
+                    .occurrenceKey(makeupKey(makeup.getId()))
                     .scheduleType("MAKEUP")
                     .build());
         }

@@ -35,14 +35,8 @@ jwt:
 
 
 storage:
-  supabase:
-    url: ""
-    key: ""
-    bucket: uniclass-files
   local-dir: target/test-uploads
 
 app:
-  attendance:
-    allow-demo-bypass: true
   demo:
     seed-enabled: false

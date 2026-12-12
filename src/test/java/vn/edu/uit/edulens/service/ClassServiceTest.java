@@ -64,7 +64,7 @@ class ClassServiceTest {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
         classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, null, classAccess, fileAccess);
+                attendanceRecordRepository, null, classAccess, fileAccess, mock(AttendanceService.class));
         studentId = UUID.randomUUID();
         classId = UUID.randomUUID();
 
@@ -128,7 +128,7 @@ class ClassServiceTest {
 
         when(classMemberRepository.findByStudentId(studentId)).thenReturn(List.of(member));
         when(classMemberRepository.countByCourseClassId(classId)).thenReturn(35L);
-        when(attendanceSessionRepository.countByCourseClassIdAndStatus(classId, SessionStatus.CLOSED)).thenReturn(4L);
+        when(attendanceSessionRepository.countEligibleClosedSessions(classId, studentId)).thenReturn(4L);
         when(attendanceRecordRepository.countPresentInClosedSessionsByStudent(classId, studentId)).thenReturn(3L);
 
         List<CourseClassItem> classes = classService.getClasses(studentId, Role.ROLE_STUDENT);
@@ -150,7 +150,7 @@ class ClassServiceTest {
         when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(false);
         when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
         when(classMemberRepository.countByCourseClassId(classId)).thenReturn(10L);
-        when(attendanceSessionRepository.countByCourseClassIdAndStatus(classId, SessionStatus.CLOSED)).thenReturn(0L);
+        when(attendanceSessionRepository.countEligibleClosedSessions(classId, studentId)).thenReturn(0L);
 
         CourseClassItem joined = classService.joinClass(studentId, "  nt118demo ");
 

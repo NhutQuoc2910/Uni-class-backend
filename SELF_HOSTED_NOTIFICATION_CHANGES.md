@@ -10,4 +10,4 @@ Backend notification delivery has been moved from Firebase Admin SDK to Spring S
 - Firebase Admin dependency, FirebaseConfig, FirebaseService, Firebase config properties and Firebase compose file were removed.
 - FCM token properties were removed from runtime entity/API mapping. The old SQL column in V1 is intentionally retained as a legacy column; no destructive migration is applied.
 
-Important: STOMP delivery is online-only in this version. There is no persistent outbox or replay queue yet. Offline users may miss the realtime event. Build/tests were not executable in the editing environment because Maven dependencies could not be downloaded.
+STOMP events are delivered while the app is connected. The notifications REST endpoint continues to assemble notification history from class activity, assignments and attendance. Android reads that endpoint when it returns to the foreground.

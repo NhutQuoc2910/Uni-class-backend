@@ -309,7 +309,8 @@ class AdminAcademicsAndExportPostgresIT {
         sessions.saveAndFlush(AttendanceSession.builder()
                 .courseClass(cls).status(SessionStatus.CLOSED).createdAt(newer).closedAt(newer.plusSeconds(600)).build());
         sessions.saveAndFlush(AttendanceSession.builder()
-                .courseClass(cls).status(SessionStatus.OPEN).createdAt(older).build());
+                .courseClass(cls).status(SessionStatus.OPEN).createdAt(older)
+                .occurrenceKey("fixture/" + UUID.randomUUID()).scheduledEndAt(Instant.now().plusSeconds(3600)).build());
 
         saveAssignment(cls, "\n=1+1", newer.plus(10, ChronoUnit.DAYS), null);
         saveMaterial(cls, "\uFF1D1+1", "javascript:alert(1)", "PDF");

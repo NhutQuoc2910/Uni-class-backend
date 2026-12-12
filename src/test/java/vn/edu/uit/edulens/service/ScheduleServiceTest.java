@@ -7,10 +7,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import vn.edu.uit.edulens.dto.request.CreateClassScheduleRequest;
 import vn.edu.uit.edulens.dto.response.ClassScheduleResponse;
 import vn.edu.uit.edulens.dto.response.ScheduleExceptionResponse;
 import vn.edu.uit.edulens.dto.response.SemesterScheduleResponse;
 import vn.edu.uit.edulens.dto.response.TodayScheduleItem;
+import vn.edu.uit.edulens.entity.AttendanceSession;
 import vn.edu.uit.edulens.entity.ClassMember;
 import vn.edu.uit.edulens.entity.ClassSchedule;
 import vn.edu.uit.edulens.entity.CourseClass;
@@ -51,6 +53,9 @@ class ScheduleServiceTest {
     @Mock
     private ClassMemberRepository classMemberRepository;
 
+    @Mock
+    private vn.edu.uit.edulens.repository.AttendanceSessionRepository attendanceSessions;
+
     @InjectMocks
     private ScheduleService scheduleService;
 
@@ -61,6 +66,78 @@ class ScheduleServiceTest {
     private CourseClass courseClass;
     private ClassSchedule schedule1;
     private ClassSchedule schedule2;
+
+    @Test
+    void cancellationAndTimeChangeCannotBePublishedOnceAttendanceHasBeenIssued() {
+        LocalDate date = LocalDate.of(2026, 12, 8);
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
+        String key = "schedule/" + schedule1.getId() + "/" + date;
+        when(attendanceSessions.findByCourseClassIdInAndOccurrenceKeyIn(List.of(classId), List.of(key)))
+                .thenReturn(List.of(AttendanceSession.builder().occurrenceKey(key).build()));
+        for (ScheduleExceptionType type : List.of(ScheduleExceptionType.CANCELLED, ScheduleExceptionType.MODIFIED)) {
+            ScheduleException change = ScheduleException.builder().id(UUID.randomUUID()).courseClass(courseClass)
+                    .classSchedule(schedule1).originalDate(date).exceptionType(type)
+                    .status(ScheduleExceptionStatus.DRAFT).build();
+            when(scheduleExceptionRepository.findById(change.getId())).thenReturn(Optional.of(change));
+            var error = assertThrows(AppException.class,
+                    () -> scheduleService.publishException(classId, change.getId(), lecturerId));
+            assertEquals(ErrorCode.SCHEDULE_CONFLICT, error.getErrorCode());
+            assertEquals(ScheduleExceptionStatus.DRAFT, change.getStatus());
+        }
+        verify(scheduleExceptionRepository, never()).save(any());
+    }
+
+    @Test
+    void anIssuedMakeupSessionCannotDisappearOnRevoke() {
+        ScheduleException makeup = ScheduleException.builder().id(UUID.randomUUID()).courseClass(courseClass)
+                .exceptionType(ScheduleExceptionType.MAKEUP).status(ScheduleExceptionStatus.PUBLISHED).build();
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
+        when(scheduleExceptionRepository.findById(makeup.getId())).thenReturn(Optional.of(makeup));
+        String key = "makeup/" + makeup.getId();
+        when(attendanceSessions.findByCourseClassIdInAndOccurrenceKeyIn(List.of(classId), List.of(key)))
+                .thenReturn(List.of(AttendanceSession.builder().occurrenceKey(key).build()));
+        assertEquals(ErrorCode.SCHEDULE_CONFLICT, assertThrows(AppException.class,
+                () -> scheduleService.revokeException(classId, makeup.getId(), lecturerId)).getErrorCode());
+        assertEquals(ScheduleExceptionStatus.PUBLISHED, makeup.getStatus());
+    }
+
+    @Test
+    void editingBaseHoursRevalidatesPublishedOverridesThatInheritABoundary() {
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
+        when(classScheduleRepository.findById(schedule1.getId())).thenReturn(Optional.of(schedule1));
+        when(classScheduleRepository.save(schedule1)).thenReturn(schedule1);
+        LocalDate date = schedule1.getStartDate().with(java.time.temporal.TemporalAdjusters.nextOrSame(
+                java.time.DayOfWeek.TUESDAY));
+        ScheduleException exception = ScheduleException.builder().classSchedule(schedule1).originalDate(date)
+                .exceptionType(ScheduleExceptionType.MODIFIED).status(ScheduleExceptionStatus.PUBLISHED)
+                .startTime(LocalTime.of(10, 0)).build();
+        when(scheduleExceptionRepository.findByClassScheduleId(schedule1.getId())).thenReturn(List.of(exception));
+        var edit = new CreateClassScheduleRequest(2, LocalTime.of(9, 0), LocalTime.of(9, 30), "C201",
+                schedule1.getStartDate(), schedule1.getEndDate());
+
+        assertEquals(ErrorCode.INVALID_SCHEDULE_EXCEPTION, assertThrows(AppException.class,
+                () -> scheduleService.updateSchedule(classId, schedule1.getId(), lecturerId, edit)).getErrorCode());
+        exception.setStartTime(null);
+        exception.setEndTime(edit.getStartTime());
+        assertEquals(ErrorCode.INVALID_SCHEDULE_EXCEPTION, assertThrows(AppException.class,
+                () -> scheduleService.updateSchedule(classId, schedule1.getId(), lecturerId, edit)).getErrorCode());
+        verify(classScheduleRepository, never()).save(any());
+        exception.setEndTime(LocalTime.of(10, 30));
+        assertEquals(edit.getEndTime(), scheduleService.updateSchedule(classId, schedule1.getId(),
+                lecturerId, edit).getEndTime());
+    }
+
+    @Test
+    void publishingModifiedDraftChecksItsInheritedBoundaryAgainstCurrentSchedule() {
+        ScheduleException draft = ScheduleException.builder().id(UUID.randomUUID()).courseClass(courseClass)
+                .classSchedule(schedule1).originalDate(schedule1.getStartDate()).exceptionType(ScheduleExceptionType.MODIFIED)
+                .status(ScheduleExceptionStatus.DRAFT).startTime(schedule1.getEndTime()).build();
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
+        when(scheduleExceptionRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
+        assertEquals(ErrorCode.INVALID_SCHEDULE_EXCEPTION, assertThrows(AppException.class,
+                () -> scheduleService.publishException(classId, draft.getId(), lecturerId)).getErrorCode());
+        verify(scheduleExceptionRepository, never()).save(any());
+    }
 
     @BeforeEach
     void setUp() {
@@ -293,6 +370,11 @@ class ScheduleServiceTest {
 
         // Item 3: Makeup schedule (18:00)
         assertEquals("MAKEUP", result.get(2).getScheduleType());
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        assertEquals("schedule/" + regularSchedule.getId() + "/" + today,
+                json.valueToTree(result.get(1)).path("occurrenceKey").asText());
+        assertEquals("makeup/" + makeupException.getId(),
+                json.valueToTree(result.get(2)).path("occurrenceKey").asText());
         assertEquals(LocalTime.of(18, 0), result.get(2).getStartTime());
     }
 
@@ -346,6 +428,9 @@ class ScheduleServiceTest {
 
         assertEquals(1, result.size());
         assertEquals("MODIFIED", result.get(0).getScheduleType());
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        assertEquals("schedule/" + schedule.getId() + "/" + today,
+                json.valueToTree(result.get(0)).path("occurrenceKey").asText());
         assertEquals(LocalTime.of(8, 0), result.get(0).getStartTime());
         assertEquals("C205", result.get(0).getRoom());
     }

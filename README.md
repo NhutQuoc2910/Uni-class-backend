@@ -1,52 +1,103 @@
-# Uni-Class - Spring Boot Backend Core
+# Uni-Class Backend
 
-> Hệ thống máy chủ phụ trách xử lý logic nghiệp vụ, quản lý lớp học, xác thực phân quyền và lõi thuật toán **Điểm danh Dynamic QR chống gian lận thời gian thực**.
+Spring Boot phục vụ Android và Web Admin. Dịch vụ xử lý đăng nhập JWT, phân quyền sinh viên/giảng viên/admin, OTP email, lớp và lịch học, tài liệu, bài tập, thông báo trong ứng dụng và điểm danh. REST dùng tiền tố `/api/v1`. STOMP qua WebSocket tại `/ws` cập nhật kết quả điểm danh.
 
----
+## Công nghệ và cấu hình
 
-## 1. Giới thiệu tổng quan
+- JDK 21, Spring Boot 3.3.4, Maven Wrapper, Spring Security và JPA.
+- PostgreSQL 16 tự quản. Flyway dùng `uniclass_migrator` để áp dụng SQL trong [db/migration](src/main/resources/db/migration). Spring kết nối bằng `uniclass_app` và kiểm tra schema với `ddl-auto: validate` trong profile `self-hosted`.
+- Spring nhận tệp qua `POST /api/v1/storage/upload`, lưu metadata vào PostgreSQL và ghi nội dung vào volume tại `/app/uploads`. Tệp riêng tư tải qua API theo quyền trên tài nguyên liên quan.
+- SMTP phục vụ OTP email. Danh sách thông báo tải qua API `GET /api/v1/notifications`. Khi app đang kết nối, Spring gửi sự kiện mới tới đích STOMP riêng `/user/queue/notifications`. App tải lại danh sách qua API khi mở lại. Các bước dựng demo dùng PostgreSQL và kho tệp cục bộ.
 
-**Uni-Class Backend** là dịch vụ trung tâm xử lý dữ liệu cho hệ sinh thái Uni-Class. Hệ thống phục vụ các yêu cầu API RESTful từ Mobile App (Java Android) và Web Admin (React Vite), đồng thời duy trì kênh WebSocket tương tác hai chiều để trình chiếu mã QR xoay vòng 30 giây và cập nhật Live Dashboard điểm danh tức thì.
+## Dựng trên máy sạch
 
----
+Chuẩn bị Docker với Compose v2. Nếu cần chạy Maven trực tiếp, cài JDK 21. Chạy các lệnh từ thư mục backend với cổng 18088 còn trống.
 
-## 2. Tech Stack
+Tạo tệp môi trường riêng với quyền đọc `0600`, ví dụ `~/.config/uniclass/backend-demo.env`. Đặt bí mật riêng cho lần dựng. Trong bảng, tên biến là khóa trong tệp môi trường.
 
-- **Ngôn ngữ & Nền tảng:** Java 21, Spring Boot 3.x.
-- **Bảo mật:** Spring Security 6, JWT Authentication, Role-based Access Control (`ROLE_STUDENT`, `ROLE_LECTURER`, `ROLE_ADMIN`).
-- **Thời gian thực:** Spring WebSocket, STOMP protocol.
-- **Cơ sở dữ liệu & Đám mây:**
-  - Supabase PostgreSQL (lưu trữ toàn bộ schema nghiệp vụ).
-  - Supabase Storage (quản lý file tài liệu bài giảng, tệp nộp bài).
-  - Supabase Realtime (đồng bộ dữ liệu không cần polling).
-- **Push Notification:** Firebase Admin SDK (FCM Topic & Direct Message).
-- **Triển khai & Vận hành:** Docker, Docker Compose, Nginx, Certbot SSL.
+| Biến | Giá trị cần đặt |
+|---|---|
+| `POSTGRES_ADMIN_PASSWORD`, `DB_MIGRATION_PASSWORD`, `DB_PASSWORD` | Ba mật khẩu riêng cho quản trị DB, Flyway và ứng dụng. |
+| `JWT_SECRET`, `OTP_HMAC_SECRET` | Hai chuỗi ngẫu nhiên độc lập. Có thể tạo mỗi chuỗi bằng `openssl rand -hex 32`. |
+| `DEMO_ADMIN_PASSWORD` | Mật khẩu khởi tạo `admin@uit.edu.vn` khi DB trống. |
+| `SEED_DEMO_DATA`, `DEMO_ACCOUNT_PASSWORD` | Đặt `SEED_DEMO_DATA=true` để tạo lớp và tài khoản mẫu trên DB thử mới. Đặt mật khẩu cho `lecturer@uit.edu.vn` và `student1@uit.edu.vn` đến `student3@uit.edu.vn`. |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | Cấu hình khi cần gửi OTP qua email. |
+| `STORAGE_TRUSTED_ORIGINS` | Origin HTTPS được backend tin cậy khi chuẩn hóa URL tệp tuyệt đối trên môi trường triển khai. |
 
----
 
-## 3. Cấu trúc thư mục nguồn
+Nếu volume đã chứa dữ liệu từ bản điểm danh QR, thực hiện mục **Chuyển từ QR sang điểm danh theo lịch** bên dưới trước khi chạy khối lệnh.
 
+Chạy khối Bash dưới đây sau khi tạo tệp môi trường. Nó dùng project, database, volume, mạng và container riêng cho demo. Flyway phải chạy thành công thì backend demo mới được khởi động.
+
+```bash
+bash <<'DEMO'
+set -euo pipefail
+demo_env="$HOME/.config/uniclass/backend-demo.env"
+export POSTGRES_DB=uniclass_demo
+export UNICLASS_EDGE_NETWORK=uniclass-backend-demo-edge
+export PORT=8080
+
+demo_override=$(mktemp)
+trap 'rm -f "$demo_override"' EXIT
+cat > "$demo_override" <<'COMPOSE'
+services:
+  edulens-backend:
+    container_name: uniclass-backend-demo-api
+    ports: !override
+      - "127.0.0.1:18088:8080"
+COMPOSE
+
+demo_compose() {
+  docker compose --env-file "$demo_env" -p uni-class-backend-demo \
+    -f docker-compose.yml -f "$demo_override" "$@"
+}
+demo_compose config --quiet
+demo_compose up -d --wait postgres
+demo_compose run --rm -T --no-deps migrate migrate </dev/null
+demo_compose up -d --no-deps --build edulens-backend
+DEMO
 ```
-backend/src/main/
-├── java/vn/edu/uit/Uni-Class/
-│   ├── config/              # SecurityConfig, WebSocketConfig, FirebaseConfig
-│   ├── controller/          # REST Controllers (Auth, Class, Attendance, Assignment)
-│   ├── dto/                 # Request & Response Data Transfer Objects
-│   │   ├── request/
-│   │   └── response/
-│   ├── entity/              # JPA Entities (mapping Supabase PostgreSQL)
-│   ├── exception/           # Custom Exceptions & Global Exception Handler
-│   ├── repository/          # Spring Data JPA Repositories
-│   ├── security/            # JwtAuthenticationFilter, CustomUserDetailsService
-│   ├── service/             # Business Logic Layer
-│   │   ├── AttendanceService.java
-│   │   ├── AssignmentService.java
-│   │   ├── ClassService.java
-│   │   └── NotificationService.java
-│   └── websocket/           # WebSocket Handlers, STOMP Channels
-└── resources/
-    ├── application.yml      # Cấu hình Spring Boot mặc định
-    ├── application-dev.yml  # Môi trường Development cục bộ
-    ├── application-prod.yml # Môi trường Production VPS
-    └── firebase-service-account.json (chứa credentials FCM)
+
+Mở API ở `http://127.0.0.1:18088/v3/api-docs`. Để dừng demo, chạy lại khối trên với bốn dòng gọi `demo_compose` được thay bằng `demo_compose down`. Volume demo được giữ để dùng lại.
+
+Kiểm tra tài liệu API tại `http://127.0.0.1:18088/swagger-ui.html` hoặc `http://127.0.0.1:18088/v3/api-docs`. Đăng nhập bằng Postman với `POST /api/v1/auth/login`, JSON có trường `identifier` và `password`. Dùng `data.accessToken` làm Bearer Token cho các API cần xác thực. Có thể minh họa `GET /api/v1/classes` bằng tài khoản sinh viên và `GET /api/v1/admin/overview` bằng tài khoản admin.
+
+Chạy Web Admin hoặc build Android trỏ về backend này theo README của từng repo. Khi Web Admin chạy Nginx trong Docker, cấu hình Web Admin vào mạng demo `uniclass-backend-demo-edge`.
+
+## Phát triển
+
+- `./mvnw -B test` chạy test thông thường. Job PostgreSQL trong [workflow CI/CD](.github/workflows/ci-cd.yml) dùng thêm `compose.postgres-test.yml` và `./mvnw -B '-Dtest=*PostgresIT' test` trên database thử.
+- `./mvnw spring-boot:run` chạy trực tiếp bằng JDK 21, mặc định ở cổng 8081. Để giữ cùng hành vi schema với bản demo, dùng profile `self-hosted` và trỏ datasource vào PostgreSQL đã chạy Flyway.
+- Controller, service, repository và entity nằm dưới [src/main/java/vn/edu/uit/edulens](src/main/java/vn/edu/uit/edulens). Cấu hình ứng dụng nằm trong [src/main/resources](src/main/resources).
+
+## Triển khai lên VPS
+
+CD dùng project `uni-class-backend` và tệp `$HOME/.config/uniclass/backend-self-hosted.env`. [Workflow CI/CD](.github/workflows/ci-cd.yml) xác minh cấu hình, volume, Flyway và HTTPS. CI bổ sung `compose.postgres-test.yml` để Maven truy cập PostgreSQL thử qua localhost.
+
+### Chuyển từ QR sang điểm danh theo lịch
+
+Hai API mở phiên và check-in đổi định dạng ngay trên các route hiện tại. Hẹn một cửa sổ chuyển đổi giữa hai buổi học. Chuẩn bị sẵn APK cùng đợt cho cả giảng viên và sinh viên, image backend đã kiểm thử và bản backend/APK QR tương ứng để phục hồi.
+
+1. Ngừng mở phiên QR mới. Để giảng viên và sinh viên hoàn tất các lượt đang diễn ra bằng ứng dụng cũ, đối chiếu danh sách và chốt qua API cũ. Trên V2, truy vấn sau phải trả về **0 dòng** trước khi chuyển. Nếu môi trường đã ở V3, thêm điều kiện `AND occurrence_key IS NULL` để tìm riêng phiên QR.
+
+   ```sql
+   SELECT class_id, id, created_at FROM public.attendance_sessions WHERE status = 'OPEN';
+   ```
+
+2. Chặn lưu lượng vào API, đợi các yêu cầu đang xử lý kết thúc và dừng tất cả instance backend cũ. Chạy lại truy vấn, lưu mốc SHA/image, sao lưu DB bằng `pg_dump -Fc` và volume uploads ở cùng mốc sau khi đã ngừng ghi. Kiểm tra khả năng khôi phục trước khi tiếp tục.
+3. Chạy Flyway `migrate`, `validate`, `info` bằng Compose của môi trường đích. V4 kiểm tra mọi phiên `OPEN` có khóa buổi học, V3 yêu cầu khóa và hạn đóng cùng có giá trị. Nếu V4 báo `attendance_sessions_open_requires_occurrence`, giữ API ở chế độ bảo trì và kiểm tra phiên cụ thể. Nếu cần cho sinh viên hoàn tất bằng QR, khôi phục bộ DB/volume và backend cũ tại mốc ngừng ghi, hoàn tất bước 1 rồi thử lại. CD ở chế độ `validate-only` sẽ dừng khi còn migration Pending.
+4. Khởi động riêng backend mới. Trong cửa sổ bảo trì, dùng APK mới và một lớp thử có buổi học đang diễn ra. Giảng viên lấy `occurrenceKey` từ lịch, gửi khóa và `location` khi mở phiên. Sinh viên gửi `sessionId`, `deviceId` và `location` tới `POST /api/v1/attendance/check-in`. Chốt qua backend mới, kiểm tra danh sách có mặt/vắng, thời điểm đóng, lịch sử QR ở Web Admin rồi mở lưu lượng cho hai nhóm người dùng đã cập nhật APK.
+
+**Quay lui.** Khi chưa mở lại lưu lượng, dừng backend mới, khôi phục DB và uploads từ cùng bản sao tại bước 2, khởi động đúng image QR và dùng lại APK QR. Nếu đã có dữ liệu mới, ngừng ghi và sao lưu thêm trạng thái hiện tại. Ưu tiên sửa tiếp trên backend hỗ trợ phiên theo lịch. Nếu bắt buộc quay về QR, khôi phục bộ cũ trong môi trường cô lập, đối soát và chuyển các thay đổi phát sinh trước khi chuyển lưu lượng. Các phiên theo lịch cần được chốt bằng backend mới và đối soát danh sách trước khi xuất kết quả. Bật image QR trực tiếp trên DB đã nâng cấp có thể ghi lượt quá hạn hoặc chốt thiếu sinh viên. Giữ các bản sao đến khi đối soát xong.
+
+### Kiểm kê kho tệp khi chuyển từ bản Compose cũ
+
+Trước khi đổi cấu hình, xác định volume đang gắn tại `/app/uploads` và tìm volume tên cũ trên đúng Docker host.
+
+```bash
+docker inspect edulens-backend --format \
+  '{{range .Mounts}}{{if eq .Type "volume"}}{{if eq .Destination "/app/uploads"}}{{.Name}}{{end}}{{end}}{{end}}'
+docker volume ls --filter label=com.docker.compose.volume=edulens-uploads
 ```
+
+Bản VPS hiện hành đã dùng `uni-class-backend_uniclass-uploads`. Nếu một môi trường vẫn dùng volume cũ `<project>_edulens-uploads`, kiểm kê tệp và đối chiếu với tham chiếu trong database. Nếu còn tệp cần giữ, dừng ghi để sao lưu database và kho tệp cùng một mốc. Chuyển những tệp đã đối chiếu sang volume đích, giữ quyền sở hữu và kiểm chứng đường dẫn, nội dung và quyền tải qua API bằng tài khoản phù hợp. Giữ volume cũ đến khi xác minh xong. CD dùng preflight để phát hiện mount sai và dừng trước khi thay container.

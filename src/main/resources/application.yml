@@ -9,8 +9,7 @@ spring:
       max-request-size: 30MB
 
   datasource:
-    # Hỗ trợ cả SPRING_DATASOURCE_URL, DB_JDBC_URL (midterm_plan) và DB_URL
-    url: ${SPRING_DATASOURCE_URL:${DB_JDBC_URL:${DB_URL:jdbc:postgresql://localhost:5432/edulens}}}
+    url: jdbc:postgresql://localhost:5432/edulens
     username: ${SPRING_DATASOURCE_USERNAME:${DB_USERNAME:postgres}}
     password: ${SPRING_DATASOURCE_PASSWORD:${DB_PASSWORD:postgres}}
     driver-class-name: org.postgresql.Driver
@@ -20,8 +19,6 @@ spring:
       idle-timeout: 30000
       max-lifetime: 1800000
       connection-timeout: 20000
-      data-source-properties:
-        prepareThreshold: 0 # Tránh lỗi PgBouncer khi dùng Supabase Pooler
 
   jpa:
     open-in-view: false
@@ -65,8 +62,6 @@ storage:
 
 # Application feature flags & configuration
 app:
-  attendance:
-    allow-demo-bypass: ${ALLOW_DEMO_BYPASS:false}
   demo:
     seed-enabled: ${SEED_DEMO_DATA:false}
     admin-password: ${DEMO_ADMIN_PASSWORD:}

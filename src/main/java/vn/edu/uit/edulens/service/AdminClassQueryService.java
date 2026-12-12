@@ -99,12 +99,20 @@ public class AdminClassQueryService {
             }
         }
 
+        Map<UUID, Set<UUID>> sealedByStudent = new HashMap<>();
+        if (closedSessions.stream().anyMatch(session -> session.getOccurrenceKey() != null)) {
+            for (var rowRecord : records.findSealedSessionStudentsByClassId(id)) {
+                sealedByStudent.computeIfAbsent(rowRecord.getStudentId(), ignored -> new HashSet<>())
+                        .add(rowRecord.getSessionId());
+            }
+        }
+
         List<AdminClassMemberItem> memberItems = memberEntities.stream()
                 .filter(m -> m.getStudent() != null)
                 .sorted(Comparator.comparing((ClassMember m) -> m.getStudent().getFullName(),
                                 Comparator.nullsLast(String::compareToIgnoreCase))
                         .thenComparing(m -> m.getStudent().getId()))
-                .map(member -> toMemberItem(member, closedSessions, presentByStudent))
+                .map(member -> toMemberItem(member, closedSessions, presentByStudent, sealedByStudent))
                 .toList();
 
         return AdminClassDetailResponse.from(
@@ -132,15 +140,20 @@ public class AdminClassQueryService {
     private AdminClassMemberItem toMemberItem(
             ClassMember member,
             List<AttendanceSession> closedSessions,
-            Map<UUID, Set<UUID>> presentByStudent
+            Map<UUID, Set<UUID>> presentByStudent,
+            Map<UUID, Set<UUID>> sealedByStudent
     ) {
         User student = member.getStudent();
         Set<UUID> presentSessionIds = presentByStudent.getOrDefault(student.getId(), Set.of());
+        Set<UUID> sealedSessionIds = sealedByStudent.getOrDefault(student.getId(), Set.of());
         long eligible = 0;
         long present = 0;
         for (AttendanceSession session : closedSessions) {
-            if (member.getJoinedAt() != null && session.getCreatedAt() != null
-                    && !member.getJoinedAt().isAfter(session.getCreatedAt())) {
+            boolean expected = session.getOccurrenceKey() != null
+                    ? sealedSessionIds.contains(session.getId())
+                    : member.getJoinedAt() != null && session.getCreatedAt() != null
+                            && !member.getJoinedAt().isAfter(session.getCreatedAt());
+            if (expected) {
                 eligible++;
                 if (presentSessionIds.contains(session.getId())) {
                     present++;
