@@ -11,7 +11,6 @@ public class UpdateProfileRequest {
     private String fullName;
     private String phone;
     private String avatarUrl;
-    private String fcmToken;
     private String studentId;
     private String lecturerId;
     private String faculty;

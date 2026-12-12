@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(properties = {
         "spring.jpa.hibernate.ddl-auto=validate",
-        "firebase.config-path=disabled-for-admin-postgres-tests.json",
+        
         "app.demo.seed-enabled=false",
         "app.demo.require-configured-passwords=true",
         "app.demo.admin-password=TestOnlyAdmin@2026",

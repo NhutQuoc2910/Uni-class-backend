@@ -52,15 +52,15 @@ public class AttendanceService {
     @Autowired(required = false)
     private SimpMessagingTemplate messagingTemplate;
 
-    @Autowired(required = false)
-    private FirebaseService firebaseService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private NotificationService notificationService;
+
+    public void setNotificationService(NotificationService notificationService) {
+        this.notificationService = notificationService;
+    }
 
     public void setMessagingTemplate(SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
-    }
-
-    public void setFirebaseService(FirebaseService firebaseService) {
-        this.firebaseService = firebaseService;
     }
 
     @Value("${app.attendance.allow-demo-bypass:false}")
@@ -133,29 +133,14 @@ public class AttendanceService {
         AttendanceSession saved = attendanceSessionRepository.save(session);
         AttendanceSession effective = saved != null ? saved : session;
 
-        notifySessionOpenedAfterCommit(classId, cc.getName(), effective.getId());
-        return toLiveSessionResponse(effective);
-    }
+        notifySessionOpened(classId, cc.getName(), effective.getId());
 
-    private void notifySessionOpenedAfterCommit(UUID classId, String className, UUID sessionId) {
-        if (firebaseService == null) {
-            return;
-        }
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            notifySessionOpened(classId, className, sessionId);
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                notifySessionOpened(classId, className, sessionId);
-            }
-        });
+        return toLiveSessionResponse(effective);
     }
 
     private void notifySessionOpened(UUID classId, String className, UUID sessionId) {
         try {
-            firebaseService.notifyClassStudents(
+            notificationService.notifyClassStudents(
                     classId,
                     "Điểm danh: " + className,
                     "Phiên điểm danh đã được mở. Vui lòng quét mã QR để điểm danh.",

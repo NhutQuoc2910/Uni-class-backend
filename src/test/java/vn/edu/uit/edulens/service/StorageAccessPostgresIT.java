@@ -51,7 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "spring.jpa.hibernate.ddl-auto=validate",
         "spring.flyway.enabled=false",
-        "firebase.config-path=disabled-for-admin-postgres-tests.json",
+        
         "app.demo.seed-enabled=false",
         "storage.trusted-origins=https://api.uniclass.example"
 })

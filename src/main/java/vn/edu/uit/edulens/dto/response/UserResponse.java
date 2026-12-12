@@ -21,7 +21,6 @@ public class UserResponse {
     private Role role;
     private UserStatus status;
     private String avatarUrl;
-    private String fcmToken;
     private String studentId;
     private String lecturerId;
     private String faculty;
@@ -41,7 +40,6 @@ public class UserResponse {
                 .role(user.getRole())
                 .status(user.getStatus())
                 .avatarUrl(user.getAvatarUrl())
-                .fcmToken(user.getFcmToken())
                 .studentId(user.getStudentId())
                 .lecturerId(user.getLecturerId())
                 .faculty(user.getFaculty())

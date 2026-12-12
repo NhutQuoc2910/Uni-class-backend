@@ -14,6 +14,7 @@ import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
+import org.springframework.messaging.simp.config.SimpleBrokerRegistration;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.MessageBuilder;
@@ -110,9 +111,14 @@ public class RealtimeAndNotificationIntegrationTest {
             verify(endpointRegistry, times(2)).addEndpoint("/ws");
 
             MessageBrokerRegistry brokerRegistry = mock(MessageBrokerRegistry.class);
+            SimpleBrokerRegistration brokerRegistration = mock(SimpleBrokerRegistration.class);
+            when(brokerRegistry.enableSimpleBroker("/topic", "/queue")).thenReturn(brokerRegistration);
+            when(brokerRegistration.setTaskScheduler(any())).thenReturn(brokerRegistration);
+            when(brokerRegistration.setHeartbeatValue(any(long[].class))).thenReturn(brokerRegistration);
             config.configureMessageBroker(brokerRegistry);
             verify(brokerRegistry).enableSimpleBroker("/topic", "/queue");
             verify(brokerRegistry).setApplicationDestinationPrefixes("/app");
+            verify(brokerRegistry).setUserDestinationPrefix("/user");
 
             ChannelRegistration channelRegistration = mock(ChannelRegistration.class);
             config.configureClientInboundChannel(channelRegistration);
@@ -290,7 +296,7 @@ public class RealtimeAndNotificationIntegrationTest {
         @Mock
         private SimpMessagingTemplate messagingTemplate;
         @Mock
-        private FirebaseService firebaseService;
+        private NotificationService notificationService;
 
         @InjectMocks
         private AttendanceService attendanceService;
@@ -314,7 +320,6 @@ public class RealtimeAndNotificationIntegrationTest {
                     .id(studentId)
                     .fullName("Nguyễn Văn An")
                     .role(Role.ROLE_STUDENT)
-                    .fcmToken("fcm-student-token")
                     .build();
 
             User ownerLecturer = User.builder()
@@ -343,7 +348,7 @@ public class RealtimeAndNotificationIntegrationTest {
                     .build();
 
             attendanceService.setMessagingTemplate(messagingTemplate);
-            attendanceService.setFirebaseService(firebaseService);
+            attendanceService.setNotificationService(notificationService);
         }
 
         @Test
@@ -429,7 +434,7 @@ public class RealtimeAndNotificationIntegrationTest {
             attendanceService.openSession(classId, request, lecturerId);
 
             ArgumentCaptor<Map<String, String>> dataCaptor = ArgumentCaptor.forClass(Map.class);
-            verify(firebaseService).notifyClassStudents(
+            verify(notificationService).notifyClassStudents(
                     eq(classId),
                     contains("Điểm danh"),
                     contains("Phiên điểm danh đã được mở"),
@@ -444,7 +449,7 @@ public class RealtimeAndNotificationIntegrationTest {
     }
 
     @Nested
-    @DisplayName("Class & Assignment Service FCM Push Triggers")
+    @DisplayName("Class & Assignment Self-hosted Notification Triggers")
     class DomainPushNotificationTests {
 
         @Mock
@@ -454,7 +459,7 @@ public class RealtimeAndNotificationIntegrationTest {
         @Mock
         private AssignmentRepository assignmentRepository;
         @Mock
-        private FirebaseService firebaseService;
+        private NotificationService notificationService;
 
         @Mock
         private ClassAccessService classAccess;
@@ -478,8 +483,8 @@ public class RealtimeAndNotificationIntegrationTest {
                     .status(ClassStatus.ACTIVE)
                     .build();
 
-            classService.setFirebaseService(firebaseService);
-            assignmentService.setFirebaseService(firebaseService);
+            classService.setNotificationService(notificationService);
+            assignmentService.setNotificationService(notificationService);
         }
 
         @Test
@@ -496,7 +501,7 @@ public class RealtimeAndNotificationIntegrationTest {
 
             classService.createMaterial(classId, UUID.randomUUID(), request);
 
-            verify(firebaseService).notifyClassStudents(
+            verify(notificationService).notifyClassStudents(
                     eq(classId),
                     contains("Thông báo khẩn"),
                     eq("Thay đổi phòng thi cuối kỳ"),
@@ -518,7 +523,7 @@ public class RealtimeAndNotificationIntegrationTest {
 
             assignmentService.createAssignment(classId, UUID.randomUUID(), request);
 
-            verify(firebaseService).notifyClassStudents(
+            verify(notificationService).notifyClassStudents(
                     eq(classId),
                     contains("Bài tập mới"),
                     contains("2026-11-20"),
@@ -527,42 +532,4 @@ public class RealtimeAndNotificationIntegrationTest {
         }
     }
 
-    @Nested
-    @DisplayName("FirebaseService Token Extraction & Partitioning Tests")
-    class FirebaseServiceTests {
-
-        @Mock
-        private ClassMemberRepository classMemberRepository;
-
-        @InjectMocks
-        private FirebaseService firebaseService;
-
-        @Test
-        @DisplayName("notifyClassStudents queries repository and deduplicates non-empty FCM tokens")
-        void testNotifyClassStudentsTokenExtraction() {
-            UUID classId = UUID.randomUUID();
-
-            when(classMemberRepository.findFcmTokensByCourseClassId(classId))
-                    .thenReturn(List.of("token-1", "token-2", "  ", "token-1"));
-
-            // Without active FirebaseApp, sendMulticastNotification gracefully logs warning and returns
-            assertDoesNotThrow(() -> firebaseService.notifyClassStudents(
-                    classId,
-                    "Tiêu đề",
-                    "Nội dung",
-                    Map.of("key", "val")
-            ));
-
-            verify(classMemberRepository).findFcmTokensByCourseClassId(classId);
-        }
-
-        @Test
-        @DisplayName("FirebaseService handles null or empty inputs gracefully")
-        void testHandlesNullSafely() {
-            assertDoesNotThrow(() -> firebaseService.notifyClassStudents(null, "Title", "Body", Map.of()));
-            assertDoesNotThrow(() -> firebaseService.sendMulticastNotification(null, "Title", "Body", Map.of()));
-            assertDoesNotThrow(() -> firebaseService.sendMulticastNotification(Collections.emptyList(), "Title", "Body", Map.of()));
-            assertDoesNotThrow(() -> firebaseService.sendMulticastNotification(List.of("", "   "), "Title", "Body", Map.of()));
-        }
-    }
 }
