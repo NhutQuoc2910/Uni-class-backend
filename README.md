@@ -48,19 +48,53 @@ backend/src/main/
     └── firebase-service-account.json (chứa credentials FCM)
 ```
 
-## Chạy backend với Docker Compose
+## Chạy backend thử với Docker Compose
 
-Dùng `docker-compose.yml` cho backend, PostgreSQL và Flyway. Tạo một tệp env riêng ngoài repo với quyền `0600`, rồi cung cấp `POSTGRES_ADMIN_PASSWORD`, `DB_MIGRATION_PASSWORD`, `DB_PASSWORD`, `JWT_SECRET` và `OTP_HMAC_SECRET`. Với database mới, đặt thêm `DEMO_ADMIN_PASSWORD` để tạo admin ban đầu.
+Từ thư mục backend, tạo `$HOME/.config/uniclass/backend-demo.env` với quyền `0600`. Dùng giá trị riêng cho `POSTGRES_ADMIN_PASSWORD`, `DB_MIGRATION_PASSWORD`, `DB_PASSWORD`, `JWT_SECRET`, `OTP_HMAC_SECRET` và `DEMO_ADMIN_PASSWORD`. Chạy cả khối Bash dưới đây. Nó dùng project, database, volume, mạng và container riêng cho demo. Flyway phải chạy thành công thì backend demo mới được khởi động.
 
 ```bash
-backend_env="$HOME/.config/uniclass/backend-demo.env"
-backend_compose() {
-  docker compose --env-file "$backend_env" -p uni-class-backend -f docker-compose.yml "$@"
+bash <<'DEMO'
+set -euo pipefail
+demo_env="$HOME/.config/uniclass/backend-demo.env"
+export POSTGRES_DB=uniclass_demo
+export UNICLASS_EDGE_NETWORK=uniclass-backend-demo-edge
+export PORT=8080
+
+demo_override=$(mktemp)
+trap 'rm -f "$demo_override"' EXIT
+cat > "$demo_override" <<'COMPOSE'
+services:
+  edulens-backend:
+    container_name: uniclass-backend-demo-api
+    ports: !override
+      - "127.0.0.1:18088:8080"
+COMPOSE
+
+demo_compose() {
+  docker compose --env-file "$demo_env" -p uni-class-backend-demo \
+    -f docker-compose.yml -f "$demo_override" "$@"
 }
-backend_compose config --quiet
-backend_compose up -d --wait postgres
-backend_compose run --rm -T --no-deps migrate migrate </dev/null
-backend_compose up -d --no-deps --build edulens-backend
+demo_compose config --quiet
+demo_compose up -d --wait postgres
+demo_compose run --rm -T --no-deps migrate migrate </dev/null
+demo_compose up -d --no-deps --build edulens-backend
+DEMO
 ```
 
-VPS dùng tệp `$HOME/.config/uniclass/backend-self-hosted.env`. CI bổ sung `compose.postgres-test.yml` để Maven truy cập PostgreSQL thử qua localhost. Xem [workflow](.github/workflows/ci-cd.yml) để đối chiếu lệnh triển khai.
+Mở API ở `http://127.0.0.1:18088/v3/api-docs`. Để dừng demo, chạy lại khối trên với bốn dòng gọi `demo_compose` được thay bằng `demo_compose down`. Volume demo được giữ để dùng lại.
+
+## Triển khai lên VPS
+
+CD dùng project `uni-class-backend` và tệp `$HOME/.config/uniclass/backend-self-hosted.env`. [Workflow CI/CD](.github/workflows/ci-cd.yml) xác minh cấu hình, volume, Flyway và HTTPS. CI bổ sung `compose.postgres-test.yml` để Maven truy cập PostgreSQL thử qua localhost.
+
+### Kiểm kê kho tệp khi chuyển từ bản Compose cũ
+
+Trước khi đổi cấu hình, xác định volume đang gắn tại `/app/uploads` và tìm volume tên cũ trên đúng Docker host.
+
+```bash
+docker inspect edulens-backend --format \
+  '{{range .Mounts}}{{if eq .Type "volume"}}{{if eq .Destination "/app/uploads"}}{{.Name}}{{end}}{{end}}{{end}}'
+docker volume ls --filter label=com.docker.compose.volume=edulens-uploads
+```
+
+Bản VPS hiện hành đã dùng `uni-class-backend_uniclass-uploads`. Nếu một môi trường vẫn dùng volume cũ `<project>_edulens-uploads`, kiểm kê tệp và đối chiếu với tham chiếu trong database. Nếu còn tệp cần giữ, dừng ghi để sao lưu database và kho tệp cùng một mốc. Chuyển những tệp đã đối chiếu sang volume đích, giữ quyền sở hữu và kiểm chứng đường dẫn, nội dung và quyền tải qua API bằng tài khoản phù hợp. Giữ volume cũ đến khi xác minh xong. CD dùng preflight để phát hiện mount sai và dừng trước khi thay container.
