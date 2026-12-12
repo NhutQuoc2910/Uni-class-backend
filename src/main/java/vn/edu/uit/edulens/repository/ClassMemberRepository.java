@@ -26,8 +26,10 @@ public interface ClassMemberRepository extends JpaRepository<ClassMember, UUID> 
     long countByCourseClassId(UUID classId);
     long countByStudentId(UUID studentId);
 
-    @Query("SELECT DISTINCT cm.student.fcmToken FROM ClassMember cm WHERE cm.courseClass.id = :classId AND cm.student.fcmToken IS NOT NULL AND TRIM(cm.student.fcmToken) <> ''")
-    List<String> findFcmTokensByCourseClassId(@Param("classId") UUID classId);
+
+    /** Principal name used by Spring WebSocket user destinations is the account email. */
+    @Query("SELECT DISTINCT cm.student.email FROM ClassMember cm WHERE cm.courseClass.id = :classId")
+    List<String> findStudentEmailsByCourseClassId(@Param("classId") UUID classId);
     @Query("""
             select m.courseClass.id as classId, count(m.id) as memberCount
             from ClassMember m

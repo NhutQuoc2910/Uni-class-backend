@@ -104,6 +104,12 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
             log.warn("WebSocket SUBSCRIBE rejected: wildcard or empty destination {}", destination);
             throw new AccessDeniedException("Wildcard or invalid subscription destination is not permitted");
         }
+        if ("/user/queue/notifications".equals(destination)) {
+            return;
+        }
+        if (destination.startsWith("/user/") || destination.startsWith("/queue/")) {
+            throw new AccessDeniedException("Subscription to this user/broker destination is not permitted");
+        }
         if (destination.startsWith("/topic/")) {
             Matcher matcher = ATTENDANCE_LIVE_TOPIC.matcher(destination);
             if (!matcher.matches()) {
@@ -134,11 +140,14 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
             throw new AccessDeniedException("Authentication required for WebSocket SEND");
         }
         String destination = accessor.getDestination();
-        if (StringUtils.hasText(destination)
-                && (destination.equals("/topic") || destination.startsWith("/topic/")
-                || destination.contains("*") || destination.contains("?"))) {
+        if (!StringUtils.hasText(destination)
+                || !destination.startsWith("/app/")
+                || destination.startsWith("/topic/")
+                || destination.startsWith("/queue/")
+                || destination.startsWith("/user/")
+                || destination.contains("*") || destination.contains("?")) {
             log.warn("WebSocket SEND rejected: client cannot publish to {}", destination);
-            throw new AccessDeniedException("Publishing to broker topic destinations is not permitted");
+            throw new AccessDeniedException("Client may only send to application destinations");
         }
     }
 

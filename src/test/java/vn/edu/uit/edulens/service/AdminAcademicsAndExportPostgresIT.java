@@ -59,7 +59,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest(properties = {
         "spring.jpa.hibernate.ddl-auto=validate",
-        "firebase.config-path=disabled-for-admin-postgres-tests.json",
+        
         "app.demo.seed-enabled=false"
 })
 class AdminAcademicsAndExportPostgresIT {

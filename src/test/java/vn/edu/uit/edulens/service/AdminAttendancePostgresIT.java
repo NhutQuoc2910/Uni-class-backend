@@ -51,7 +51,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 @SpringBootTest(properties = {
         "spring.jpa.hibernate.ddl-auto=validate",
-        "firebase.config-path=disabled-for-admin-postgres-tests.json",
+        
         "app.demo.seed-enabled=false"
 })
 class AdminAttendancePostgresIT {
