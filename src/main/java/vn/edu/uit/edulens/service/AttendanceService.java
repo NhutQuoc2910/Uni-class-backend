@@ -67,7 +67,7 @@ public class AttendanceService {
     private SimpMessagingTemplate messagingTemplate;
 
     @Autowired(required = false)
-    private FirebaseService firebaseService;
+    private NotificationService notificationService;
 
     @Transactional
     public LiveAttendanceSessionResponse openSession(UUID classId, OpenAttendanceSessionRequest request, UUID lecturerId) {
@@ -105,19 +105,11 @@ public class AttendanceService {
                 .createdAt(openedAt)
                 .build());
 
-        if (firebaseService != null) {
-            String name = course.getName();
-            String sessionId = session.getId().toString();
-            afterCommit(() -> {
-                try {
-                    firebaseService.notifyClassStudents(classId, "Điểm danh: " + name,
-                            "Phiên đã mở. Hãy mở Uni-Class để điểm danh.",
-                            Map.of("type", "ATTENDANCE_SESSION_OPEN", "classId", classId.toString(),
-                                    "sessionId", sessionId));
-                } catch (Exception error) {
-                    log.warn("Failed to notify students of attendance session {}", sessionId, error);
-                }
-            });
+        if (notificationService != null) {
+            notificationService.notifyClassStudents(classId, "Điểm danh: " + course.getName(),
+                    "Phiên đã mở. Hãy mở Uni-Class để điểm danh.",
+                    Map.of("type", "ATTENDANCE_SESSION_OPEN", "classId", classId.toString(),
+                            "sessionId", session.getId().toString(), "occurrenceKey", session.getOccurrenceKey()));
         }
         return toLiveSessionResponse(session);
     }

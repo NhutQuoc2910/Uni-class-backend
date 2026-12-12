@@ -54,9 +54,6 @@ public class UserService {
             user.setAvatarUrl(fileAccess.attachManagedFile(request.getAvatarUrl(), userId, Set.of("avatars"), user.getAvatarUrl()));
         }
 
-        if (request.getFcmToken() != null) {
-            user.setFcmToken(request.getFcmToken());
-        }
 
         if (request.getFaculty() != null && user.getRole() == Role.ROLE_LECTURER) {
             user.setFaculty(request.getFaculty().trim());

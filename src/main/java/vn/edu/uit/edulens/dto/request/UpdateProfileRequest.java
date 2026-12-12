@@ -13,7 +13,6 @@ public class UpdateProfileRequest {
     private String fullName;
     private String phone;
     private String avatarUrl;
-    private String fcmToken;
     private String faculty;
     private String educationProgram;
     private String academicDegree;

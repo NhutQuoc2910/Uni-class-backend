@@ -33,8 +33,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
-@SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=validate", "app.demo.seed-enabled=false",
-        "firebase.config-path=disabled-for-attendance-tests.json"})
+@SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=validate", "app.demo.seed-enabled=false"})
 class AttendanceLifecyclePostgresIT {
     @DynamicPropertySource
     static void useDisposableDatabase(DynamicPropertyRegistry registry) {
