@@ -57,11 +57,11 @@ public class AssignmentService {
     private final ClassAccessService classAccess;
     private final FileAccessService fileAccess;
 
-    @Autowired(required = false)
-    private FirebaseService firebaseService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private NotificationService notificationService;
 
-    public void setFirebaseService(FirebaseService firebaseService) {
-        this.firebaseService = firebaseService;
+    public void setNotificationService(NotificationService notificationService) {
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -113,10 +113,10 @@ public class AssignmentService {
         Assignment saved = assignmentRepository.save(assignment);
         Assignment effective = saved != null ? saved : assignment;
 
-        if (Boolean.TRUE.equals(request.getNotifyStudents()) && firebaseService != null) {
+        if (Boolean.TRUE.equals(request.getNotifyStudents()) && notificationService != null) {
             try {
                 String deadlineDisplay = request.getDeadline() != null ? request.getDeadline() : "";
-                firebaseService.notifyClassStudents(
+                notificationService.notifyClassStudents(
                         classId,
                         "Bài tập mới: " + effective.getTitle(),
                         "Hạn nộp: " + deadlineDisplay,

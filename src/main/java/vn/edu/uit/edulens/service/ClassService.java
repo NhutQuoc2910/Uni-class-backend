@@ -77,11 +77,11 @@ public class ClassService {
         this.attendance = attendance;
     }
 
-    @Autowired(required = false)
-    private FirebaseService firebaseService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private NotificationService notificationService;
 
-    public void setFirebaseService(FirebaseService firebaseService) {
-        this.firebaseService = firebaseService;
+    public void setNotificationService(NotificationService notificationService) {
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -332,14 +332,14 @@ public class ClassService {
         Material saved = materialRepository.save(material);
         Material effective = saved != null ? saved : material;
 
-        if (isAnnouncement && firebaseService != null) {
+        if (isAnnouncement && notificationService != null) {
             try {
                 String notifTitle = isUrgentAnn
                         ? "Thông báo khẩn: " + effective.getTitle()
                         : "Thông báo mới: " + cc.getName();
                 String notifBody = effective.getTitle();
                 String content = effective.getFileUrl() != null ? effective.getFileUrl() : "";
-                firebaseService.notifyClassStudents(
+                notificationService.notifyClassStudents(
                         classId,
                         notifTitle,
                         notifBody,

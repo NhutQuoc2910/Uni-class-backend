@@ -7,7 +7,7 @@ Spring Boot phục vụ Android và Web Admin. Dịch vụ xử lý đăng nhậ
 - JDK 21, Spring Boot 3.3.4, Maven Wrapper, Spring Security và JPA.
 - PostgreSQL 16 tự quản. Flyway dùng `uniclass_migrator` để áp dụng SQL trong [db/migration](src/main/resources/db/migration). Spring kết nối bằng `uniclass_app` và kiểm tra schema với `ddl-auto: validate` trong profile `self-hosted`.
 - Spring nhận tệp qua `POST /api/v1/storage/upload`, lưu metadata vào PostgreSQL và ghi nội dung vào volume tại `/app/uploads`. Tệp riêng tư tải qua API theo quyền trên tài nguyên liên quan.
-- SMTP phục vụ OTP email. Thông báo bản demo dùng API `GET /api/v1/notifications`. Mã nguồn còn tích hợp FCM tùy chọn. Các bước dựng demo dùng PostgreSQL và kho tệp cục bộ.
+- SMTP phục vụ OTP email. Danh sách thông báo tải qua API `GET /api/v1/notifications`. Khi app đang kết nối, Spring gửi sự kiện mới tới đích STOMP riêng `/user/queue/notifications`. App tải lại danh sách qua API khi mở lại. Các bước dựng demo dùng PostgreSQL và kho tệp cục bộ.
 
 ## Dựng trên máy sạch
 

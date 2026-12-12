@@ -72,8 +72,6 @@ public class User {
     @Column(name = "position", length = 50)
     private String position;
 
-    @Column(name = "fcm_token")
-    private String fcmToken;
 
     @Column(name = "otp_code", length = 64)
     private String otpCode;

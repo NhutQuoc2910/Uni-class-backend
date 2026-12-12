@@ -1,7 +1,8 @@
 spring:
   application:
     name: edulens-backend
-
+  main:
+    allow-bean-definition-overriding: true
   servlet:
     multipart:
       max-file-size: 25MB
@@ -53,9 +54,6 @@ jwt:
   otp-expiration-minutes: 5
   otp-hmac-secret: ${OTP_HMAC_SECRET:UniClassDefaultHmacSecretKey2026Fixed}
 
-# Firebase configuration
-firebase:
-  config-path: ${FIREBASE_CONFIG_PATH:firebase-service-account.json}
 
 # Storage configuration
 storage:

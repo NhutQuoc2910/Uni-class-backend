@@ -13,8 +13,7 @@ import vn.edu.uit.edulens.dto.response.admin.AdminSearchItem;
 import vn.edu.uit.edulens.repository.AdminSearchRepository;
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=validate", "app.demo.seed-enabled=false",
-        "firebase.config-path=disabled-for-admin-postgres-tests.json"})
+@SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=validate", "app.demo.seed-enabled=false"})
 @Transactional
 class AdminSearchPostgresIT {
     @DynamicPropertySource

@@ -33,8 +33,6 @@ jwt:
   expiration-ms: 3600000
   otp-expiration-minutes: 5
 
-firebase:
-  config-path: firebase-service-account.json
 
 storage:
   local-dir: target/test-uploads
