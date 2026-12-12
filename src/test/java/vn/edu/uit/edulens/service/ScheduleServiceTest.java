@@ -7,6 +7,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import vn.edu.uit.edulens.dto.request.CreateClassScheduleRequest;
 import vn.edu.uit.edulens.dto.response.ClassScheduleResponse;
 import vn.edu.uit.edulens.dto.response.ScheduleExceptionResponse;
 import vn.edu.uit.edulens.dto.response.SemesterScheduleResponse;
@@ -98,6 +99,44 @@ class ScheduleServiceTest {
         assertEquals(ErrorCode.SCHEDULE_CONFLICT, assertThrows(AppException.class,
                 () -> scheduleService.revokeException(classId, makeup.getId(), lecturerId)).getErrorCode());
         assertEquals(ScheduleExceptionStatus.PUBLISHED, makeup.getStatus());
+    }
+
+    @Test
+    void editingBaseHoursRevalidatesPublishedOverridesThatInheritABoundary() {
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
+        when(classScheduleRepository.findById(schedule1.getId())).thenReturn(Optional.of(schedule1));
+        when(classScheduleRepository.save(schedule1)).thenReturn(schedule1);
+        LocalDate date = schedule1.getStartDate().with(java.time.temporal.TemporalAdjusters.nextOrSame(
+                java.time.DayOfWeek.TUESDAY));
+        ScheduleException exception = ScheduleException.builder().classSchedule(schedule1).originalDate(date)
+                .exceptionType(ScheduleExceptionType.MODIFIED).status(ScheduleExceptionStatus.PUBLISHED)
+                .startTime(LocalTime.of(10, 0)).build();
+        when(scheduleExceptionRepository.findByClassScheduleId(schedule1.getId())).thenReturn(List.of(exception));
+        var edit = new CreateClassScheduleRequest(2, LocalTime.of(9, 0), LocalTime.of(9, 30), "C201",
+                schedule1.getStartDate(), schedule1.getEndDate());
+
+        assertEquals(ErrorCode.INVALID_SCHEDULE_EXCEPTION, assertThrows(AppException.class,
+                () -> scheduleService.updateSchedule(classId, schedule1.getId(), lecturerId, edit)).getErrorCode());
+        exception.setStartTime(null);
+        exception.setEndTime(edit.getStartTime());
+        assertEquals(ErrorCode.INVALID_SCHEDULE_EXCEPTION, assertThrows(AppException.class,
+                () -> scheduleService.updateSchedule(classId, schedule1.getId(), lecturerId, edit)).getErrorCode());
+        verify(classScheduleRepository, never()).save(any());
+        exception.setEndTime(LocalTime.of(10, 30));
+        assertEquals(edit.getEndTime(), scheduleService.updateSchedule(classId, schedule1.getId(),
+                lecturerId, edit).getEndTime());
+    }
+
+    @Test
+    void publishingModifiedDraftChecksItsInheritedBoundaryAgainstCurrentSchedule() {
+        ScheduleException draft = ScheduleException.builder().id(UUID.randomUUID()).courseClass(courseClass)
+                .classSchedule(schedule1).originalDate(schedule1.getStartDate()).exceptionType(ScheduleExceptionType.MODIFIED)
+                .status(ScheduleExceptionStatus.DRAFT).startTime(schedule1.getEndTime()).build();
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
+        when(scheduleExceptionRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
+        assertEquals(ErrorCode.INVALID_SCHEDULE_EXCEPTION, assertThrows(AppException.class,
+                () -> scheduleService.publishException(classId, draft.getId(), lecturerId)).getErrorCode());
+        verify(scheduleExceptionRepository, never()).save(any());
     }
 
     @BeforeEach

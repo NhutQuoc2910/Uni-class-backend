@@ -164,6 +164,14 @@ public class ScheduleService {
             requireNoIssuedSession(classId, List.of(regularKey(scheduleId, today)));
         }
 
+        for (ScheduleException change : scheduleExceptionRepository.findByClassScheduleId(scheduleId)) {
+            if (change.getStatus() == ScheduleExceptionStatus.PUBLISHED
+                    && change.getExceptionType() == ScheduleExceptionType.MODIFIED
+                    && appliesOn(request, change.getOriginalDate())) {
+                validateEffectiveTimes(request.getStartTime(), request.getEndTime(), change);
+            }
+        }
+
         schedule.setDayOfWeek(request.getDayOfWeek());
         schedule.setStartTime(request.getStartTime());
         schedule.setEndTime(request.getEndTime());
@@ -410,7 +418,12 @@ public class ScheduleService {
                 exception.setRoom(null);
                 exception.setOccurrenceDate(null);
             } else {
-                validateModifiedTime(schedule, request);
+                validateEffectiveTimes(schedule.getStartTime(), schedule.getEndTime(), exception);
+                if (request.getStartTime() == null && request.getEndTime() == null
+                        && (request.getRoom() == null || request.getRoom().isBlank())) {
+                    throw new AppException(ErrorCode.INVALID_SCHEDULE_EXCEPTION,
+                            "Cần cung cấp ít nhất giờ bắt đầu, giờ kết thúc hoặc phòng học mới");
+                }
             }
 
         } else if (type == ScheduleExceptionType.MAKEUP) {
@@ -486,6 +499,10 @@ public class ScheduleService {
         }
 
         requireNoIssuedSession(classId, List.of(exceptionOccurrenceKey(exception)));
+        if (exception.getExceptionType() == ScheduleExceptionType.MODIFIED) {
+            ClassSchedule schedule = exception.getClassSchedule();
+            validateEffectiveTimes(schedule.getStartTime(), schedule.getEndTime(), exception);
+        }
         exception.setStatus(ScheduleExceptionStatus.PUBLISHED);
 
         return toExceptionResponse(scheduleExceptionRepository.save(exception));
@@ -577,32 +594,17 @@ public class ScheduleService {
         }
     }
 
-    private void validateModifiedTime(
-            ClassSchedule schedule,
-            CreateScheduleExceptionRequest request
-    ) {
-        LocalTime start = request.getStartTime() != null
-                ? request.getStartTime()
-                : schedule.getStartTime();
+    private static boolean appliesOn(CreateClassScheduleRequest schedule, LocalDate date) {
+        return date.getDayOfWeek().getValue() == schedule.getDayOfWeek()
+                && !date.isBefore(schedule.getStartDate()) && !date.isAfter(schedule.getEndDate());
+    }
 
-        LocalTime end = request.getEndTime() != null
-                ? request.getEndTime()
-                : schedule.getEndTime();
-
+    private static void validateEffectiveTimes(LocalTime baseStart, LocalTime baseEnd, ScheduleException change) {
+        LocalTime start = change.getStartTime() == null ? baseStart : change.getStartTime();
+        LocalTime end = change.getEndTime() == null ? baseEnd : change.getEndTime();
         if (!end.isAfter(start)) {
-            throw new AppException(
-                    ErrorCode.INVALID_SCHEDULE_EXCEPTION,
-                    "Giờ kết thúc phải sau giờ bắt đầu"
-            );
-        }
-
-        if (request.getStartTime() == null
-                && request.getEndTime() == null
-                && (request.getRoom() == null || request.getRoom().isBlank())) {
-            throw new AppException(
-                    ErrorCode.INVALID_SCHEDULE_EXCEPTION,
-                    "Cần cung cấp ít nhất giờ bắt đầu, giờ kết thúc hoặc phòng học mới"
-            );
+            throw new AppException(ErrorCode.INVALID_SCHEDULE_EXCEPTION,
+                    "Giờ kết thúc của buổi " + change.getOriginalDate() + " phải sau giờ bắt đầu");
         }
     }
 

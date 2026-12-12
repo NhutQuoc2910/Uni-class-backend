@@ -34,10 +34,11 @@ class AdminSearchPostgresIT {
                 values (?, 'Điện An', 'dien@example.test', '00118', 'ROLE_LECTURER', 'ACTIVE', 'test', now(), now(), 0)
                 """, user);
         UUID course = UUID.randomUUID();
+        String code = "SEARCH-" + course;
         jdbc.update("""
                 insert into classes(id,lecturer_id,name,code,semester,invite_code,status,created_at)
-                values (?,?,'Điện tử','NT118','HK2','SEARCHTEST','ACTIVE',now())
-                """, course, user);
+                values (?,?,'Điện tử',?,'HK2','SEARCHTEST','ACTIVE',now())
+                """, course, user, code);
         jdbc.update("""
                 insert into assignments(id,class_id,title,created_at,deadline)
                 values(gen_random_uuid(),?,'Bài Điện',now(),now())
@@ -63,10 +64,10 @@ class AdminSearchPostgresIT {
         assertThat(search.search("001234")).first().extracting(AdminSearchItem::id).isEqualTo(student);
         jdbc.update("""
                 insert into classes(id,lecturer_id,name,code,semester,invite_code,status,created_at)
-                values (gen_random_uuid(),?,'Lớp học kỳ cũ','NT118.1','HK1','SEARCHHK1','ARCHIVED',now())
-                """, user);
-        assertThat(search.search("NT118")).extracting(AdminSearchItem::subtitle)
-                .contains("NT118 · HK2", "NT118.1 · HK1");
+                values (gen_random_uuid(),?,'Lớp học kỳ cũ',?,'HK1','SEARCHHK1','ARCHIVED',now())
+                """, user, code + ".1");
+        assertThat(search.search(code)).extracting(AdminSearchItem::subtitle)
+                .contains(code + " · HK2", code + ".1 · HK1");
         assertThat(search.search("00118")).first().extracting(AdminSearchItem::id).isEqualTo(user);
         assertThat(search.search("DIEN@example.test")).first().extracting(AdminSearchItem::id).isEqualTo(user);
         assertThat(search.search("%_")).hasSize(2);
@@ -77,12 +78,12 @@ class AdminSearchPostgresIT {
                 insert into attendance_sessions(id,class_id,status,created_at)
                 select gen_random_uuid(),?,'CLOSED',now() - n * interval '1 hour' from generate_series(1,14) n
                 """, course);
-        var found = search.search("nt118");
-        assertThat(found).hasSize(12).isEqualTo(search.search("nt118"));
+        var found = search.search(code.toLowerCase(java.util.Locale.ROOT));
+        assertThat(found).hasSize(12).isEqualTo(search.search(code.toLowerCase(java.util.Locale.ROOT)));
         assertThat(found.getFirst().id()).isEqualTo(course);
         var sessions = found.stream().filter(item -> item.type() == AdminSearchItem.Type.SESSION)
                 .map(AdminSearchItem::id).toList();
-        assertThat(sessions).isNotEmpty().containsExactlyElementsOf(jdbc.queryForList(
+        assertThat(sessions).hasSize(7).containsExactlyElementsOf(jdbc.queryForList(
                 "select id from attendance_sessions where class_id=? order by created_at desc limit ?",
                 UUID.class, course, sessions.size()));
     }
