@@ -35,6 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({LifecycleClockConfig.class, SecurityConfig.class, JwtAuthenticationFilter.class, AdminClassArchiveService.class})
 class AdminClassArchiveControllerTest {
     @MockBean private AdminClassMemberService classMembers;
+    @MockBean private vn.edu.uit.edulens.service.AdminClassWriteRequestService writeRequests;
 
     @MockBean
     private vn.edu.uit.edulens.service.AdminClassManagementService classManagementService;

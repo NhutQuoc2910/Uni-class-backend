@@ -45,6 +45,7 @@ public enum ErrorCode {
     ENROLLMENT_CLOSED(40034, "Ngoài thời gian mở đăng ký lớp học. Vui lòng liên hệ Quản trị viên", HttpStatus.BAD_REQUEST),
     CLASS_FULL(40904, "Lớp học đã đủ sĩ số tối đa", HttpStatus.CONFLICT),
     CLASS_INVITE_CODE_CONFLICT(40906, "Không thể cấp mã nội bộ cho lớp. Vui lòng thử lại", HttpStatus.CONFLICT),
+    CLASS_WRITE_REQUEST_SETTLED(40908, "Yêu cầu thay đổi lớp học đã được thực hiện hoặc đã hủy", HttpStatus.CONFLICT),
     SEMESTER_IN_USE(40903, "Học kỳ vẫn còn lớp học", HttpStatus.CONFLICT),
     FORBIDDEN(40300, "Bạn không có quyền thực hiện thao tác này", HttpStatus.FORBIDDEN),
     INVALID_INPUT(40000, "Dữ liệu gửi lên không hợp lệ", HttpStatus.BAD_REQUEST),

@@ -98,7 +98,8 @@ jobs:
           ADMIN_TEST_DB_PASSWORD="${db_app_pw}" \
             ./mvnw -B '-Dtest=*PostgresIT' \
               -Dspring.datasource.hikari.maximum-pool-size=5 \
-              -Dspring.datasource.hikari.minimum-idle=1 test
+              -Dspring.datasource.hikari.minimum-idle=1 \
+              -Dspring.test.context.cache.maxSize=5 test
 
           ./docker/deploy/check-backend.sh verify-surefire-it
 
@@ -232,7 +233,7 @@ jobs:
           revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$candidate_id")
           test "$revision" = "$deploy_sha"
 
-          # Apply V7 before starting the backend that uses the semesters schema.
+          # Apply all pending migrations before starting the new Backend.
           FLYWAY_DEPLOY_MODE="migrate"
           ./docker/deploy/check-backend.sh flyway --mode "$FLYWAY_DEPLOY_MODE"
 

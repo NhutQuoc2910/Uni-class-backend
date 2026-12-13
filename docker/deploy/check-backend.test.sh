@@ -486,7 +486,7 @@ expect_nonzero env \
   "$CHECK_SCRIPT" flyway --mode migrate
 pass "flyway rejects checksum mismatch in both validate-only and migrate modes"
 
-# Upgrade a V6 database containing legacy class names without changing class identities or states.
+# Upgrade a database with production notification history and preserve legacy classes.
 docker exec -i "$PG_CID_BEFORE" psql -U postgres -d uniclass -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
 INSERT INTO users (id, lecturer_id, academic_unit_key, academic_issue_year, email, full_name, password_hash, role,
                    status, otp_failed_attempts, created_at, updated_at)
@@ -505,7 +505,13 @@ FROM (VALUES
 SQL
 SEMESTER_MIGRATIONS="$TMP_ROOT/semester-migrations"
 cp -R "$CLEAN_REPO/src/main/resources/db/migration" "$SEMESTER_MIGRATIONS"
-cp "$REPO_ROOT/src/main/resources/db/migration/V7__semesters_and_public_enrollment.sql" "$SEMESTER_MIGRATIONS/"
+MIGRATION_SOURCE="$REPO_ROOT/src/main/resources/db/migration"
+cp "$MIGRATION_SOURCE"/V7__notification_deadline_claims.sql "$MIGRATION_SOURCE"/V8__notification_event.sql "$SEMESTER_MIGRATIONS/"
+env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  MIGRATIONS_DIR="$SEMESTER_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
+cp "$MIGRATION_SOURCE"/V8_1__notification_intent.sql "$MIGRATION_SOURCE"/V9__semesters_and_public_enrollment.sql \
+  "$MIGRATION_SOURCE"/V9_1__admin_class_write_requests.sql "$SEMESTER_MIGRATIONS/"
 
 for attempt in 1 2; do
   env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
@@ -532,14 +538,14 @@ BEGIN
 END $$;
 SQL
 SEMESTER_MIGRATION_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc \
-  "SELECT count(*) FROM flyway_schema_history WHERE version = '7' AND success")
-[ "$SEMESTER_MIGRATION_ROWS" = 1 ] || fail "expected exactly one successful V7 row"
-pass "V7 backfills legacy semester names while retaining class state and invite codes"
+  "SELECT count(*) FROM flyway_schema_history WHERE version = '9' AND success")
+[ "$SEMESTER_MIGRATION_ROWS" = 1 ] || fail "expected exactly one successful V9 row"
+pass "V9 backfills legacy semester names while retaining class state and invite codes"
 
-# 3j. Pending V8 blocks Wave 1 (validate-only), applies cleanly in Wave 2 (migrate), and is idempotent on retry
-V8_DIR="$TMP_ROOT/migrations-v8"
-cp -R "$SEMESTER_MIGRATIONS" "$V8_DIR"
-cat > "$V8_DIR/V8__rehearsal_probe.sql" <<'SQL'
+# 3j. Pending V10 blocks Wave 1 (validate-only), applies cleanly in Wave 2 (migrate), and is idempotent on retry
+PROBE_MIGRATIONS="$TMP_ROOT/migrations-v10"
+cp -R "$SEMESTER_MIGRATIONS" "$PROBE_MIGRATIONS"
+cat > "$PROBE_MIGRATIONS/V10__rehearsal_probe.sql" <<'SQL'
 CREATE TABLE rehearsal_flyway_probe (
     id integer PRIMARY KEY,
     created_at timestamptz NOT NULL DEFAULT now()
@@ -552,39 +558,39 @@ expect_nonzero env \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
-  MIGRATIONS_DIR="$V8_DIR" \
+  MIGRATIONS_DIR="$PROBE_MIGRATIONS" \
   "$CHECK_SCRIPT" flyway --mode validate-only
 
-V8_EXISTS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT to_regclass('public.rehearsal_flyway_probe') IS NOT NULL;")
-[ "$V8_EXISTS" = "f" ] || fail "validate-only must not apply V8"
-pass "flyway --mode validate-only blocks pending V8 without modifying schema"
+PROBE_EXISTS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT to_regclass('public.rehearsal_flyway_probe') IS NOT NULL;")
+[ "$PROBE_EXISTS" = "f" ] || fail "validate-only must not apply V10"
+pass "flyway --mode validate-only blocks pending V10 without modifying schema"
 
 env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
-  MIGRATIONS_DIR="$V8_DIR" \
+  MIGRATIONS_DIR="$PROBE_MIGRATIONS" \
   "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
 
-# Retry same SHA in Wave 2 must succeed idempotently with exactly 1 V8 row
+# Retry same SHA in Wave 2 must succeed idempotently with exactly 1 V10 row
 env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
-  MIGRATIONS_DIR="$V8_DIR" \
+  MIGRATIONS_DIR="$PROBE_MIGRATIONS" \
   "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
 
-V8_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc \
-  "SELECT count(*) FROM flyway_schema_history WHERE version = '8' AND success = true;")
-[ "$V8_ROWS" = "1" ] || fail "expected exactly 1 successful V8 row, got $V8_ROWS"
-pass "flyway --mode migrate applies pending V8 and is idempotent on retry"
+PROBE_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc \
+  "SELECT count(*) FROM flyway_schema_history WHERE version = '10' AND success = true;")
+[ "$PROBE_ROWS" = "1" ] || fail "expected exactly 1 successful V10 row, got $PROBE_ROWS"
+pass "flyway --mode migrate applies pending V10 and is idempotent on retry"
 
-# 3k. Broken V9 migration fails in Wave 2 and leaves Postgres container untouched
-V9_BAD_DIR="$TMP_ROOT/migrations-v9-bad"
-cp -R "$V8_DIR" "$V9_BAD_DIR"
-cat > "$V9_BAD_DIR/V9__broken_migration.sql" <<'SQL'
+# 3k. Broken V11 migration fails in Wave 2 and leaves Postgres container untouched
+BROKEN_MIGRATIONS="$TMP_ROOT/migrations-v11-bad"
+cp -R "$PROBE_MIGRATIONS" "$BROKEN_MIGRATIONS"
+cat > "$BROKEN_MIGRATIONS/V11__broken_migration.sql" <<'SQL'
 CREATE TABLE broken_syntax_here ( id INVALID_TYPE_XYZ );
 SQL
 
@@ -593,14 +599,14 @@ expect_nonzero env \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
-  MIGRATIONS_DIR="$V9_BAD_DIR" \
+  MIGRATIONS_DIR="$BROKEN_MIGRATIONS" \
   "$CHECK_SCRIPT" flyway --mode migrate
 
 env \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   EXPECTED_POSTGRES_VOLUME="$PG_VOL" \
   "$CHECK_SCRIPT" verify-postgres-unchanged "$PG_CID_BEFORE" "$PG_STARTED_BEFORE" >/dev/null
-pass "broken V9 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
+pass "broken V11 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
 
 # 3l. preserve-rollback tags the exact running container Image ID and verifies resolution
 ROLLBACK_OUT=$(env \
