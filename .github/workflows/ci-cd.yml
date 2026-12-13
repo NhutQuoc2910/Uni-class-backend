@@ -99,7 +99,9 @@ jobs:
             ./mvnw -B '-Dtest=*PostgresIT' \
               -Dspring.datasource.hikari.maximum-pool-size=5 \
               -Dspring.datasource.hikari.minimum-idle=1 \
-              -Dspring.test.context.cache.maxSize=5 test
+              -Dspring.test.context.cache.maxSize=5 \
+              -Dapp.notifications.intent-initial-delay-ms=3600000 \
+              -Djunit.jupiter.execution.parallel.enabled=false test
 
           ./docker/deploy/check-backend.sh verify-surefire-it
 

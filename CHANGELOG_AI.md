@@ -54,3 +54,9 @@ SMTP retries are limited to ten attempts. Delivery can fail or produce duplicate
 - Remove misleading modified-date arrow; batch managed submission filename lookups; hide withdrawn materials in intent materialization, REST reads/mark-read, and email delivery.
 - Require separate NOTIFICATION_DETAILED_EMAIL_ENABLED=true opt-in for detailed academic email, including eligible queued backlog; generic by default.
 - Add V11 without rewriting V1–V10, and regression tests. Runtime Maven and PostgreSQL verification remain required.
+
+## Bugfix V4.1 — PostgreSQL notification test isolation
+
+- Isolate globally drained intent and pending email queues before and after each NotificationDeliveryPostgresIT case; cleanup is restricted to the disposable localhost uniclass_admin_test database. Preserve all existing access checks and mock assertions.
+- Delay automatic intent dispatch for all PostgreSQL CI test contexts and run test cases serially; explicitly disable SMTP for notification integration tests. No changes to runtime services, production deploy jobs or migrations.
+- CI reported 116/117 passing before this fix; full Maven/PostgreSQL rerun is required to verify it.

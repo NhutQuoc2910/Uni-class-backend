@@ -1,5 +1,6 @@
 package vn.edu.uit.edulens.service;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,6 +68,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.demo.seed-enabled=false",
         "app.lifecycle.scheduler-enabled=false",
         "app.notifications.intent-initial-delay-ms=3600000",
+        "app.notifications.email-enabled=false",
         "spring.jpa.hibernate.ddl-auto=validate"
 })
 @AutoConfigureMockMvc
@@ -105,12 +107,32 @@ class NotificationDeliveryPostgresIT {
 
     @BeforeEach
     void setUp() {
+        clearDeliveryQueues();
         transaction.executeWithoutResult(status -> {
             lecturer = account(Role.ROLE_LECTURER, "faculty-information-systems");
             student = account(Role.ROLE_STUDENT, "major-information-systems");
             String code = "N-" + UUID.randomUUID().toString().substring(0, 8);
             course = createCourse(lecturer, code);
             membership = members.save(ClassMember.builder().courseClass(course).student(student).build());
+        });
+    }
+
+    @AfterEach
+    void tearDown() {
+        clearDeliveryQueues();
+    }
+
+    // Workers drain global queues, while the test methods use unique recipients.
+    // A unique recipient alone does not isolate broker or mail mock interactions.
+    // All PostgresIT classes run serially against the disposable CI database.
+    private void clearDeliveryQueues() {
+        String database = jdbc.queryForObject("select current_database()", String.class);
+        if (!"uniclass_admin_test".equals(database)) {
+            throw new IllegalStateException("Notification test cleanup requires uniclass_admin_test");
+        }
+        transaction.executeWithoutResult(status -> {
+            jdbc.update("delete from notification_intent");
+            jdbc.update("delete from notification_event where email_status = 'PENDING'");
         });
     }
 
