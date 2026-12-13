@@ -238,8 +238,8 @@ jobs:
           # Re-verify preflight right before replacing the backend container.
           ./docker/deploy/check-backend.sh preflight
 
-          echo "==> Replacing edulens-backend container (--no-deps --no-build)..."
-          be up -d --no-deps --no-build edulens-backend
+          echo "==> Replacing edulens-backend container with the built image..."
+          be up -d --no-deps --no-build --force-recreate edulens-backend
 
           ./docker/deploy/check-backend.sh verify-postgres-unchanged "$pg_cid" "$pg_started"
 
