@@ -2,6 +2,9 @@ package vn.edu.uit.edulens.dto.response;
 
 import vn.edu.uit.edulens.entity.AttendanceRecord.Source;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import lombok.Setter;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -15,6 +18,9 @@ public class ClassDetailResponse {
     private String inviteCode;
     private String status;
     private int enrolledCount;
+    @JsonUnwrapped
+    @Setter
+    private ClassEnrollmentInfo enrollment;
     private int attendanceRate;
     private int presentCount;
     private int absentCount;

@@ -23,7 +23,6 @@ import vn.edu.uit.edulens.dto.response.AssignmentSubmissionListResponse;
 import vn.edu.uit.edulens.dto.response.ClassDetailResponse;
 import vn.edu.uit.edulens.dto.response.ClassMemberItemResponse;
 import vn.edu.uit.edulens.dto.response.ClassStatisticsResponse;
-import vn.edu.uit.edulens.dto.response.CourseClassItem;
 import vn.edu.uit.edulens.dto.response.LiveAttendanceSessionResponse;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.Role;
@@ -34,6 +33,7 @@ import vn.edu.uit.edulens.security.JwtAuthenticationFilter;
 import vn.edu.uit.edulens.security.JwtTokenProvider;
 import vn.edu.uit.edulens.service.AssignmentService;
 import vn.edu.uit.edulens.service.AttendanceService;
+import vn.edu.uit.edulens.service.ClassEnrollmentService;
 import vn.edu.uit.edulens.service.ClassService;
 import vn.edu.uit.edulens.service.ScheduleService;
 
@@ -63,6 +63,8 @@ public class AuthContractAndRbacSecurityTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @MockBean private ClassEnrollmentService enrollment;
 
     @MockBean
     private JwtTokenProvider tokenProvider;

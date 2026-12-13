@@ -72,9 +72,9 @@ class LecturerFlowServiceTest {
     @BeforeEach
     void setUp() {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
-        classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
+        classService = new ClassService(courseClassRepository, classMemberRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, null, classAccess, fileAccess, mock(AttendanceService.class));
+                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
         assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
                 courseClassRepository, classMemberRepository, classAccess, fileAccess);
         lecturerId = UUID.randomUUID();

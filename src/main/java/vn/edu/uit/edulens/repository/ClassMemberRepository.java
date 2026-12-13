@@ -21,6 +21,12 @@ public interface ClassMemberRepository extends JpaRepository<ClassMember, UUID> 
     @EntityGraph(attributePaths = "student")
     List<ClassMember> findWithStudentByCourseClassId(UUID classId);
     List<ClassMember> findByStudentId(UUID studentId);
+    @Query("""
+            select m.courseClass.id from ClassMember m
+            where m.student.id = :studentId and m.courseClass.id in :classIds
+            """)
+    List<UUID> findEnrolledClassIds(UUID studentId, Collection<UUID> classIds);
+
     Optional<ClassMember> findByCourseClassIdAndStudentId(UUID classId, UUID studentId);
     boolean existsByCourseClassIdAndStudentId(UUID classId, UUID studentId);
     long countByCourseClassId(UUID classId);

@@ -82,7 +82,7 @@ class AdminClassArchivePostgresIT {
     @Autowired private Clock clock;
     @Autowired private TransactionTemplate transactions;
     @Autowired private AdminClassArchiveService archive;
-    @Autowired private ClassService classService;
+    @Autowired private ClassEnrollmentService enrollment;
     @Autowired private AttendanceService attendance;
     @Autowired private AdminClassQueryService queries;
     @Autowired private AdminOverviewService overview;
@@ -216,6 +216,15 @@ class AdminClassArchivePostgresIT {
     @Test
     void restoreReopensArchivedClassForStudentJoinAndLecturerOpenSession() {
         CourseClass course = newCourse();
+        var term = ClassEnrollmentPolicyTest.configuredSemester();
+        term.setName("Restore " + UUID.randomUUID().toString().substring(0, 12));
+        term.setEnrollmentOpenAt(clock.instant().minusSeconds(3600));
+        term.setEnrollmentCloseAt(clock.instant().plusSeconds(3600));
+        term.setAutoArchiveAt(clock.instant().plusSeconds(7200));
+        term = semesters.save(term);
+        course.setAcademicSemester(term);
+        course.setSemester(term.getName());
+        classes.save(course);
         User enrolled = newUser(Role.ROLE_STUDENT);
         User newcomer = newUser(Role.ROLE_STUDENT);
         members.save(ClassMember.builder().courseClass(course).student(enrolled)
@@ -224,14 +233,14 @@ class AdminClassArchivePostgresIT {
         record(closed, enrolled);
 
         archive.archive(course.getId());
-        assertThrows(AppException.class, () -> classService.joinClass(newcomer.getId(), course.getInviteCode()));
+        assertThrows(AppException.class, () -> enrollment.enroll(newcomer.getId(), course.getId()));
         assertThrows(AppException.class, () -> attendance.openSession(course.getId(), null, course.getLecturer().getId()));
 
         var restored = archive.restore(course.getId());
         assertThat(restored.status()).isEqualTo(ClassStatus.ACTIVE);
         assertThat(archive.restore(course.getId()).status()).isEqualTo(ClassStatus.ACTIVE);
 
-        classService.joinClass(newcomer.getId(), course.getInviteCode());
+        enrollment.enroll(newcomer.getId(), course.getId());
         var live = attendance.openSession(course.getId(), currentOccurrence(course), course.getLecturer().getId());
         assertThat(live.getSessionId()).isNotNull();
 

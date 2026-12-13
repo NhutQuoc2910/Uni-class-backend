@@ -41,6 +41,8 @@ public enum ErrorCode {
     SEMESTER_NOT_FOUND(40410, "Không tìm thấy học kỳ", HttpStatus.NOT_FOUND),
     SEMESTER_ALREADY_EXISTS(40905, "Tên học kỳ đã tồn tại", HttpStatus.CONFLICT),
     SEMESTER_ARCHIVED(40033, "Học kỳ đã được lưu trữ", HttpStatus.BAD_REQUEST),
+    INVITE_CODE_JOIN_GONE(41000, "Mã mời đã ngừng sử dụng. Vui lòng đăng ký trong danh sách lớp đang mở", HttpStatus.GONE),
+    ENROLLMENT_CLOSED(40034, "Ngoài thời gian mở đăng ký lớp học. Vui lòng liên hệ Quản trị viên", HttpStatus.BAD_REQUEST),
     CLASS_FULL(40904, "Lớp học đã đủ sĩ số tối đa", HttpStatus.CONFLICT),
     SEMESTER_IN_USE(40903, "Học kỳ vẫn còn lớp học", HttpStatus.CONFLICT),
     FORBIDDEN(40300, "Bạn không có quyền thực hiện thao tác này", HttpStatus.FORBIDDEN),

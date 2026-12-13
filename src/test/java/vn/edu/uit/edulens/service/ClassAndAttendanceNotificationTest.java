@@ -77,16 +77,14 @@ class ClassAndAttendanceNotificationTest {
         classService = new ClassService(
                 courseClassRepository,
                 classMemberRepository,
-                userRepository,
                 materialRepository,
                 assignmentRepository,
                 submissionRepository,
                 attendanceSessionRepository,
                 attendanceRecordRepository,
-                classScheduleRepository,
                 classAccess,
                 mock(FileAccessService.class),
-                mock(AttendanceService.class)
+                Clock.systemUTC()
         );
 
         assignmentService = new AssignmentService(

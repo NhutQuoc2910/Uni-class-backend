@@ -15,13 +15,14 @@ import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.security.CustomUserDetails;
 import vn.edu.uit.edulens.service.AssignmentService;
 import vn.edu.uit.edulens.service.AttendanceService;
+import vn.edu.uit.edulens.service.ClassEnrollmentService;
 import vn.edu.uit.edulens.service.ClassService;
 import vn.edu.uit.edulens.service.ScheduleService;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
-@Tag(name = "4. Classes", description = "Các API danh sách lớp học, tạo/lưu trữ lớp, thành viên, tài liệu, thống kê và bảng điểm")
+@Tag(name = "4. Classes", description = "Danh sách lớp, ghi danh, thành viên, tài liệu, thống kê và bảng điểm")
 @RestController
 @RequestMapping("/api/v1/classes")
 @RequiredArgsConstructor
@@ -29,20 +30,23 @@ public class ClassController {
 
     private final ScheduleService scheduleService;
     private final ClassService classService;
+    private final ClassEnrollmentService enrollment;
     private final AssignmentService assignmentService;
     private final AttendanceService attendanceService;
 
     @Operation(summary = "Lấy danh sách lớp học của người dùng hiện tại")
     @GetMapping
     public ResponseEntity<ApiResponse<List<CourseClassItem>>> getClasses(
-            @AuthenticationPrincipal CustomUserDetails userDetails
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestParam(required = false) UUID semesterId
     ) {
         if (userDetails == null) {
             return ResponseEntity.ok(ApiResponse.success(Collections.emptyList()));
         }
         List<CourseClassItem> classes = classService.getClasses(
                 userDetails.getId(),
-                userDetails.getUser().getRole()
+                userDetails.getUser().getRole(),
+                semesterId
         );
         return ResponseEntity.ok(ApiResponse.success(classes));
     }
@@ -62,14 +66,35 @@ public class ClassController {
         throw new AppException(ErrorCode.FORBIDDEN);
     }
 
-    @Operation(summary = "Tham gia lớp học bằng mã mời (inviteCode)")
     @PostMapping("/join")
-    public ResponseEntity<ApiResponse<CourseClassItem>> joinClass(
+    public void joinClass() {
+        throw new AppException(ErrorCode.INVITE_CODE_JOIN_GONE);
+    }
+
+    @Operation(summary = "Tìm lớp đang mở đăng ký")
+    @GetMapping("/open")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<List<OpenCourseClassItem>> listOpen(
             @AuthenticationPrincipal CustomUserDetails userDetails,
-            @Valid @RequestBody JoinClassRequest request
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) UUID semesterId
     ) {
-        CourseClassItem joined = classService.joinClass(userDetails.getId(), request.getInviteCode());
-        return ResponseEntity.ok(ApiResponse.success("Tham gia lớp học thành công", joined));
+        return ApiResponse.success(enrollment.listOpen(userDetails.getId(), q, semesterId));
+    }
+
+    @Operation(summary = "Đăng ký vào lớp đang mở")
+    @PostMapping("/{classId}/enroll")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<CourseClassItem> enroll(@AuthenticationPrincipal CustomUserDetails userDetails, @PathVariable UUID classId) {
+        return ApiResponse.success("Đã đăng ký lớp học", enrollment.enroll(userDetails.getId(), classId));
+    }
+
+    @Operation(summary = "Rời lớp đang mở đăng ký")
+    @DeleteMapping("/{classId}/leave")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<Void> leave(@AuthenticationPrincipal CustomUserDetails userDetails, @PathVariable UUID classId) {
+        enrollment.leave(userDetails.getId(), classId);
+        return ApiResponse.success("Đã rời lớp học", null);
     }
 
     @Operation(summary = "Lấy chi tiết lớp học (Thông báo, Tài liệu, Bài tập, Điểm danh)")

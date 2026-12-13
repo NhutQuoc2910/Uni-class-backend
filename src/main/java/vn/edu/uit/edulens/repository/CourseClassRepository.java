@@ -19,9 +19,21 @@ import java.util.UUID;
 
 @Repository
 public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>, JpaSpecificationExecutor<CourseClass> {
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    Optional<CourseClass> findByInviteCode(String inviteCode);
     List<CourseClass> findByLecturerId(UUID lecturerId);
+
+    @Query("""
+            select c from CourseClass c
+            join fetch c.lecturer lecturer
+            join fetch c.academicSemester semester
+            where c.status = vn.edu.uit.edulens.entity.enums.ClassStatus.ACTIVE
+              and (cast(:semesterId as uuid) is null or semester.id = :semesterId)
+              and (:pattern = '' or lower(c.code) like :pattern escape '!'
+                   or lower(c.name) like :pattern escape '!'
+                   or lower(lecturer.fullName) like :pattern escape '!')
+            order by c.code, c.id
+            """)
+    List<CourseClass> findEnrollmentCandidates(UUID semesterId, String pattern);
+
     long countByLecturerId(UUID lecturerId);
     boolean existsByInviteCode(String inviteCode);
     @Lock(LockModeType.PESSIMISTIC_WRITE)

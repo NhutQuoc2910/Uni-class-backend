@@ -1,5 +1,8 @@
 package vn.edu.uit.edulens.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import lombok.Setter;
+
 import java.util.UUID;
 
 public class CourseClassItem {
@@ -13,6 +16,9 @@ public class CourseClassItem {
     private String status;
     private int progress;
     private int enrolledCount;
+    @JsonUnwrapped
+    @Setter
+    private ClassEnrollmentInfo enrollment;
 
     public CourseClassItem() {}
 

@@ -20,6 +20,7 @@ import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.*;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -75,9 +76,9 @@ class AssignmentAndAttendanceServiceTest {
     @BeforeEach
     void setUp() {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
-        classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
+        classService = new ClassService(courseClassRepository, classMemberRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, null, classAccess, fileAccess, mock(AttendanceService.class));
+                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
         assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
                 courseClassRepository, classMemberRepository, classAccess, fileAccess);
         studentId = UUID.randomUUID();
