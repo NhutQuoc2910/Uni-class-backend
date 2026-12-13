@@ -18,6 +18,7 @@ import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.*;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -116,13 +117,14 @@ class LecturerFlowServiceTest {
     }
 
     @Test
-    void lecturerArchiveReadsClassLabelUnderTheSameLockAsSemesterRename() {
-        when(courseClassRepository.save(any(CourseClass.class))).thenAnswer(inv -> inv.getArgument(0));
+    void adminArchiveReadsClassLabelUnderTheSameLockAsSemesterRename() {
+        var archive = new AdminClassArchiveService(courseClassRepository, classMemberRepository,
+                attendanceSessionRepository, Clock.systemUTC());
         activeClass.setSemester("HK1 2026-2027 renamed");
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
-        CourseClassItem archived = classService.archiveClass(classId, lecturerId);
-        assertEquals("ARCHIVED", archived.getStatus());
-        assertEquals("HK1 2026-2027 renamed", archived.getSemester());
+        var archived = archive.archive(classId);
+        assertEquals(ClassStatus.ARCHIVED, archived.status());
+        assertEquals("HK1 2026-2027 renamed", archived.semester());
         assertEquals(ClassStatus.ARCHIVED, activeClass.getStatus());
     }
 
@@ -194,7 +196,7 @@ class LecturerFlowServiceTest {
     @Test
     @DisplayName("createMaterial: Tạo tài liệu mới và chặn thao tác khi lớp đã lưu trữ (CLASS_ARCHIVED)")
     void createMaterial_ActiveAndArchivedCheck() {
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
         when(materialRepository.save(any(Material.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CreateMaterialRequest req = CreateMaterialRequest.builder()
@@ -254,7 +256,7 @@ class LecturerFlowServiceTest {
     @Test
     @DisplayName("createAssignment, getAssignmentSubmissions & gradeSubmission: Tạo bài tập, thống kê nộp đúng hạn/trễ và chấm điểm")
     void assignmentCreateAndGradeFlow_Success() {
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
         when(assignmentRepository.save(any(Assignment.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CreateAssignmentRequest createReq = CreateAssignmentRequest.builder()

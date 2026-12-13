@@ -38,6 +38,7 @@ import vn.edu.uit.edulens.service.ClassService;
 import vn.edu.uit.edulens.service.ScheduleService;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -188,22 +189,13 @@ public class AuthContractAndRbacSecurityTest {
         }
 
         @Test
-        @DisplayName("PUT /api/v1/classes/{classId}/archive - Student 403 Forbidden, Lecturer 200 OK")
-        void testArchiveClassRbac() throws Exception {
-            when(classService.archiveClass(eq(classId), any()))
-                    .thenReturn(new CourseClassItem(classId, "NT118", "Lập trình mạng", "HK1-2026", null, null, null, "ARCHIVED", 0, 0));
-
-            // Student -> 403
-            mockMvc.perform(put("/api/v1/classes/{classId}/archive", classId)
-                            .with(user(studentDetails)))
-                    .andExpect(status().isForbidden())
-                    .andExpect(jsonPath("$.code").value(40300));
-
-            // Lecturer -> 200
-            mockMvc.perform(put("/api/v1/classes/{classId}/archive", classId)
-                            .with(user(lecturerDetails)))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.success").value(true));
+        void retiredClassArchiveIsForbiddenForAllAuthenticatedRoles() throws Exception {
+            String url = "/api/v1/classes/{classId}/archive";
+            for (var account : List.of(user(studentDetails), user(lecturerDetails), user("admin").roles("ADMIN"))) {
+                mockMvc.perform(put(url, "invalid-id").with(account))
+                        .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40300));
+            }
+            mockMvc.perform(put(url, classId)).andExpect(status().isUnauthorized());
         }
 
         @Test
@@ -398,20 +390,13 @@ public class AuthContractAndRbacSecurityTest {
         }
 
         @Test
-        @DisplayName("DELETE /api/v1/classes/{classId} - Student 403 Forbidden, Lecturer 200 OK")
-        void testDeleteClassRbac() throws Exception {
-            // Student -> 403
-            mockMvc.perform(delete("/api/v1/classes/{classId}", classId)
-                            .with(user(studentDetails)))
-                    .andExpect(status().isForbidden())
-                    .andExpect(jsonPath("$.code").value(40300));
-
-            // Lecturer -> 200
-            mockMvc.perform(delete("/api/v1/classes/{classId}", classId)
-                            .with(user(lecturerDetails)))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.success").value(true))
-                    .andExpect(jsonPath("$.message").value("Đã xóa vĩnh viễn lớp học thành công"));
+        void retiredClassDeleteIsForbiddenForAllAuthenticatedRoles() throws Exception {
+            String url = "/api/v1/classes/{classId}";
+            for (var account : List.of(user(studentDetails), user(lecturerDetails), user("admin").roles("ADMIN"))) {
+                mockMvc.perform(delete(url, "invalid-id").with(account))
+                        .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40300));
+            }
+            mockMvc.perform(delete(url, classId)).andExpect(status().isUnauthorized());
         }
     }
 

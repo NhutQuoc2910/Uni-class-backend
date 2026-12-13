@@ -51,7 +51,7 @@ public class ScheduleService {
             UUID lecturerId,
             CreateClassScheduleRequest request
     ) {
-        CourseClass cc = getOwnedClass(classId, lecturerId);
+        CourseClass cc = lockOwnedClass(classId, lecturerId);
 
         validateScheduleRequest(request);
 
@@ -356,7 +356,7 @@ public class ScheduleService {
             UUID lecturerId,
             CreateScheduleExceptionRequest request
     ) {
-        CourseClass cc = getOwnedClass(classId, lecturerId);
+        CourseClass cc = lockOwnedClass(classId, lecturerId);
 
         if (request == null || request.getExceptionType() == null) {
             throw new AppException(ErrorCode.INVALID_SCHEDULE_EXCEPTION);

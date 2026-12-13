@@ -11,6 +11,13 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
+import vn.edu.uit.edulens.entity.ClassSchedule;
+import vn.edu.uit.edulens.entity.CourseClass;
+import vn.edu.uit.edulens.entity.ScheduleException;
+import vn.edu.uit.edulens.entity.enums.ClassStatus;
+import vn.edu.uit.edulens.entity.enums.ScheduleExceptionType;
+import vn.edu.uit.edulens.repository.ClassScheduleRepository;
+import vn.edu.uit.edulens.repository.ScheduleExceptionRepository;
 import vn.edu.uit.edulens.entity.Semester;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.Role;
@@ -20,12 +27,14 @@ import vn.edu.uit.edulens.repository.SemesterRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 
 import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=validate", "app.demo.seed-enabled=false"})
@@ -41,6 +50,8 @@ class AdminClassManagementPostgresIT {
     @Autowired SemesterRepository semesters;
     @Autowired CourseClassRepository classes;
     @Autowired UserRepository users;
+    @Autowired ClassScheduleRepository schedules;
+    @Autowired ScheduleExceptionRepository exceptions;
     @MockBean Clock clock;
 
     @BeforeEach
@@ -85,6 +96,73 @@ class AdminClassManagementPostgresIT {
                         .content(payload(semester.getId(), lecturer.getId(), "SEM-INVALID", ",\"enrollmentOpenAt\":\"2026-12-08T01:00:00Z\"")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40000));
         assertThat(classes.findByLecturerId(lecturer.getId())).isEmpty();
+    }
+
+    @Test
+    void editLegacyClassAndDeleteOnlyAfterItIsEmpty() throws Exception {
+        var semester = semesters.saveAndFlush(Semester.builder()
+                .name("Legacy " + UUID.randomUUID()).build());
+        var lecturer = lecturer(UserStatus.ACTIVE);
+        var course = classes.saveAndFlush(CourseClass.builder()
+                .code("LEGACY").name("Legacy class").academicSemester(semester).semester(semester.getName())
+                .lecturer(lecturer).inviteCode("LGC-042").build());
+        String url = "/api/v1/admin/classes/" + course.getId();
+        String body = payload(semester.getId(), lecturer.getId(), "LEGACY", "");
+        mvc.perform(put(url).with(user("lecturer").roles("LECTURER"))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(put(url).with(user("admin").roles("ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.room").value("B1"))
+                .andExpect(jsonPath("$.data.effectiveVisibility").value("PRIVATE"));
+        mvc.perform(delete(url).with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk());
+        assertThat(classes.existsById(course.getId())).isFalse();
+    }
+
+    @Test
+    void cannotTransferClassWhenItsWindowExceedsDestinationCutoff() throws Exception {
+        var from = saveConfiguredSemester();
+        var to = saveConfiguredSemester();
+        to.setAutoArchiveAt(ClassEnrollmentPolicyTest.CLOSE);
+        semesters.flush();
+        var lecturer = lecturer(UserStatus.ACTIVE);
+        var course = classes.saveAndFlush(CourseClass.builder()
+                .code("MOVE").name("Move class").academicSemester(from).semester(from.getName())
+                .lecturer(lecturer).inviteCode("MOV-042").build());
+        String window = ",\"enrollmentOpenAt\":\"2026-12-08T01:00:00Z\",\"enrollmentCloseAt\":\"2026-12-08T03:00:00Z\"";
+        mvc.perform(put("/api/v1/admin/classes/{id}", course.getId()).with(user("admin").roles("ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload(to.getId(), lecturer.getId(), "MOVE", window)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40000));
+        assertThat(course.getAcademicSemester().getId()).isEqualTo(from.getId());
+    }
+
+    @Test
+    void deletesArchivedClassWithWeeklyScheduleAndRelatedExceptions() throws Exception {
+        var semester = saveConfiguredSemester();
+        var lecturer = lecturer(UserStatus.ACTIVE);
+        var course = classes.saveAndFlush(CourseClass.builder()
+                .code("EMPTY").name("Archived class").academicSemester(semester).semester(semester.getName())
+                .lecturer(lecturer).inviteCode("DEL-042").status(ClassStatus.ARCHIVED).build());
+        var date = LocalDate.parse("2026-12-08");
+        var schedule = schedules.saveAndFlush(ClassSchedule.builder().courseClass(course).dayOfWeek(2)
+                .startDate(date).endDate(date.plusDays(7)).startTime(LocalTime.of(8, 0))
+                .endTime(LocalTime.of(10, 0)).build());
+        var cancelled = exceptions.saveAndFlush(ScheduleException.builder().courseClass(course)
+                .classSchedule(schedule).exceptionType(ScheduleExceptionType.CANCELLED).originalDate(date).build());
+        var related = exceptions.saveAndFlush(ScheduleException.builder().courseClass(course)
+                .classSchedule(schedule).exceptionType(ScheduleExceptionType.MAKEUP)
+                .relatedException(cancelled).occurrenceDate(date.plusDays(1)).build());
+
+        mvc.perform(delete("/api/v1/admin/classes/{id}", course.getId()).with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk());
+        classes.flush();
+        assertThat(classes.existsById(course.getId())).isFalse();
+        assertThat(schedules.existsById(schedule.getId())).isFalse();
+        assertThat(exceptions.existsById(cancelled.getId())).isFalse();
+        assertThat(exceptions.existsById(related.getId())).isFalse();
     }
 
     private Semester saveConfiguredSemester() {

@@ -32,6 +32,9 @@ public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>,
     @Query("select c from CourseClass c where c.academicSemester.id = :semesterId order by c.id")
     List<CourseClass> findForUpdateBySemesterId(UUID semesterId);
 
+    @Query("select c.academicSemester.id from CourseClass c where c.id = :classId")
+    Optional<UUID> findSemesterIdByClassId(UUID classId);
+
     boolean existsByAcademicSemesterId(UUID semesterId);
 
     interface SemesterClassCount {

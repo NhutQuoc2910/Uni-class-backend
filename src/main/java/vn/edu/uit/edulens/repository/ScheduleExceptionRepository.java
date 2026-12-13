@@ -1,6 +1,8 @@
 package vn.edu.uit.edulens.repository;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
 import vn.edu.uit.edulens.entity.ScheduleException;
 import vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus;
 import vn.edu.uit.edulens.entity.enums.ScheduleExceptionType;
@@ -40,6 +42,10 @@ public interface ScheduleExceptionRepository
     List<ScheduleException> findByClassScheduleId(UUID scheduleId);
 
     List<ScheduleException> findByRelatedExceptionId(UUID relatedExceptionId);
+
+    @Modifying
+    @Query("delete from ScheduleException e where e.courseClass.id = :classId")
+    void deleteAllForClass(UUID classId);
 
     void deleteByClassScheduleId(UUID scheduleId);
 }

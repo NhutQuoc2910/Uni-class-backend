@@ -83,7 +83,7 @@ public class AssignmentService {
             throw new AppException(ErrorCode.INVALID_INPUT, "Tiêu đề bài tập không được để trống");
         }
 
-        CourseClass cc = courseClassRepository.findById(classId)
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
 
         classAccess.requireLecturer(cc, lecturerId);

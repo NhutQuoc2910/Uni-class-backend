@@ -488,7 +488,7 @@ public class RealtimeAndNotificationIntegrationTest {
                     .urgentAnnouncement(true)
                     .build();
 
-            when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+            when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
             when(materialRepository.save(any(Material.class))).thenAnswer(i -> i.getArgument(0));
 
             classService.createMaterial(classId, UUID.randomUUID(), request);
@@ -510,7 +510,7 @@ public class RealtimeAndNotificationIntegrationTest {
                     .notifyStudents(true)
                     .build();
 
-            when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+            when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
             when(assignmentRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 
             assignmentService.createAssignment(classId, UUID.randomUUID(), request);

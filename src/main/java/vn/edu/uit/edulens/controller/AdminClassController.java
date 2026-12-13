@@ -2,6 +2,7 @@ package vn.edu.uit.edulens.controller;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,6 +35,17 @@ public class AdminClassController {
     @PostMapping
     public ApiResponse<AdminClassResponse> create(@Valid @RequestBody AdminClassUpsertRequest request) {
         return ApiResponse.success("Tạo lớp học mới thành công", classManagementService.create(request));
+    }
+
+    @PutMapping("/{id}")
+    public ApiResponse<AdminClassResponse> update(@PathVariable UUID id, @Valid @RequestBody AdminClassUpsertRequest request) {
+        return ApiResponse.success("Đã cập nhật lớp học", classManagementService.update(id, request));
+    }
+
+    @DeleteMapping("/{id}")
+    public ApiResponse<Void> delete(@PathVariable UUID id) {
+        classManagementService.delete(id);
+        return ApiResponse.success("Đã xóa vĩnh viễn lớp học", null);
     }
 
     @GetMapping

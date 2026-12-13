@@ -52,28 +52,14 @@ public class ClassController {
         throw new AppException(ErrorCode.FORBIDDEN);
     }
 
-    @PreAuthorize("hasAuthority('ROLE_LECTURER')")
-    @Operation(summary = "Giảng viên lưu trữ lớp học cuối kỳ")
     @PutMapping("/{classId}/archive")
-    public ResponseEntity<ApiResponse<CourseClassItem>> archiveClass(
-            @AuthenticationPrincipal CustomUserDetails userDetails,
-            @PathVariable UUID classId
-    ) {
-        UUID lecturerId = userDetails != null ? userDetails.getId() : null;
-        CourseClassItem archived = classService.archiveClass(classId, lecturerId);
-        return ResponseEntity.ok(ApiResponse.success("Đã lưu trữ lớp học thành công", archived));
+    public void archiveClass() {
+        throw new AppException(ErrorCode.FORBIDDEN);
     }
 
     @DeleteMapping("/{classId}")
-    @PreAuthorize("hasRole('LECTURER')")
-    @Operation(summary = "Giảng viên xóa vĩnh viễn lớp học khi chưa có sinh viên tham gia")
-    public ResponseEntity<ApiResponse<Void>> deleteClass(
-            @PathVariable UUID classId,
-            @AuthenticationPrincipal CustomUserDetails userDetails
-    ) {
-        UUID lecturerId = userDetails != null ? userDetails.getId() : null;
-        classService.deleteClass(classId, lecturerId);
-        return ResponseEntity.ok(ApiResponse.success("Đã xóa vĩnh viễn lớp học thành công", null));
+    public void deleteClass() {
+        throw new AppException(ErrorCode.FORBIDDEN);
     }
 
     @Operation(summary = "Tham gia lớp học bằng mã mời (inviteCode)")

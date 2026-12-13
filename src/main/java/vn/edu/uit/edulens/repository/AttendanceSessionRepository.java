@@ -51,6 +51,8 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from AttendanceSession s where s.courseClass.id = :classId and s.status = OPEN order by s.id")
     List<AttendanceSession> findOpenForRosterChange(@Param("classId") UUID classId);
+    boolean existsByCourseClassId(UUID classId);
+
     boolean existsByCourseClassIdAndStatus(UUID classId, SessionStatus status);
     boolean existsByIdAndCourseClassLecturerId(UUID id, UUID lecturerId);
 

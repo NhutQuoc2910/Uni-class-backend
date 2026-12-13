@@ -100,17 +100,6 @@ public class ClassService {
     }
 
     @Transactional
-    public CourseClassItem archiveClass(UUID classId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findForUpdateById(classId)
-                .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-
-        cc.setStatus(ClassStatus.ARCHIVED);
-        CourseClass saved = courseClassRepository.save(cc);
-        CourseClass effective = saved != null ? saved : cc;
-        return buildCourseClassItem(effective, lecturerId, Role.ROLE_LECTURER);
-    }
-
-    @Transactional
     public CourseClassItem joinClass(UUID studentId, String inviteCode) {
         String normalizedCode = inviteCode != null ? inviteCode.trim().toUpperCase() : "";
         if (normalizedCode.isEmpty()) {
@@ -260,7 +249,7 @@ public class ClassService {
             throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng nhập tiêu đề và nội dung/đường dẫn tài liệu");
         }
 
-        CourseClass cc = courseClassRepository.findById(classId)
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         classAccess.requireLecturer(cc, lecturerId);
 
@@ -346,29 +335,6 @@ public class ClassService {
         }
 
         materialRepository.delete(material);
-    }
-
-    @Transactional
-    public void deleteClass(UUID classId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findById(classId)
-                .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-
-        if (cc.getLecturer() == null || lecturerId == null || !cc.getLecturer().getId().equals(lecturerId)) {
-            throw new AppException(ErrorCode.FORBIDDEN);
-        }
-
-        long memberCount = classMemberRepository.countByCourseClassId(classId);
-        if (memberCount > 0) {
-            throw new AppException(ErrorCode.INVALID_INPUT, "Không thể xóa lớp học đã có sinh viên tham gia. Vui lòng sử dụng tính năng Lưu trữ lớp.");
-        }
-
-        if (classScheduleRepository != null) {
-            classScheduleRepository.deleteAllByCourseClassId(classId);
-        }
-        if (materialRepository != null) {
-            materialRepository.deleteAllByCourseClassId(classId);
-        }
-        courseClassRepository.delete(cc);
     }
 
     @Transactional(readOnly = true)

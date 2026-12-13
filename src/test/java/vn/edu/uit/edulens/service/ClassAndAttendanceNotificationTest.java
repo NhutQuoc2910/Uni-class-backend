@@ -7,6 +7,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import vn.edu.uit.edulens.dto.request.admin.AdminClassUpsertRequest;
 import vn.edu.uit.edulens.dto.response.AssignmentItem;
 import vn.edu.uit.edulens.dto.response.ClassDetailResponse;
 import vn.edu.uit.edulens.dto.response.NotificationItemResponse;
@@ -18,6 +19,7 @@ import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.*;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -465,51 +467,57 @@ class ClassAndAttendanceNotificationTest {
         assertTrue(topNotif.getBody().contains("mở Uni-Class"));
     }
 
-    // ==========================================
-    // 6. DELETE CLASS TESTS (TDD)
-    // ==========================================
     @Test
-    @DisplayName("deleteClass: Xóa lớp học thành công khi chưa có sinh viên nào tham gia (count = 0)")
-    void deleteClass_withZeroStudents_deletesSuccessfully() {
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
-        when(classMemberRepository.countByCourseClassId(classId)).thenReturn(0L);
+    void deletesEmptyClassAfterItsSchedules() {
+        var admin = new AdminClassManagementService(courseClassRepository, null, userRepository, null,
+                classMemberRepository, assignmentRepository, materialRepository, attendanceSessionRepository,
+                classScheduleRepository, scheduleExceptionRepository);
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
 
-        classService.deleteClass(classId, lecturerId);
+        admin.delete(classId);
 
-        verify(classScheduleRepository, times(1)).deleteAllByCourseClassId(classId);
-        verify(materialRepository, times(1)).deleteAllByCourseClassId(classId);
-        verify(courseClassRepository, times(1)).delete(courseClass);
+        var order = inOrder(scheduleExceptionRepository, classScheduleRepository, courseClassRepository);
+        order.verify(scheduleExceptionRepository).deleteAllForClass(classId);
+        order.verify(classScheduleRepository).deleteAllByCourseClassId(classId);
+        order.verify(courseClassRepository).delete(courseClass);
     }
 
     @Test
-    @DisplayName("deleteClass: Báo lỗi khi lớp đã có sinh viên tham gia (count > 0)")
-    void deleteClass_withEnrolledStudents_throwsBadRequest() {
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+    void refusesToDeleteClassWithMembers() {
+        var admin = new AdminClassManagementService(courseClassRepository, null, userRepository, null,
+                classMemberRepository, assignmentRepository, materialRepository, attendanceSessionRepository,
+                classScheduleRepository, scheduleExceptionRepository);
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
         when(classMemberRepository.countByCourseClassId(classId)).thenReturn(5L);
 
-        AppException ex = assertThrows(AppException.class, () ->
-                classService.deleteClass(classId, lecturerId)
-        );
-
-        assertEquals(ErrorCode.INVALID_INPUT, ex.getErrorCode());
-        assertTrue(ex.getMessage().contains("Không thể xóa lớp học đã có sinh viên tham gia"));
+        AppException error = assertThrows(AppException.class, () -> admin.delete(classId));
+        assertEquals(ErrorCode.INVALID_INPUT, error.getErrorCode());
         verify(courseClassRepository, never()).delete(any(CourseClass.class));
-        verify(classScheduleRepository, never()).deleteAllByCourseClassId(any());
-        verify(materialRepository, never()).deleteAllByCourseClassId(any());
+        verifyNoInteractions(scheduleExceptionRepository, classScheduleRepository);
     }
-
     @Test
-    @DisplayName("deleteClass: Bị từ chối khi giảng viên không sở hữu lớp")
-    void deleteClass_withNonOwnerLecturer_throwsForbidden() {
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+    void keepsExistingCapacityOfOverCapacityClassButRejectsAnotherCapacityBelowItsRoster() {
+        var semesters = mock(SemesterRepository.class);
+        var semester = Semester.builder().id(UUID.randomUUID()).name("Legacy term").build();
+        courseClass.setAcademicSemester(semester);
+        courseClass.setMaxStudents(3);
+        var admin = new AdminClassManagementService(courseClassRepository, semesters, userRepository, Clock.systemUTC(),
+                classMemberRepository, assignmentRepository, materialRepository, attendanceSessionRepository,
+                classScheduleRepository, scheduleExceptionRepository);
+        when(courseClassRepository.findSemesterIdByClassId(classId)).thenReturn(Optional.of(semester.getId()));
+        when(semesters.findForUpdateById(semester.getId())).thenReturn(Optional.of(semester));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
+        when(classMemberRepository.countByCourseClassId(classId)).thenReturn(5L);
 
-        AppException ex = assertThrows(AppException.class, () ->
-                classService.deleteClass(classId, otherLecturerId)
-        );
+        var keepCapacity = new AdminClassUpsertRequest(
+                "NT118", "New class name", semester.getId(), lecturerId, "B1", 3, null, null, null);
+        var changeCapacity = new AdminClassUpsertRequest(
+                "NT118", "New class name", semester.getId(), lecturerId, "B1", 4, null, null, null);
 
-        assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
-        verify(courseClassRepository, never()).delete(any(CourseClass.class));
-        verify(classScheduleRepository, never()).deleteAllByCourseClassId(any());
-        verify(materialRepository, never()).deleteAllByCourseClassId(any());
+        assertEquals(3, admin.update(classId, keepCapacity).maxStudents());
+        assertEquals(ErrorCode.INVALID_INPUT,
+                assertThrows(AppException.class, () -> admin.update(classId, changeCapacity)).getErrorCode());
+        assertEquals(3, courseClass.getMaxStudents());
     }
+
 }
