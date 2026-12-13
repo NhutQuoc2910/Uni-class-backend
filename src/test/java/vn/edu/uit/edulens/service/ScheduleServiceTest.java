@@ -7,6 +7,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 import vn.edu.uit.edulens.dto.request.CreateClassScheduleRequest;
 import vn.edu.uit.edulens.dto.response.ClassScheduleResponse;
 import vn.edu.uit.edulens.dto.response.ScheduleExceptionResponse;
@@ -56,6 +57,8 @@ class ScheduleServiceTest {
     @Mock
     private vn.edu.uit.edulens.repository.AttendanceSessionRepository attendanceSessions;
 
+    @Mock
+    private NotificationService notificationService;
     @InjectMocks
     private ScheduleService scheduleService;
 
@@ -137,6 +140,28 @@ class ScheduleServiceTest {
         assertEquals(ErrorCode.INVALID_SCHEDULE_EXCEPTION, assertThrows(AppException.class,
                 () -> scheduleService.publishException(classId, draft.getId(), lecturerId)).getErrorCode());
         verify(scheduleExceptionRepository, never()).save(any());
+    }
+
+    @Test
+    void publishingMakeupUsesItsOccurrenceDateAndRevokingDraftIsSilent() {
+        ReflectionTestUtils.setField(scheduleService, "notificationService", notificationService);
+        LocalDate makeupDate = LocalDate.of(2093, 1, 8);
+        ScheduleException makeup = ScheduleException.builder().id(UUID.randomUUID()).courseClass(courseClass)
+                .exceptionType(ScheduleExceptionType.MAKEUP).status(ScheduleExceptionStatus.DRAFT)
+                .occurrenceDate(makeupDate).build();
+        ScheduleException unpublished = ScheduleException.builder().id(UUID.randomUUID()).courseClass(courseClass)
+                .exceptionType(ScheduleExceptionType.CANCELLED).status(ScheduleExceptionStatus.DRAFT).build();
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
+        when(scheduleExceptionRepository.findById(makeup.getId())).thenReturn(Optional.of(makeup));
+        when(scheduleExceptionRepository.findById(unpublished.getId())).thenReturn(Optional.of(unpublished));
+        when(scheduleExceptionRepository.save(any(ScheduleException.class))).thenAnswer(call -> call.getArgument(0));
+
+        scheduleService.publishException(classId, makeup.getId(), lecturerId);
+        scheduleService.revokeException(classId, unpublished.getId(), lecturerId);
+
+        verify(notificationService).notifyClassStudents(eq(classId), eq("Thông báo học bù"),
+                eq("Ngày: " + makeupDate), anyMap());
+        verifyNoMoreInteractions(notificationService);
     }
 
     @BeforeEach

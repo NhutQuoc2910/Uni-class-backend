@@ -213,9 +213,9 @@ public class ClassService {
             try {
                 String notifTitle = isUrgentAnn
                         ? "Thông báo khẩn: " + effective.getTitle()
-                        : "Thông báo mới: " + cc.getName();
-                String notifBody = effective.getTitle();
+                        : "Thông báo mới: " + effective.getTitle();
                 String content = effective.getFileUrl() != null ? effective.getFileUrl() : "";
+                String notifBody = content.isBlank() ? "Lớp " + cc.getCode() + " - " + cc.getName() : content;
                 notificationService.notifyClassStudents(
                         classId,
                         notifTitle,
@@ -654,7 +654,7 @@ public class ClassService {
                         && a.getDeadline().isAfter(now)
                         && a.getDeadline().isBefore(now.plus(72, ChronoUnit.HOURS));
 
-                if (dueWithin72h) {
+                if (dueWithin72h && !submitted) {
                     notifications.add(new NotificationItemResponse(
                             "urgent-" + a.getId(),
                             "Sắp hết hạn: " + a.getTitle(),
