@@ -74,6 +74,15 @@ Chạy Web Admin hoặc build Android trỏ về backend này theo README của 
 
 CD dùng project `uni-class-backend` và tệp `$HOME/.config/uniclass/backend-self-hosted.env`. [Workflow CI/CD](.github/workflows/ci-cd.yml) xác minh cấu hình, volume, Flyway và HTTPS. CI bổ sung `compose.postgres-test.yml` để Maven truy cập PostgreSQL thử qua localhost.
 
+### Phát hành học kỳ và ghi danh công khai (V9–V9.2)
+
+Đối chiếu SHA Backend, Web Admin và APK đã nghiệm thu trước khi mở cửa sổ bảo trì. Giữ nguyên `V7` và `V8` của thông báo đã được ghi nhận trên VPS. Triển khai Backend thông báo với `V8.1` trước, sau đó là Backend học kỳ với `V9–V9.2`, rồi cập nhật Web Admin và APK. Bản `main` dùng cho đợt học kỳ phải chứa cả tiến trình xử lý thông báo từ PR #11. Workflow của bản phát hành dùng `FLYWAY_DEPLOY_MODE=migrate` trước khi thay container Backend. Kỳ được backfill có trạng thái cần xác nhận lịch. Admin xem lại các kỳ này trước khi bật tự lưu trữ.
+
+1. Chặn các thao tác ghi và đợi yêu cầu đang xử lý hoàn tất. Sao lưu PostgreSQL và volume uploads ở cùng một mốc, ghi lại SHA và image đang chạy, rồi xác minh bản sao có thể khôi phục.
+2. Hợp nhất Backend trong cửa sổ đã duyệt. Theo dõi bước Flyway và readiness của [workflow Backend](.github/workflows/ci-cd.yml). Khi cần chạy lại, dùng `workflow_dispatch` trên `main` sau khi xác nhận HEAD là SHA đã duyệt. Đối chiếu Flyway history và log khởi động trước khi chạy lại nếu lần trước hỏng sau migration.
+3. Xác nhận `V9–V9.2` đã áp dụng và `/v3/api-docs` trả HTTP 200. Dùng Web Admin ứng viên tạo lớp thử và APK đồng bộ ghi danh trên môi trường đã duyệt. Khi hai luồng đạt, đưa Web Admin và APK vào sử dụng cùng hợp đồng Backend mới.
+4. Nếu lỗi sau khi migration chạy, duy trì bảo trì, sao lưu trạng thái hiện tại và ưu tiên sửa tiếp trên bản có đủ các migration đã áp dụng. Nếu phải quay lui trước khi mở ghi, khôi phục đồng bộ DB, uploads và ba phiên bản đã ghi ở bước 1. Nếu đã có ghi mới, đối soát các thay đổi phát sinh trước khi chuyển lưu lượng về bản cũ.
+
 ### Nâng cấp từ V4 lên V5 cho mã học vụ
 
 Trong cửa sổ bảo trì, xác nhận database V4 không còn tài khoản sinh viên hoặc giảng viên trước khi chạy V5. Migration này không bổ sung năm cấp và ngành/khoa cho dữ liệu cũ, kể cả khi tài khoản đã có mã đúng định dạng. Tài khoản admin được giữ nguyên. Dừng toàn bộ instance backend cũ trước khi chạy Flyway `migrate` và `validate`, sau đó khởi động backend tương thích V5 và xác nhận đúng commit trước khi mở lại lưu lượng. Triển khai backend cùng bản Android có bước chọn ngành/khoa. Với đăng ký đang chờ OTP từ bản cũ, người dùng mở lại đăng ký, chọn ngành/khoa và yêu cầu OTP. Workflow deploy dùng `validate-only` nên V5 phải được áp dụng trước khi workflow thay container.

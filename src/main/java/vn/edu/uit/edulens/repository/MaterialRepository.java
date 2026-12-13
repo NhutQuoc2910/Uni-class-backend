@@ -28,7 +28,6 @@ public interface MaterialRepository extends JpaRepository<Material, UUID>, JpaSp
     List<Material> findByCourseClassIdOrderByCreatedAtDesc(UUID classId);
     long countByCourseClassId(UUID classId);
     long countByCourseClassIdIn(Collection<UUID> classIds);
-    void deleteAllByCourseClassId(UUID classId);
 
     @Override
     @EntityGraph(attributePaths = {"courseClass", "courseClass.lecturer"})

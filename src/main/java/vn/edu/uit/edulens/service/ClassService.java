@@ -2,10 +2,8 @@ package vn.edu.uit.edulens.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import vn.edu.uit.edulens.dto.request.CreateClassRequest;
 import vn.edu.uit.edulens.dto.request.CreateMaterialRequest;
 import vn.edu.uit.edulens.dto.response.*;
 import vn.edu.uit.edulens.entity.*;
@@ -17,65 +15,32 @@ import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.*;
 
-import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class ClassService {
-
-    private static final String INVITE_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    private static final SecureRandom RANDOM = new SecureRandom();
-
     private final CourseClassRepository courseClassRepository;
     private final ClassMemberRepository classMemberRepository;
-    private final UserRepository userRepository;
     private final MaterialRepository materialRepository;
     private final AssignmentRepository assignmentRepository;
     private final SubmissionRepository submissionRepository;
     private final AttendanceSessionRepository attendanceSessionRepository;
     private final AttendanceRecordRepository attendanceRecordRepository;
-    private final ClassScheduleRepository classScheduleRepository;
     private final ClassAccessService classAccess;
     private final FileAccessService fileAccess;
-    private final AttendanceService attendance;
-
-    @Autowired
-    public ClassService(
-            CourseClassRepository courseClassRepository,
-            ClassMemberRepository classMemberRepository,
-            UserRepository userRepository,
-            MaterialRepository materialRepository,
-            AssignmentRepository assignmentRepository,
-            SubmissionRepository submissionRepository,
-            AttendanceSessionRepository attendanceSessionRepository,
-            AttendanceRecordRepository attendanceRecordRepository,
-            ClassScheduleRepository classScheduleRepository,
-            ClassAccessService classAccess,
-            FileAccessService fileAccess,
-            AttendanceService attendance
-    ) {
-        this.courseClassRepository = courseClassRepository;
-        this.classMemberRepository = classMemberRepository;
-        this.userRepository = userRepository;
-        this.materialRepository = materialRepository;
-        this.assignmentRepository = assignmentRepository;
-        this.submissionRepository = submissionRepository;
-        this.attendanceSessionRepository = attendanceSessionRepository;
-        this.attendanceRecordRepository = attendanceRecordRepository;
-        this.classScheduleRepository = classScheduleRepository;
-        this.classAccess = classAccess;
-        this.fileAccess = fileAccess;
-        this.attendance = attendance;
-    }
+    private final Clock clock;
 
     @org.springframework.beans.factory.annotation.Autowired
     private NotificationService notificationService;
@@ -86,98 +51,21 @@ public class ClassService {
 
     @Transactional(readOnly = true)
     public List<CourseClassItem> getClasses(UUID userId, Role role) {
-        List<CourseClassItem> result = new ArrayList<>();
-        if (role == Role.ROLE_STUDENT) {
-            List<ClassMember> memberships = classMemberRepository.findByStudentId(userId);
-            for (ClassMember member : memberships) {
-                CourseClass cc = member.getCourseClass();
-                if (cc == null) continue;
-                result.add(buildCourseClassItem(cc, userId, role));
-            }
-        } else {
-            List<CourseClass> classes = courseClassRepository.findByLecturerId(userId);
-            for (CourseClass cc : classes) {
-                result.add(buildCourseClassItem(cc, userId, role));
-            }
-        }
-        return result;
+        return getClasses(userId, role, null);
     }
 
-    @Transactional
-    public CourseClassItem createClass(UUID lecturerId, CreateClassRequest request) {
-        if (request == null
-                || request.getName() == null || request.getName().isBlank()
-                || request.getCode() == null || request.getCode().isBlank()
-                || request.getSemester() == null || request.getSemester().isBlank()) {
-            throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng nhập đầy đủ tên môn học, mã lớp và học kỳ");
-        }
-
-        User lecturer = userRepository.findById(lecturerId)
-                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
-
-        String inviteCode = generateUniqueInviteCode();
-        String room = request.getRoom() != null && !request.getRoom().isBlank()
-                ? request.getRoom().trim()
-                : "P.B1.12";
-
-        CourseClass courseClass = CourseClass.builder()
-                .id(UUID.randomUUID())
-                .code(request.getCode().trim())
-                .name(request.getName().trim())
-                .semester(request.getSemester().trim())
-                .room(room)
-                .inviteCode(inviteCode)
-                .lecturer(lecturer)
-                .status(ClassStatus.ACTIVE)
-                .createdAt(Instant.now())
-                .build();
-
-        CourseClass saved = courseClassRepository.save(courseClass);
-        CourseClass effective = saved != null ? saved : courseClass;
-        return buildCourseClassItem(effective, lecturerId, Role.ROLE_LECTURER);
-    }
-
-    @Transactional
-    public CourseClassItem archiveClass(UUID classId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findById(classId)
-                .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-
-        cc.setStatus(ClassStatus.ARCHIVED);
-        CourseClass saved = courseClassRepository.save(cc);
-        CourseClass effective = saved != null ? saved : cc;
-        return buildCourseClassItem(effective, lecturerId, Role.ROLE_LECTURER);
-    }
-
-    @Transactional
-    public CourseClassItem joinClass(UUID studentId, String inviteCode) {
-        String normalizedCode = inviteCode != null ? inviteCode.trim().toUpperCase() : "";
-        if (normalizedCode.isEmpty()) {
-            throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng nhập mã lớp");
-        }
-
-        CourseClass cc = courseClassRepository.findByInviteCode(normalizedCode)
-                .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-
-        if (cc.getStatus() == ClassStatus.ARCHIVED) {
-            throw new AppException(ErrorCode.CLASS_ARCHIVED);
-        }
-
-        if (classMemberRepository.existsByCourseClassIdAndStudentId(cc.getId(), studentId)) {
-            throw new AppException(ErrorCode.ALREADY_ENROLLED);
-        }
-
-        User student = userRepository.findById(studentId)
-                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
-
-        Instant joinedAt = attendance.lockSessionsForRosterChange(cc.getId());
-        ClassMember member = ClassMember.builder()
-                .joinedAt(joinedAt)
-                .courseClass(cc)
-                .student(student)
-                .build();
-        classMemberRepository.save(member);
-
-        return buildCourseClassItem(cc, studentId, Role.ROLE_STUDENT);
+    @Transactional(readOnly = true)
+    public List<CourseClassItem> getClasses(UUID userId, Role role, UUID semesterId) {
+        Instant now = clock.instant();
+        List<CourseClass> ownClasses = role == Role.ROLE_STUDENT
+                ? classMemberRepository.findByStudentId(userId).stream().map(ClassMember::getCourseClass).toList()
+                : courseClassRepository.findByLecturerId(userId);
+        return ownClasses.stream()
+                .filter(Objects::nonNull)
+                .filter(course -> semesterId == null || (course.getAcademicSemester() != null
+                        && semesterId.equals(course.getAcademicSemester().getId())))
+                .map(course -> buildCourseClassItem(course, userId, role, now))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -280,17 +168,6 @@ public class ClassService {
     }
 
     @Transactional
-    public void removeClassMember(UUID classId, UUID studentId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findForUpdateById(classId)
-                .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-        classAccess.requireLecturer(cc, lecturerId);
-        ClassMember member = classMemberRepository.findByCourseClassIdAndStudentId(classId, studentId)
-                .orElseThrow(() -> new AppException(ErrorCode.MEMBER_NOT_FOUND));
-        attendance.lockSessionsForRosterChange(classId);
-        classMemberRepository.delete(member);
-    }
-
-    @Transactional
     public ClassDetailResponse.MaterialItem createMaterial(UUID classId, UUID lecturerId, CreateMaterialRequest request) {
         if (request == null
                 || request.getTitle() == null || request.getTitle().isBlank()
@@ -298,7 +175,7 @@ public class ClassService {
             throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng nhập tiêu đề và nội dung/đường dẫn tài liệu");
         }
 
-        CourseClass cc = courseClassRepository.findById(classId)
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         classAccess.requireLecturer(cc, lecturerId);
 
@@ -369,44 +246,18 @@ public class ClassService {
 
     @Transactional
     public void deleteMaterial(UUID classId, UUID materialId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findById(classId)
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-
-        if (cc.getLecturer() != null && lecturerId != null && !cc.getLecturer().getId().equals(lecturerId)) {
-            throw new AppException(ErrorCode.FORBIDDEN);
-        }
+        classAccess.requireLecturer(cc, lecturerId);
 
         Material material = materialRepository.findById(materialId)
                 .orElseThrow(() -> new AppException(ErrorCode.INVALID_INPUT, "Không tìm thấy tài liệu"));
 
-        if (material.getCourseClass() != null && !material.getCourseClass().getId().equals(classId)) {
+        if (material.getCourseClass() == null || !material.getCourseClass().getId().equals(classId)) {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
 
         materialRepository.delete(material);
-    }
-
-    @Transactional
-    public void deleteClass(UUID classId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findById(classId)
-                .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-
-        if (cc.getLecturer() == null || lecturerId == null || !cc.getLecturer().getId().equals(lecturerId)) {
-            throw new AppException(ErrorCode.FORBIDDEN);
-        }
-
-        long memberCount = classMemberRepository.countByCourseClassId(classId);
-        if (memberCount > 0) {
-            throw new AppException(ErrorCode.INVALID_INPUT, "Không thể xóa lớp học đã có sinh viên tham gia. Vui lòng sử dụng tính năng Lưu trữ lớp.");
-        }
-
-        if (classScheduleRepository != null) {
-            classScheduleRepository.deleteAllByCourseClassId(classId);
-        }
-        if (materialRepository != null) {
-            materialRepository.deleteAllByCourseClassId(classId);
-        }
-        courseClassRepository.delete(cc);
     }
 
     @Transactional(readOnly = true)
@@ -509,7 +360,7 @@ public class ClassService {
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         classAccess.requireClassRead(cc, userId, role);
 
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         int enrolledCount = (int) classMemberRepository.countByCourseClassId(classId);
         String lecturerName = cc.getLecturer() != null ? cc.getLecturer().getFullName() : "";
 
@@ -660,7 +511,7 @@ public class ClassService {
                 cc.getSemester(),
                 cc.getRoom(),
                 lecturerName,
-                cc.getInviteCode(),
+                null,
                 enrolledCount,
                 attendanceRate,
                 presentCount,
@@ -672,6 +523,7 @@ public class ClassService {
                 attendanceRecords
         );
         resp.setStatus(cc.getStatus() != null ? cc.getStatus().name() : "ACTIVE");
+        resp.setEnrollment(ClassEnrollmentInfo.from(cc, now, role == Role.ROLE_STUDENT));
         return resp;
     }
 
@@ -741,14 +593,14 @@ public class ClassService {
         Instant now = Instant.now();
         List<CourseClass> userClasses = new ArrayList<>();
         if (role == Role.ROLE_STUDENT) {
-            List<ClassMember> memberships = classMemberRepository.findByStudentId(userId);
+            List<ClassMember> memberships = classMemberRepository.findByStudentIdAndCourseClassStatus(userId, ClassStatus.ACTIVE);
             for (ClassMember member : memberships) {
                 if (member.getCourseClass() != null) {
                     userClasses.add(member.getCourseClass());
                 }
             }
         } else {
-            userClasses.addAll(courseClassRepository.findByLecturerId(userId));
+            userClasses.addAll(courseClassRepository.findByLecturerIdAndStatus(userId, ClassStatus.ACTIVE));
         }
 
         List<NotificationItemResponse> notifications = new ArrayList<>();
@@ -867,7 +719,7 @@ public class ClassService {
         return notifications;
     }
 
-    private CourseClassItem buildCourseClassItem(CourseClass cc, UUID userId, Role role) {
+    CourseClassItem buildCourseClassItem(CourseClass cc, UUID userId, Role role, Instant now) {
         int enrolled = (int) classMemberRepository.countByCourseClassId(cc.getId());
         int progress;
         if (role == Role.ROLE_STUDENT) {
@@ -882,42 +734,25 @@ public class ClassService {
 
         String lecturerName = cc.getLecturer() != null ? cc.getLecturer().getFullName() : "";
         String statusStr = cc.getStatus() != null ? cc.getStatus().name() : ClassStatus.ACTIVE.name();
-        return new CourseClassItem(
+        var item = new CourseClassItem(
                 cc.getId(),
                 cc.getCode(),
                 cc.getName(),
                 cc.getSemester(),
                 cc.getRoom(),
                 lecturerName,
-                cc.getInviteCode(),
+                null,
                 statusStr,
                 progress,
                 enrolled
         );
+        item.setEnrollment(ClassEnrollmentInfo.from(cc, now, role == Role.ROLE_STUDENT));
+        return item;
     }
 
     private int closedClassAttendanceRate(UUID classId) {
         return attendanceSessionRepository.summarizeClosedAttendance(List.of(classId)).stream()
                 .findFirst().map(AttendanceSessionRepository.ClosedAttendanceTotals::getRate).orElse(0);
-    }
-
-    private String generateUniqueInviteCode() {
-        for (int attempt = 0; attempt < 10; attempt++) {
-            StringBuilder sb = new StringBuilder(7);
-            for (int i = 0; i < 6; i++) {
-                if (i == 3) {
-                    sb.append('-');
-                }
-                sb.append(INVITE_CODE_CHARS.charAt(RANDOM.nextInt(INVITE_CODE_CHARS.length())));
-            }
-            String candidate = sb.toString();
-            if (!courseClassRepository.existsByInviteCode(candidate)) {
-                return candidate;
-            }
-        }
-        return UUID.randomUUID().toString().substring(0, 3).toUpperCase()
-                + "-"
-                + UUID.randomUUID().toString().substring(4, 7).toUpperCase();
     }
 
     static String extractLecturerInitial(String fullName) {

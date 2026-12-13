@@ -204,6 +204,8 @@ class AdminOverviewServiceTest {
 
         when(classes.findAllWithLecturer()).thenReturn(List.of(activePast));
         when(classes.findWithLecturerBySemester("HK_OLD")).thenReturn(List.of(activePast));
+        UUID pastSemesterId = UUID.randomUUID();
+        when(classes.findWithLecturerBySemesterId(pastSemesterId)).thenReturn(List.of(activePast));
         when(schedules.findByCourseClassIdIn(anyList())).thenReturn(List.of(s1, s2, sSun));
 
         AdminOverviewResponse unfiltered = service.getOverview();
@@ -219,6 +221,7 @@ class AdminOverviewServiceTest {
                 .filter(c -> c.dayOfWeek() == 7 && c.slot() == 5).findFirst().orElseThrow();
         assertThat(monSlot1.classCount()).isEqualTo(1L);
         assertThat(sunSlot5.classCount()).isEqualTo(1L);
+        assertThat(service.getOverview(null, pastSemesterId).scheduleHeatmap()).isEqualTo(pastSemester.scheduleHeatmap());
     }
 
     @Test

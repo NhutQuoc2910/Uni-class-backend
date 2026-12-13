@@ -29,6 +29,8 @@ import vn.edu.uit.edulens.repository.UserRepository;
 import vn.edu.uit.edulens.security.CustomUserDetails;
 
 import javax.imageio.ImageIO;
+import vn.edu.uit.edulens.repository.SemesterRepository;
+
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Path;
@@ -60,6 +62,7 @@ class StorageAccessPostgresIT {
 
     @TempDir private static Path uploads;
 
+    @Autowired private SemesterRepository semesters;
     @Autowired private MockMvc mvc;
     @Autowired private ObjectMapper mapper;
     @Autowired private UserRepository users;
@@ -86,6 +89,7 @@ class StorageAccessPostgresIT {
         if (url == null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/uniclass_admin_test")) {
             throw new IllegalStateException("Use the disposable localhost database uniclass_admin_test");
         }
+        registry.add("app.lifecycle.scheduler-enabled", () -> false);
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", () -> System.getenv("ADMIN_TEST_DB_USERNAME"));
         registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));
@@ -100,7 +104,7 @@ class StorageAccessPostgresIT {
         classmate = createUser(Role.ROLE_STUDENT);
         admin = createUser(Role.ROLE_ADMIN);
         course = classes.save(CourseClass.builder().lecturer(lecturer).code("NT118")
-                .name("Mobile programming").semester("2026-2027 HK1")
+                .name("Mobile programming").semester("2026-2027 HK1").academicSemester(SemesterTestFixtures.ensure(semesters, "2026-2027 HK1"))
                 .inviteCode(UUID.randomUUID().toString().substring(0, 16)).build());
         for (User member : new User[]{student, classmate}) {
             members.save(ClassMember.builder().courseClass(course).student(member).build());
@@ -162,8 +166,13 @@ class StorageAccessPostgresIT {
         download(file, student).andExpect(status().isOk());
         submit(student, file).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40015));
 
-        mvc.perform(delete(classUrl + "/members/" + student.getId()).with(user(principal(lecturer))))
-                .andExpect(status().isOk());
+        String adminClassUrl = "/api/v1/admin/classes/" + course.getId();
+        String memberUrl = adminClassUrl + "/members/" + student.getId();
+        var adminRequest = user("admin").roles("ADMIN");
+        mvc.perform(delete(memberUrl).with(adminRequest))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40015));
+        mvc.perform(put(adminClassUrl + "/restore").with(adminRequest)).andExpect(status().isOk());
+        mvc.perform(delete(memberUrl).with(adminRequest)).andExpect(status().isOk());
 
         mvc.perform(get("/api/v1/classes").with(user(principal(student))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());

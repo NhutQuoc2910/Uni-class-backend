@@ -83,7 +83,7 @@ public class AssignmentService {
             throw new AppException(ErrorCode.INVALID_INPUT, "Tiêu đề bài tập không được để trống");
         }
 
-        CourseClass cc = courseClassRepository.findById(classId)
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
 
         classAccess.requireLecturer(cc, lecturerId);
@@ -145,17 +145,18 @@ public class AssignmentService {
 
     @Transactional
     public void deleteAssignment(UUID classId, UUID assignmentId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findById(classId)
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
 
-        if (cc.getLecturer() != null && lecturerId != null && !cc.getLecturer().getId().equals(lecturerId)) {
-            throw new AppException(ErrorCode.FORBIDDEN);
+        classAccess.requireLecturer(cc, lecturerId);
+        if (cc.getStatus() == ClassStatus.ARCHIVED) {
+            throw new AppException(ErrorCode.CLASS_ARCHIVED);
         }
 
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
-        if (assignment.getCourseClass() != null && !assignment.getCourseClass().getId().equals(classId)) {
+        if (assignment.getCourseClass() == null || !assignment.getCourseClass().getId().equals(classId)) {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
 
@@ -273,10 +274,13 @@ public class AssignmentService {
             throw new AppException(ErrorCode.INVALID_INPUT, "Điểm số phải nằm trong khoảng từ 0.0 đến 10.0");
         }
 
+        UUID classId = assignmentRepository.findClassIdByAssignmentId(assignmentId)
+                .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
+        CourseClass course = courseClassRepository.findForUpdateById(classId)
+                .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
+        classAccess.requireLecturer(course, lecturerId);
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
-
-        classAccess.requireLecturer(assignment.getCourseClass(), lecturerId);
         Optional<Submission> existingOpt = submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId);
         Submission submission;
         if (existingOpt.isPresent()) {
@@ -287,7 +291,7 @@ public class AssignmentService {
             if (student.getRole() != Role.ROLE_STUDENT) {
                 throw new AppException(ErrorCode.FORBIDDEN);
             }
-            classAccess.requireCurrentStudent(assignment.getCourseClass().getId(), studentId);
+            classAccess.requireCurrentStudent(classId, studentId);
             submission = Submission.builder()
                     .assignment(assignment)
                     .student(student)
@@ -314,11 +318,13 @@ public class AssignmentService {
             throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng chọn tệp bài nộp");
         }
 
+        UUID classId = assignmentRepository.findClassIdByAssignmentId(assignmentId)
+                .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
+        CourseClass course = courseClassRepository.findForUpdateById(classId)
+                .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
-
-        CourseClass course = assignment.getCourseClass();
-        classAccess.requireCurrentStudent(course.getId(), studentId);
+        classAccess.requireCurrentStudent(classId, studentId);
         User student = userRepository.findById(studentId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
         if (student.getRole() != Role.ROLE_STUDENT) {

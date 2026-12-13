@@ -20,6 +20,7 @@ import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.*;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -75,9 +76,9 @@ class AssignmentAndAttendanceServiceTest {
     @BeforeEach
     void setUp() {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
-        classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
+        classService = new ClassService(courseClassRepository, classMemberRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, null, classAccess, fileAccess, mock(AttendanceService.class));
+                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
         assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
                 courseClassRepository, classMemberRepository, classAccess, fileAccess);
         studentId = UUID.randomUUID();
@@ -142,12 +143,17 @@ class AssignmentAndAttendanceServiceTest {
         when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(sampleAssignment));
         when(submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId)).thenReturn(Optional.of(prior));
         when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true, false, false);
+        when(assignmentRepository.findClassIdByAssignmentId(assignmentId)).thenReturn(Optional.of(classId));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(sampleClass));
 
         assertTrue(assignmentService.getAssignmentDetail(assignmentId, studentId, Role.ROLE_STUDENT).isSubmitted());
         assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,
                 () -> assignmentService.getAssignmentDetail(assignmentId, studentId, Role.ROLE_STUDENT)).getErrorCode());
         assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,
                 () -> assignmentService.submitAssignment(assignmentId, studentId, request)).getErrorCode());
+        var permissionOrder = inOrder(courseClassRepository, classMemberRepository);
+        permissionOrder.verify(courseClassRepository).findForUpdateById(classId);
+        permissionOrder.verify(classMemberRepository).existsByCourseClassIdAndStudentId(classId, studentId);
         assertEquals("https://uit.edu.vn/prior.pdf", prior.getFileUrl());
         verify(submissionRepository, never()).save(any());
     }
@@ -155,6 +161,8 @@ class AssignmentAndAttendanceServiceTest {
     @Test
     @DisplayName("getAssignmentDetail & submitAssignment: Tạo bài nộp mới và cập nhật khi nộp lại")
     void assignmentDetailAndSubmit_NewAndResubmit_Success() {
+        when(assignmentRepository.findClassIdByAssignmentId(assignmentId)).thenReturn(Optional.of(classId));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(sampleClass));
         when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true);
         when(fileAccess.attachManagedFile(anyString(), eq(studentId), anySet(), nullable(String.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));

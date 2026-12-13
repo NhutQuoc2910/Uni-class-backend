@@ -88,7 +88,12 @@ public class AdminAttendanceService {
 
     @Transactional(readOnly = true)
     public AdminAttendanceSummaryResponse getSummary(String semester) {
-        List<CourseClass> scopedClasses = resolveScopedClasses(semester);
+        return getSummary(semester, null);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminAttendanceSummaryResponse getSummary(String semester, UUID semesterId) {
+        List<CourseClass> scopedClasses = AdminQuery.findScopedClasses(classes, semester, semesterId);
         List<String> availableSemesters = classes.findAvailableSemesters();
         if (scopedClasses.isEmpty()) {
             return new AdminAttendanceSummaryResponse(0L, 0L, 0L, 0L, 0L, null, 0L, 0L, availableSemesters);
@@ -144,11 +149,18 @@ public class AdminAttendanceService {
     public AdminSemesterPageResponse<AdminAttendanceSessionItem> listSessions(
             String q, String semester, UUID classId, SessionStatus status, int page, int size
     ) {
+        return listSessions(q, semester, null, classId, status, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminSemesterPageResponse<AdminAttendanceSessionItem> listSessions(
+            String q, String semester, UUID semesterId, UUID classId, SessionStatus status, int page, int size
+    ) {
         Pageable validated = AdminQuery.page(page, size, "createdAt");
         Pageable paging = PageRequest.of(validated.getPageNumber(), validated.getPageSize());
 
         Page<AttendanceSession> resultPage = sessions.findAll(
-                buildSessionSpec(q, semester, classId, status), paging);
+                buildSessionSpec(q, semester, semesterId, classId, status), paging);
         Instant now = clock.instant();
         List<AdminAttendanceSessionItem> hydrated = hydrateSessionItems(resultPage.getContent(), now);
         Page<AdminAttendanceSessionItem> mapped = new PageImpl<>(
@@ -299,11 +311,18 @@ public class AdminAttendanceService {
     public AdminSemesterPageResponse<LowAttendanceClassSummary> listLowAttendanceClasses(
             String semester, int page, int size
     ) {
+        return listLowAttendanceClasses(semester, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminSemesterPageResponse<LowAttendanceClassSummary> listLowAttendanceClasses(
+            String semester, UUID semesterId, int page, int size
+    ) {
         Pageable paging = PageRequest.of(
                 AdminQuery.page(page, size, "code").getPageNumber(),
                 AdminQuery.page(page, size, "code").getPageSize());
 
-        List<CourseClass> scopedClasses = resolveScopedClasses(semester);
+        List<CourseClass> scopedClasses = AdminQuery.findScopedClasses(classes, semester, semesterId);
         List<CourseClass> activeClasses = scopedClasses.stream()
                 .filter(c -> c.getStatus() == ClassStatus.ACTIVE)
                 .toList();
@@ -331,11 +350,18 @@ public class AdminAttendanceService {
     public AdminSemesterPageResponse<AdminStudentAbsenceAlertItem> listHighAbsenceStudents(
             String q, String semester, UUID classId, int page, int size
     ) {
+        return listHighAbsenceStudents(q, semester, null, classId, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminSemesterPageResponse<AdminStudentAbsenceAlertItem> listHighAbsenceStudents(
+            String q, String semester, UUID semesterId, UUID classId, int page, int size
+    ) {
         Pageable validated = AdminQuery.page(page, size, "studentId");
         Pageable paging = PageRequest.of(validated.getPageNumber(), validated.getPageSize());
         List<String> availableSemesters = classes.findAvailableSemesters();
 
-        List<UUID> activeClassIds = resolveScopedClasses(semester).stream()
+        List<UUID> activeClassIds = AdminQuery.findScopedClasses(classes, semester, semesterId).stream()
                 .filter(c -> c.getStatus() == ClassStatus.ACTIVE)
                 .filter(c -> classId == null || classId.equals(c.getId()))
                 .map(CourseClass::getId)
@@ -371,15 +397,8 @@ public class AdminAttendanceService {
         );
     }
 
-    List<CourseClass> resolveScopedClasses(String semester) {
-        String normalized = (semester == null || semester.isBlank()) ? null : semester.strip();
-        return normalized == null
-                ? classes.findAllWithLecturer()
-                : classes.findWithLecturerBySemester(normalized);
-    }
-
     Specification<AttendanceSession> buildSessionSpec(
-            String q, String semester, UUID classId, SessionStatus status
+            String q, String semester, UUID semesterId, UUID classId, SessionStatus status
     ) {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -394,9 +413,7 @@ public class AdminAttendanceService {
                         cb.like(cb.lower(cb.coalesce(lecturerJoin.get("fullName"), "")), pattern, '!')
                 ));
             }
-            if (semester != null && !semester.isBlank()) {
-                predicates.add(cb.equal(courseJoin.get("semester"), semester.strip()));
-            }
+            AdminQuery.addSemesterFilter(predicates, courseJoin, cb, semester, semesterId);
             if (classId != null) {
                 predicates.add(cb.equal(courseJoin.get("id"), classId));
             }

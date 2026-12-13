@@ -18,6 +18,7 @@ import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.*;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -47,8 +48,11 @@ class ClassServiceTest {
     private AttendanceSessionRepository attendanceSessionRepository;
     @Mock
     private AttendanceRecordRepository attendanceRecordRepository;
+    @Mock
+    private AttendanceService attendance;
 
     private ClassService classService;
+    private ClassEnrollmentService enrollment;
 
     private UUID studentId;
     private UUID classId;
@@ -62,9 +66,12 @@ class ClassServiceTest {
     @BeforeEach
     void setUp() {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
-        classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
+        classService = new ClassService(courseClassRepository, classMemberRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, null, classAccess, fileAccess, mock(AttendanceService.class));
+                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
+        enrollment = new ClassEnrollmentService(courseClassRepository, classMemberRepository, null, userRepository,
+                new ClassRosterService(courseClassRepository, classMemberRepository, attendance), classService,
+                Clock.fixed(ClassEnrollmentPolicyTest.OPEN, java.time.ZoneOffset.UTC));
         studentId = UUID.randomUUID();
         classId = UUID.randomUUID();
 
@@ -144,15 +151,18 @@ class ClassServiceTest {
     }
 
     @Test
-    @DisplayName("joinClass: Tham gia lớp thành công với mã mời hợp lệ")
-    void joinClass_Success() {
-        when(courseClassRepository.findByInviteCode("NT118DEMO")).thenReturn(Optional.of(sampleClass));
+    @DisplayName("Sinh viên đăng ký vào lớp đang mở")
+    void enroll_Success() {
+        sampleClass.setAcademicSemester(ClassEnrollmentPolicyTest.configuredSemester());
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(sampleClass));
         when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(false);
         when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
         when(classMemberRepository.countByCourseClassId(classId)).thenReturn(10L);
         when(attendanceSessionRepository.countEligibleClosedSessions(classId, studentId)).thenReturn(0L);
+        when(attendance.lockSessionsForRosterChange(classId))
+                .thenReturn(new AttendanceService.RosterChange(ClassEnrollmentPolicyTest.OPEN, List.of()));
 
-        CourseClassItem joined = classService.joinClass(studentId, "  nt118demo ");
+        CourseClassItem joined = enrollment.enroll(studentId, classId);
 
         assertNotNull(joined);
         assertEquals("NT118.Q11", joined.getCode());
@@ -161,21 +171,23 @@ class ClassServiceTest {
     }
 
     @Test
-    @DisplayName("joinClass: Ném lỗi CLASS_NOT_FOUND khi mã mời không tồn tại")
-    void joinClass_ClassNotFound_ThrowsAppException() {
-        when(courseClassRepository.findByInviteCode("INVALID")).thenReturn(Optional.empty());
+    @DisplayName("Ghi danh trả CLASS_NOT_FOUND khi lớp không tồn tại")
+    void enroll_ClassNotFound_ThrowsAppException() {
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.empty());
 
-        AppException ex = assertThrows(AppException.class, () -> classService.joinClass(studentId, "INVALID"));
+        AppException ex = assertThrows(AppException.class, () -> enrollment.enroll(studentId, classId));
         assertEquals(ErrorCode.CLASS_NOT_FOUND, ex.getErrorCode());
     }
 
     @Test
-    @DisplayName("joinClass: Ném lỗi ALREADY_ENROLLED khi sinh viên đã trong lớp")
-    void joinClass_AlreadyEnrolled_ThrowsAppException() {
-        when(courseClassRepository.findByInviteCode("NT118DEMO")).thenReturn(Optional.of(sampleClass));
+    @DisplayName("Ghi danh trùng trả ALREADY_ENROLLED")
+    void enroll_AlreadyEnrolled_ThrowsAppException() {
+        sampleClass.setAcademicSemester(ClassEnrollmentPolicyTest.configuredSemester());
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(sampleClass));
+        when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
         when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true);
 
-        AppException ex = assertThrows(AppException.class, () -> classService.joinClass(studentId, "NT118DEMO"));
+        AppException ex = assertThrows(AppException.class, () -> enrollment.enroll(studentId, classId));
         assertEquals(ErrorCode.ALREADY_ENROLLED, ex.getErrorCode());
     }
 
@@ -292,7 +304,7 @@ class ClassServiceTest {
                 .createdAt(Instant.now().minus(5, ChronoUnit.DAYS))
                 .build();
 
-        when(classMemberRepository.findByStudentId(studentId)).thenReturn(List.of(member));
+        when(classMemberRepository.findByStudentIdAndCourseClassStatus(studentId, ClassStatus.ACTIVE)).thenReturn(List.of(member));
         when(assignmentRepository.findByCourseClassIdOrderByDeadlineAsc(classId)).thenReturn(List.of(urgentAssign));
         when(submissionRepository.findByAssignmentIdAndStudentId(urgentAssign.getId(), studentId)).thenReturn(Optional.of(gradedSub));
         when(materialRepository.findByCourseClassIdOrderByCreatedAtDesc(classId)).thenReturn(List.of(mat));

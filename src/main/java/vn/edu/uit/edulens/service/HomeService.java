@@ -10,6 +10,7 @@ import vn.edu.uit.edulens.dto.response.HomeSummaryResponse;
 import vn.edu.uit.edulens.entity.Assignment;
 import vn.edu.uit.edulens.entity.ClassMember;
 import vn.edu.uit.edulens.entity.CourseClass;
+import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.repository.*;
 
@@ -42,7 +43,7 @@ public class HomeService {
         long totalPresentAttendance = 0;
 
         if (role == Role.ROLE_STUDENT) {
-            List<ClassMember> memberships = classMemberRepository.findByStudentId(userId);
+            List<ClassMember> memberships = classMemberRepository.findByStudentIdAndCourseClassStatus(userId, ClassStatus.ACTIVE);
             for (ClassMember member : memberships) {
                 CourseClass cc = member.getCourseClass();
                 if (cc == null) continue;
@@ -77,6 +78,7 @@ public class HomeService {
                     boolean submitted = submissionRepository.existsByAssignmentIdAndStudentId(a.getId(), userId);
                     allActiveAssignments.add(new AssignmentItem(
                             a.getId(),
+                            cc.getId(),
                             a.getTitle(),
                             cc.getName(),
                             a.getDeadline() != null ? a.getDeadline().toString() : "",
@@ -85,7 +87,7 @@ public class HomeService {
                 }
             }
         } else {
-            List<CourseClass> classes = courseClassRepository.findByLecturerId(userId);
+            List<CourseClass> classes = courseClassRepository.findByLecturerIdAndStatus(userId, ClassStatus.ACTIVE);
             for (CourseClass cc : classes) {
                 int enrolled = (int) classMemberRepository.countByCourseClassId(cc.getId());
                 var totals = attendanceSessionRepository.summarizeClosedAttendance(List.of(cc.getId())).stream()
@@ -121,6 +123,7 @@ public class HomeService {
                     if (needsGrading) {
                         allActiveAssignments.add(new AssignmentItem(
                                 a.getId(),
+                                cc.getId(),
                                 a.getTitle(),
                                 cc.getName(),
                                 a.getDeadline() != null ? a.getDeadline().toString() : "",
@@ -163,7 +166,7 @@ public class HomeService {
             return allActiveAssignments;
         }
 
-        List<CourseClass> classes = courseClassRepository.findByLecturerId(lecturerId);
+        List<CourseClass> classes = courseClassRepository.findByLecturerIdAndStatus(lecturerId, ClassStatus.ACTIVE);
         if (classes == null) {
             return allActiveAssignments;
         }
@@ -179,6 +182,7 @@ public class HomeService {
                 if (needsGrading) {
                     allActiveAssignments.add(new AssignmentItem(
                             a.getId(),
+                            cc.getId(),
                             a.getTitle(),
                             cc.getName(),
                             a.getDeadline() != null ? a.getDeadline().toString() : "",
@@ -200,7 +204,7 @@ public class HomeService {
         }
 
         Instant now = Instant.now();
-        List<ClassMember> memberships = classMemberRepository.findByStudentId(studentId);
+        List<ClassMember> memberships = classMemberRepository.findByStudentIdAndCourseClassStatus(studentId, ClassStatus.ACTIVE);
         if (memberships == null) {
             return allUpcomingAssignments;
         }
@@ -218,6 +222,7 @@ public class HomeService {
                 boolean submitted = submissionRepository.existsByAssignmentIdAndStudentId(a.getId(), studentId);
                 allUpcomingAssignments.add(new AssignmentItem(
                         a.getId(),
+                        cc.getId(),
                         a.getTitle(),
                         cc.getName(),
                         a.getDeadline() != null ? a.getDeadline().toString() : "",

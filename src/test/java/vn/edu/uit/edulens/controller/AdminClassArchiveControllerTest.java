@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
+import vn.edu.uit.edulens.config.LifecycleClockConfig;
 import org.springframework.test.web.servlet.MockMvc;
 import vn.edu.uit.edulens.config.SecurityConfig;
 import vn.edu.uit.edulens.entity.CourseClass;
@@ -17,6 +18,7 @@ import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.security.CustomUserDetailsService;
 import vn.edu.uit.edulens.security.JwtAuthenticationFilter;
 import vn.edu.uit.edulens.security.JwtTokenProvider;
+import vn.edu.uit.edulens.service.AdminClassMemberService;
 import vn.edu.uit.edulens.service.AdminClassArchiveService;
 import vn.edu.uit.edulens.service.AdminClassQueryService;
 
@@ -30,8 +32,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AdminClassController.class)
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class, AdminClassArchiveService.class})
+@Import({LifecycleClockConfig.class, SecurityConfig.class, JwtAuthenticationFilter.class, AdminClassArchiveService.class})
 class AdminClassArchiveControllerTest {
+    @MockBean private AdminClassMemberService classMembers;
+    @MockBean private vn.edu.uit.edulens.service.ClassWriteRequestService writeRequests;
+
+    @MockBean
+    private vn.edu.uit.edulens.service.AdminClassManagementService classManagementService;
+
     @Autowired private MockMvc mvc;
     @MockBean private JwtTokenProvider tokens;
     @MockBean private CustomUserDetailsService users;

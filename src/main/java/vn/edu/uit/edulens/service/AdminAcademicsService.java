@@ -97,10 +97,12 @@ public class AdminAcademicsService {
 
     @Transactional(readOnly = true)
     public AdminAcademicsSummaryResponse getSummary(String semester, UUID classId) {
-        String normalizedSemester = normalizeSemester(semester);
-        List<CourseClass> scopedClasses = (normalizedSemester == null
-                ? classes.findAllWithLecturer()
-                : classes.findWithLecturerBySemester(normalizedSemester)).stream()
+        return getSummary(semester, null, classId);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminAcademicsSummaryResponse getSummary(String semester, UUID semesterId, UUID classId) {
+        List<CourseClass> scopedClasses = AdminQuery.findScopedClasses(classes, semester, semesterId).stream()
                 .filter(c -> classId == null || classId.equals(c.getId()))
                 .toList();
 
@@ -170,12 +172,20 @@ public class AdminAcademicsService {
     public AdminSemesterPageResponse<AdminAssignmentItem> listAssignments(
             String q, String semester, UUID classId, AdminAssignmentStatus status, Boolean hasUngraded, int page, int size
     ) {
+        return listAssignments(q, semester, null, classId, status, hasUngraded, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminSemesterPageResponse<AdminAssignmentItem> listAssignments(
+            String q, String semester, UUID semesterId, UUID classId,
+            AdminAssignmentStatus status, Boolean hasUngraded, int page, int size
+    ) {
         Pageable validated = AdminQuery.page(page, size, "id");
         Pageable paging = PageRequest.of(validated.getPageNumber(), validated.getPageSize(), ASSIGNMENT_SORT);
         Instant now = clock.instant();
 
         Page<Assignment> assignmentPage = assignments.findAll(
-                buildAssignmentSpec(q, semester, classId, status, hasUngraded, now),
+                buildAssignmentSpec(q, semester, semesterId, classId, status, hasUngraded, now),
                 paging
         );
         List<AdminAssignmentItem> items = hydrateAssignmentItems(assignmentPage.getContent(), now);
@@ -268,17 +278,25 @@ public class AdminAcademicsService {
     public AdminSemesterPageResponse<AdminMaterialItem> listMaterials(
             String q, String semester, UUID classId, AdminMaterialCategory category, int page, int size
     ) {
+        return listMaterials(q, semester, null, classId, category, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminSemesterPageResponse<AdminMaterialItem> listMaterials(
+            String q, String semester, UUID semesterId, UUID classId, AdminMaterialCategory category, int page, int size
+    ) {
         Pageable validated = AdminQuery.page(page, size, "id");
         Pageable paging = PageRequest.of(validated.getPageNumber(), validated.getPageSize(), MATERIAL_SORT);
 
         Page<AdminMaterialItem> mapped = materials
-                .findAll(buildMaterialSpec(q, semester, classId, category), paging)
+                .findAll(buildMaterialSpec(q, semester, semesterId, classId, category), paging)
                 .map(this::toMaterialItem);
         return AdminSemesterPageResponse.from(mapped, classes.findAvailableSemesters());
     }
 
     Specification<Assignment> buildAssignmentSpec(
-            String q, String semester, UUID classId, AdminAssignmentStatus status, Boolean hasUngraded, Instant now
+            String q, String semester, UUID semesterId, UUID classId,
+            AdminAssignmentStatus status, Boolean hasUngraded, Instant now
     ) {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -294,9 +312,7 @@ public class AdminAcademicsService {
                         cb.like(cb.lower(cb.coalesce(lecturerJoin.get("fullName"), "")), pattern, '!')
                 ));
             }
-            if (semester != null && !semester.isBlank()) {
-                predicates.add(cb.equal(courseJoin.get("semester"), semester.strip()));
-            }
+            AdminQuery.addSemesterFilter(predicates, courseJoin, cb, semester, semesterId);
             if (classId != null) {
                 predicates.add(cb.equal(courseJoin.get("id"), classId));
             }
@@ -320,7 +336,7 @@ public class AdminAcademicsService {
     }
 
     Specification<Material> buildMaterialSpec(
-            String q, String semester, UUID classId, AdminMaterialCategory category
+            String q, String semester, UUID semesterId, UUID classId, AdminMaterialCategory category
     ) {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -336,9 +352,7 @@ public class AdminAcademicsService {
                         cb.like(cb.lower(cb.coalesce(lecturerJoin.get("fullName"), "")), pattern, '!')
                 ));
             }
-            if (semester != null && !semester.isBlank()) {
-                predicates.add(cb.equal(courseJoin.get("semester"), semester.strip()));
-            }
+            AdminQuery.addSemesterFilter(predicates, courseJoin, cb, semester, semesterId);
             if (classId != null) {
                 predicates.add(cb.equal(courseJoin.get("id"), classId));
             }
@@ -550,9 +564,5 @@ public class AdminAcademicsService {
             case DIRECT_GRADED -> 2;
             case NOT_SUBMITTED -> 3;
         };
-    }
-
-    private static String normalizeSemester(String semester) {
-        return (semester == null || semester.isBlank()) ? null : semester.strip();
     }
 }

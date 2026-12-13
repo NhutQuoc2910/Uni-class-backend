@@ -30,6 +30,8 @@ import vn.edu.uit.edulens.repository.ClassScheduleRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.MaterialRepository;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -52,19 +54,28 @@ public class AdminClassQueryService {
     private final AttendanceSessionRepository sessions;
     private final ClassScheduleRepository schedules;
     private final AttendanceRecordRepository records;
+    private final Clock clock;
 
     @Transactional(readOnly = true)
     public AdminSemesterPageResponse<AdminClassResponse> listClasses(
             String q, String semester, ClassStatus status, int page, int size
     ) {
-        Page<CourseClass> courses = findClasses(q, semester, status, page, size);
+        return listClasses(q, semester, null, status, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminSemesterPageResponse<AdminClassResponse> listClasses(
+            String q, String semester, UUID semesterId, ClassStatus status, int page, int size
+    ) {
+        Page<CourseClass> courses = findClasses(q, semester, semesterId, status, page, size);
         Map<UUID, Long> counts = courses.isEmpty()
                 ? Map.of()
                 : members.countByClassIds(courses.map(CourseClass::getId).getContent()).stream()
                         .collect(Collectors.toMap(ClassMemberRepository.ClassMemberCount::getClassId,
                                 ClassMemberRepository.ClassMemberCount::getMemberCount));
+        Instant now = clock.instant();
         return AdminSemesterPageResponse.from(
-                courses.map(course -> AdminClassResponse.from(course, counts.getOrDefault(course.getId(), 0L))),
+                courses.map(course -> AdminClassResponse.from(course, counts.getOrDefault(course.getId(), 0L), now)),
                 classes.findAvailableSemesters());
     }
 
@@ -72,7 +83,7 @@ public class AdminClassQueryService {
     public AdminClassDetailResponse getClassDetail(UUID id) {
         CourseClass course = classes.findById(id).orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         List<ClassMember> memberEntities = members.findWithStudentByCourseClassId(id);
-        AdminClassResponse row = AdminClassResponse.from(course, memberEntities.size());
+        AdminClassResponse row = AdminClassResponse.from(course, memberEntities.size(), clock.instant());
         AdminAttendanceResponse stats = attendance.summarize(List.of(course)).get(id);
 
         long assignmentCount = assignments.countByCourseClassId(id);
@@ -131,7 +142,14 @@ public class AdminClassQueryService {
 
     @Transactional(readOnly = true)
     public AdminSemesterPageResponse<AdminAttendanceResponse> listAttendance(String semester, int page, int size) {
-        Page<CourseClass> courses = findClasses(null, semester, null, page, size);
+        return listAttendance(semester, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminSemesterPageResponse<AdminAttendanceResponse> listAttendance(
+            String semester, UUID semesterId, int page, int size
+    ) {
+        Page<CourseClass> courses = findClasses(null, semester, semesterId, null, page, size);
         Map<UUID, AdminAttendanceResponse> totals = attendance.summarize(courses.getContent());
         return AdminSemesterPageResponse.from(
                 courses.map(course -> totals.get(course.getId())), classes.findAvailableSemesters());
@@ -190,16 +208,16 @@ public class AdminClassQueryService {
 
     static final Sort CLASS_SORT = Sort.by("code", "id");
 
-    private Page<CourseClass> findClasses(String q, String semester, ClassStatus status, int page, int size) {
-        return classes.findAll(buildClassSpec(q, semester, status), AdminQuery.page(page, size, "code"));
+    private Page<CourseClass> findClasses(
+            String q, String semester, UUID semesterId, ClassStatus status, int page, int size
+    ) {
+        return classes.findAll(buildClassSpec(q, semester, semesterId, status), AdminQuery.page(page, size, "code"));
     }
 
-    Specification<CourseClass> buildClassSpec(String q, String semester, ClassStatus status) {
+    Specification<CourseClass> buildClassSpec(String q, String semester, UUID semesterId, ClassStatus status) {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
-            if (semester != null && !semester.isBlank()) {
-                predicates.add(cb.equal(root.get("semester"), semester.strip()));
-            }
+            AdminQuery.addSemesterFilter(predicates, root, cb, semester, semesterId);
             if (status != null) {
                 predicates.add(cb.equal(root.get("status"), status));
             }

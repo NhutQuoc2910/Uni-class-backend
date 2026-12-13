@@ -208,9 +208,9 @@ mkdir -p "$CLEAN_REPO/docker/postgres" "$CLEAN_REPO/src/main/resources/db"
 cp "$REPO_ROOT/docker-compose.yml" "$REPO_ROOT/compose.postgres-test.yml" "$CLEAN_REPO/"
 cp "$REPO_ROOT/docker/postgres/10-roles.sh" "$CLEAN_REPO/docker/postgres/10-roles.sh"
 chmod +x "$CLEAN_REPO/docker/postgres/10-roles.sh"
-# This rehearsal adds its own V3 and V4 after the deployed V1/V2 baseline.
+# Rehearse upgrading the deployed V1–V6 baseline before running synthetic migration probes.
 mkdir -p "$CLEAN_REPO/src/main/resources/db/migration"
-cp "$REPO_ROOT/src/main/resources/db/migration/"V[12]__*.sql "$CLEAN_REPO/src/main/resources/db/migration/"
+cp "$REPO_ROOT/src/main/resources/db/migration/"V[1-6]__*.sql "$CLEAN_REPO/src/main/resources/db/migration/"
 
 SENTINEL_SECRET="SENTINEL_JWT_DO_NOT_PRINT_88421"
 umask 077
@@ -425,7 +425,7 @@ expect_fail_containing "expected exactly 1 container for ${PG_PROJ}/postgres" en
   "$CHECK_SCRIPT" preflight
 pass "preflight stops when REQUIRE_RUNNING_POSTGRES=true and postgres is not running"
 
-# Start disposable Postgres 16 + apply baseline V1 & V2 using exact self-hosted compose stack
+# Start disposable Postgres 16 + apply baseline V1–V6 using exact self-hosted compose stack
   docker compose --env-file "$TMP_ROOT/valid.env" -p "$PG_PROJ" \
   -f "$CLEAN_REPO/docker-compose.yml" \
   up -d --wait postgres >/dev/null
@@ -457,14 +457,14 @@ if printf '%s' "$PREFLIGHT_OUT" | grep -Fq "$SENTINEL_SECRET"; then
 fi
 pass "preflight passes on valid self-hosted config with running Postgres and leaks zero secrets"
 
-# 3h. Flyway Wave 1 (validate-only) passes on V1+V2
+# 3h. Flyway Wave 1 (validate-only) passes on V1–V6
 env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   "$CHECK_SCRIPT" flyway --mode validate-only >/dev/null
-pass "flyway --mode validate-only passes on clean V1+V2 schema"
+pass "flyway --mode validate-only passes on clean V1–V6 schema"
 
 # 3i. Checksum mismatch on V2 fails in BOTH validate-only and migrate modes
 TAMPER_DIR="$TMP_ROOT/migrations-tampered"
@@ -486,10 +486,66 @@ expect_nonzero env \
   "$CHECK_SCRIPT" flyway --mode migrate
 pass "flyway rejects checksum mismatch in both validate-only and migrate modes"
 
-# 3j. Pending V3 blocks Wave 1 (validate-only), applies cleanly in Wave 2 (migrate), and is idempotent on retry
-V3_DIR="$TMP_ROOT/migrations-v3"
-cp -R "$CLEAN_REPO/src/main/resources/db/migration" "$V3_DIR"
-cat > "$V3_DIR/V3__rehearsal_probe.sql" <<'SQL'
+# Upgrade a database with production notification history and preserve legacy classes.
+docker exec -i "$PG_CID_BEFORE" psql -U postgres -d uniclass -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+INSERT INTO users (id, lecturer_id, academic_unit_key, academic_issue_year, email, full_name, password_hash, role,
+                   status, otp_failed_attempts, created_at, updated_at)
+VALUES ('70000000-0000-0000-0000-000000000001', 'GV2603999', 'faculty-information-systems', 2026,
+        'semester-legacy-lecturer@example.test', 'Test lecturer', 'unused', 'ROLE_LECTURER', 'ACTIVE', 0, now(), now());
+
+INSERT INTO classes (id, lecturer_id, code, name, semester, invite_code, status, created_at)
+SELECT gen_random_uuid(), '70000000-0000-0000-0000-000000000001', code, code, semester, code, status, now()
+FROM (VALUES
+    ('SEM-LEGACY-1', 'HK1 (2026-2027)', 'ACTIVE'),
+    ('SEM-LEGACY-2', E'\thk1 2026-2027\t', 'ARCHIVED'),
+    ('SEM-LEGACY-3', 'HK1(2026-2027)', 'ACTIVE'),
+    ('SEM-LEGACY-4', '(()())', 'ACTIVE'),
+    ('SEM-LEGACY-5', 'HK2 2024-2025', 'ARCHIVED')
+) AS fixture(code, semester, status);
+SQL
+SEMESTER_MIGRATIONS="$TMP_ROOT/semester-migrations"
+cp -R "$CLEAN_REPO/src/main/resources/db/migration" "$SEMESTER_MIGRATIONS"
+MIGRATION_SOURCE="$REPO_ROOT/src/main/resources/db/migration"
+cp "$MIGRATION_SOURCE"/V7__notification_deadline_claims.sql "$MIGRATION_SOURCE"/V8__notification_event.sql "$SEMESTER_MIGRATIONS/"
+env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  MIGRATIONS_DIR="$SEMESTER_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
+cp "$MIGRATION_SOURCE"/V8_1__notification_intent.sql "$MIGRATION_SOURCE"/V9__semesters_and_public_enrollment.sql \
+  "$MIGRATION_SOURCE"/V9_1__admin_class_write_requests.sql "$MIGRATION_SOURCE"/V9_2__share_class_write_requests.sql "$SEMESTER_MIGRATIONS/"
+
+for attempt in 1 2; do
+  env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
+    BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+    MIGRATIONS_DIR="$SEMESTER_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
+done
+
+docker exec -i "$PG_CID_BEFORE" psql -U postgres -d uniclass -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+DO $$
+BEGIN
+    IF (SELECT count(DISTINCT semester_id) FROM classes WHERE code IN ('SEM-LEGACY-1', 'SEM-LEGACY-2', 'SEM-LEGACY-3')) <> 1
+        OR (SELECT count(*) FROM classes c JOIN semesters s ON s.id = c.semester_id
+            WHERE c.code LIKE 'SEM-LEGACY-%' AND c.semester = s.name AND c.invite_code = c.code
+            AND c.visibility_override = 'FORCE_PRIVATE'
+            AND s.start_date IS NULL AND s.end_date IS NULL AND s.auto_archive_at IS NULL
+            AND (CASE c.code
+                WHEN 'SEM-LEGACY-2' THEN c.status = 'ARCHIVED' AND s.status = 'ACTIVE'
+                WHEN 'SEM-LEGACY-4' THEN c.status = 'ACTIVE' AND s.name = 'Học kỳ cũ chưa có tên'
+                WHEN 'SEM-LEGACY-5' THEN c.status = 'ARCHIVED' AND s.status = 'ARCHIVED'
+                ELSE c.status = 'ACTIVE' AND s.status = 'ACTIVE'
+            END)) <> 5 THEN
+        RAISE EXCEPTION 'legacy semester backfill does not preserve class state and invite codes';
+    END IF;
+END $$;
+SQL
+SEMESTER_MIGRATION_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc \
+  "SELECT count(*) FROM flyway_schema_history WHERE version = '9' AND success")
+[ "$SEMESTER_MIGRATION_ROWS" = 1 ] || fail "expected exactly one successful V9 row"
+pass "V9 backfills legacy semester names while retaining class state and invite codes"
+
+# 3j. Pending V10 blocks Wave 1 (validate-only), applies cleanly in Wave 2 (migrate), and is idempotent on retry
+PROBE_MIGRATIONS="$TMP_ROOT/migrations-v10"
+cp -R "$SEMESTER_MIGRATIONS" "$PROBE_MIGRATIONS"
+cat > "$PROBE_MIGRATIONS/V10__rehearsal_probe.sql" <<'SQL'
 CREATE TABLE rehearsal_flyway_probe (
     id integer PRIMARY KEY,
     created_at timestamptz NOT NULL DEFAULT now()
@@ -502,39 +558,39 @@ expect_nonzero env \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
-  MIGRATIONS_DIR="$V3_DIR" \
+  MIGRATIONS_DIR="$PROBE_MIGRATIONS" \
   "$CHECK_SCRIPT" flyway --mode validate-only
 
-V3_EXISTS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT to_regclass('public.rehearsal_flyway_probe') IS NOT NULL;")
-[ "$V3_EXISTS" = "f" ] || fail "validate-only must not apply V3"
-pass "flyway --mode validate-only blocks pending V3 without modifying schema"
+PROBE_EXISTS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT to_regclass('public.rehearsal_flyway_probe') IS NOT NULL;")
+[ "$PROBE_EXISTS" = "f" ] || fail "validate-only must not apply V10"
+pass "flyway --mode validate-only blocks pending V10 without modifying schema"
 
 env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
-  MIGRATIONS_DIR="$V3_DIR" \
+  MIGRATIONS_DIR="$PROBE_MIGRATIONS" \
   "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
 
-# Retry same SHA in Wave 2 must succeed idempotently with exactly 1 V3 row
+# Retry same SHA in Wave 2 must succeed idempotently with exactly 1 V10 row
 env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
-  MIGRATIONS_DIR="$V3_DIR" \
+  MIGRATIONS_DIR="$PROBE_MIGRATIONS" \
   "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
 
-V3_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc \
-  "SELECT count(*) FROM flyway_schema_history WHERE version = '3' AND success = true;")
-[ "$V3_ROWS" = "1" ] || fail "expected exactly 1 successful V3 row, got $V3_ROWS"
-pass "flyway --mode migrate applies pending V3 and is idempotent on retry"
+PROBE_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc \
+  "SELECT count(*) FROM flyway_schema_history WHERE version = '10' AND success = true;")
+[ "$PROBE_ROWS" = "1" ] || fail "expected exactly 1 successful V10 row, got $PROBE_ROWS"
+pass "flyway --mode migrate applies pending V10 and is idempotent on retry"
 
-# 3k. Broken V4 migration fails in Wave 2 and leaves Postgres container untouched
-V4_BAD_DIR="$TMP_ROOT/migrations-v4-bad"
-cp -R "$V3_DIR" "$V4_BAD_DIR"
-cat > "$V4_BAD_DIR/V4__broken_migration.sql" <<'SQL'
+# 3k. Broken V11 migration fails in Wave 2 and leaves Postgres container untouched
+BROKEN_MIGRATIONS="$TMP_ROOT/migrations-v11-bad"
+cp -R "$PROBE_MIGRATIONS" "$BROKEN_MIGRATIONS"
+cat > "$BROKEN_MIGRATIONS/V11__broken_migration.sql" <<'SQL'
 CREATE TABLE broken_syntax_here ( id INVALID_TYPE_XYZ );
 SQL
 
@@ -543,14 +599,14 @@ expect_nonzero env \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" \
   EXPECTED_EDGE_NETWORK="$EDGE_NET" \
-  MIGRATIONS_DIR="$V4_BAD_DIR" \
+  MIGRATIONS_DIR="$BROKEN_MIGRATIONS" \
   "$CHECK_SCRIPT" flyway --mode migrate
 
 env \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   EXPECTED_POSTGRES_VOLUME="$PG_VOL" \
   "$CHECK_SCRIPT" verify-postgres-unchanged "$PG_CID_BEFORE" "$PG_STARTED_BEFORE" >/dev/null
-pass "broken V4 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
+pass "broken V11 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
 
 # 3l. preserve-rollback tags the exact running container Image ID and verifies resolution
 ROLLBACK_OUT=$(env \

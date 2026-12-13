@@ -18,6 +18,7 @@ import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.*;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -71,9 +72,9 @@ class LecturerFlowServiceTest {
     @BeforeEach
     void setUp() {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
-        classService = new ClassService(courseClassRepository, classMemberRepository, userRepository,
+        classService = new ClassService(courseClassRepository, classMemberRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, null, classAccess, fileAccess, mock(AttendanceService.class));
+                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
         assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
                 courseClassRepository, classMemberRepository, classAccess, fileAccess);
         lecturerId = UUID.randomUUID();
@@ -116,37 +117,19 @@ class LecturerFlowServiceTest {
     }
 
     @Test
-    @DisplayName("createClass & archiveClass: Giảng viên tạo lớp mới sinh mã mời 7 ký tự và lưu trữ lớp cuối kỳ")
-    void createAndArchiveClass_Success() {
-        when(userRepository.findById(lecturerId)).thenReturn(Optional.of(lecturer));
-        when(courseClassRepository.existsByInviteCode(anyString())).thenReturn(false);
-        when(courseClassRepository.save(any(CourseClass.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(classMemberRepository.countByCourseClassId(any())).thenReturn(0L);
-
-        CreateClassRequest req = CreateClassRequest.builder()
-                .name("Phát triển ứng dụng trên thiết bị di động")
-                .code("NT118.Q11")
-                .semester("HK1 2026-2027")
-                .room("P.B1.12")
-                .build();
-
-        CourseClassItem created = classService.createClass(lecturerId, req);
-
-        assertNotNull(created);
-        assertEquals("NT118.Q11", created.getCode());
-        assertEquals("ACTIVE", created.getStatus());
-        assertNotNull(created.getInviteCode());
-        assertEquals(7, created.getInviteCode().length());
-        assertEquals('-', created.getInviteCode().charAt(3));
-
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
-        CourseClassItem archived = classService.archiveClass(classId, lecturerId);
-        assertEquals("ARCHIVED", archived.getStatus());
+    void adminArchiveReadsClassLabelUnderTheSameLockAsSemesterRename() {
+        var archive = new AdminClassArchiveService(courseClassRepository, classMemberRepository,
+                attendanceSessionRepository, Clock.systemUTC());
+        activeClass.setSemester("HK1 2026-2027 renamed");
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
+        var archived = archive.archive(classId);
+        assertEquals(ClassStatus.ARCHIVED, archived.status());
+        assertEquals("HK1 2026-2027 renamed", archived.semester());
         assertEquals(ClassStatus.ARCHIVED, activeClass.getStatus());
     }
 
     @Test
-    @DisplayName("getClassMembers & removeClassMember: Liệt kê thành viên kèm chuyên cần/điểm TB và xóa sinh viên")
+    @DisplayName("Giảng viên xem thành viên và Admin gỡ sinh viên khỏi lớp")
     void getClassMembersAndRemove_Success() {
         student1.setStudentId("SV2606003");
         ClassMember cm1 = ClassMember.builder().id(UUID.randomUUID()).courseClass(activeClass).student(student1).build();
@@ -206,14 +189,15 @@ class LecturerFlowServiceTest {
 
         when(classMemberRepository.findByCourseClassIdAndStudentId(classId, student2Id)).thenReturn(Optional.of(cm2));
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
-        classService.removeClassMember(classId, student2Id, lecturerId);
+        var roster = new ClassRosterService(courseClassRepository, classMemberRepository, mock(AttendanceService.class));
+        new AdminClassMemberService(roster, userRepository).remove(classId, student2Id);
         verify(classMemberRepository, times(1)).delete(cm2);
     }
 
     @Test
     @DisplayName("createMaterial: Tạo tài liệu mới và chặn thao tác khi lớp đã lưu trữ (CLASS_ARCHIVED)")
     void createMaterial_ActiveAndArchivedCheck() {
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
         when(materialRepository.save(any(Material.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CreateMaterialRequest req = CreateMaterialRequest.builder()
@@ -273,7 +257,7 @@ class LecturerFlowServiceTest {
     @Test
     @DisplayName("createAssignment, getAssignmentSubmissions & gradeSubmission: Tạo bài tập, thống kê nộp đúng hạn/trễ và chấm điểm")
     void assignmentCreateAndGradeFlow_Success() {
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
         when(assignmentRepository.save(any(Assignment.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CreateAssignmentRequest createReq = CreateAssignmentRequest.builder()
@@ -321,6 +305,8 @@ class LecturerFlowServiceTest {
 
         when(submissionRepository.findByAssignmentIdAndStudentId(assignmentId, student1Id)).thenReturn(Optional.of(onTimeSub));
         when(submissionRepository.save(any(Submission.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(assignmentRepository.findClassIdByAssignmentId(assignmentId)).thenReturn(Optional.of(classId));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
 
         GradeSubmissionRequest gradeReq = GradeSubmissionRequest.builder()
                 .score(9.5)
@@ -339,14 +325,8 @@ class LecturerFlowServiceTest {
     void attendanceSessionActionsRejectNonOwnerLecturer() {
         UUID otherLecturerId = UUID.randomUUID();
         UUID sessionId = UUID.randomUUID();
-        AttendanceSession sessionEntity = AttendanceSession.builder()
-                .id(sessionId)
-                .courseClass(activeClass)
-                .status(SessionStatus.OPEN)
-                .createdAt(Instant.now())
-                .build();
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
-        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(sessionEntity));
+        when(attendanceSessionRepository.findClassIdBySessionId(sessionId)).thenReturn(Optional.of(classId));
 
         assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,
                 () -> attendanceService.openSession(classId, null, otherLecturerId)).getErrorCode());

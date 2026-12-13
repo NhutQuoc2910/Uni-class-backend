@@ -2,11 +2,15 @@ package vn.edu.uit.edulens.security;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.event.EventListener;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.MessageHandler;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
-import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.messaging.support.ExecutorChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -14,16 +18,18 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
+import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
+public class WebSocketAuthChannelInterceptor implements ExecutorChannelInterceptor {
 
     private static final Pattern ATTENDANCE_LIVE_TOPIC =
             Pattern.compile("^/topic/attendance-sessions/([^/]+)/live$");
@@ -31,6 +37,37 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
     private final JwtTokenProvider jwtTokenProvider;
     private final CustomUserDetailsService customUserDetailsService;
     private final AttendanceSessionRepository attendanceSessionRepository;
+    private final ConcurrentHashMap<String, UUID> attendanceSubscribers = new ConcurrentHashMap<>();
+
+    @Override
+    public Message<?> beforeHandle(Message<?> message, MessageChannel channel, MessageHandler handler) {
+        var headers = message.getHeaders();
+        String destination = SimpMessageHeaderAccessor.getDestination(headers);
+        if (SimpMessageHeaderAccessor.getMessageType(headers) != SimpMessageType.MESSAGE
+                || destination == null || !destination.startsWith("/topic/attendance-sessions/")) {
+            return message;
+        }
+
+        Matcher matcher = ATTENDANCE_LIVE_TOPIC.matcher(destination);
+        String connectionId = SimpMessageHeaderAccessor.getSessionId(headers);
+        UUID userId = connectionId == null ? null : attendanceSubscribers.get(connectionId);
+        if (userId == null || !matcher.matches()) {
+            return null;
+        }
+        UUID sessionId;
+        try {
+            sessionId = UUID.fromString(matcher.group(1));
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+        // The simple broker supplies the receiving session ID, not the receiving principal.
+        return attendanceSessionRepository.canReceiveLiveAttendance(sessionId, userId) ? message : null;
+    }
+
+    @EventListener
+    public void removeAttendanceSubscriber(SessionDisconnectEvent event) {
+        attendanceSubscribers.remove(event.getSessionId());
+    }
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
@@ -135,6 +172,9 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
             if (!isAdmin && !isOwningLecturer) {
                 log.warn("WebSocket SUBSCRIBE rejected: user {} does not own session {}", userDetails.getId(), sessionId);
                 throw new AccessDeniedException("Not authorized to subscribe to attendance session: " + sessionId);
+            }
+            if (accessor.getSessionId() != null) {
+                attendanceSubscribers.put(accessor.getSessionId(), userDetails.getId());
             }
         }
     }

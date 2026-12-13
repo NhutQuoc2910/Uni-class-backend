@@ -10,6 +10,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.MessageHandler;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
@@ -24,6 +27,8 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionSynchronizationUtils;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 import org.springframework.web.socket.config.annotation.StompWebSocketEndpointRegistration;
 import vn.edu.uit.edulens.config.WebSocketConfig;
 import vn.edu.uit.edulens.dto.request.AttendanceCheckInRequest;
@@ -127,6 +132,10 @@ public class RealtimeAndNotificationIntegrationTest {
             ChannelRegistration channelRegistration = mock(ChannelRegistration.class);
             config.configureClientInboundChannel(channelRegistration);
             verify(channelRegistration).interceptors(interceptor);
+
+            ChannelRegistration outboundRegistration = mock(ChannelRegistration.class);
+            config.configureClientOutboundChannel(outboundRegistration);
+            verify(outboundRegistration).interceptors(interceptor);
         }
 
         @Test
@@ -249,6 +258,56 @@ public class RealtimeAndNotificationIntegrationTest {
             invalidSub.setDestination("/topic/attendance-sessions/not-a-uuid/live");
             assertThrows(AccessDeniedException.class, () -> authInterceptor.preSend(
                     MessageBuilder.createMessage(new byte[0], invalidSub.getMessageHeaders()), channel));
+        }
+
+        @Test
+        void liveAttendanceDeliveryRechecksCurrentAccessForEachConnection() {
+            var interceptor = new WebSocketAuthChannelInterceptor(jwtTokenProvider, userDetailsService, attendanceSessionRepository);
+            UUID sessionId = UUID.randomUUID();
+            UUID lecturer = UUID.randomUUID();
+            UUID replacement = UUID.randomUUID();
+            UUID administrator = UUID.randomUUID();
+            String topic = "/topic/attendance-sessions/" + sessionId + "/live";
+            var handler = mock(MessageHandler.class);
+
+            when(attendanceSessionRepository.existsByIdAndCourseClassLecturerId(sessionId, lecturer)).thenReturn(true);
+            when(attendanceSessionRepository.canReceiveLiveAttendance(sessionId, lecturer)).thenReturn(true, false);
+            when(attendanceSessionRepository.existsByIdAndCourseClassLecturerId(sessionId, replacement)).thenReturn(true);
+            when(attendanceSessionRepository.canReceiveLiveAttendance(sessionId, replacement)).thenReturn(true);
+            when(attendanceSessionRepository.canReceiveLiveAttendance(sessionId, administrator)).thenReturn(true);
+            subscribeForAttendance(interceptor, topic, "lecturer-session", Role.ROLE_LECTURER, lecturer);
+            subscribeForAttendance(interceptor, topic, "admin-session", Role.ROLE_ADMIN, administrator);
+
+            Message<?> original = outboundMessage(topic, "lecturer-session");
+            assertSame(original, interceptor.beforeHandle(original, channel, handler));
+            assertNull(interceptor.beforeHandle(original, channel, handler));
+
+            subscribeForAttendance(interceptor, topic, "replacement-session", Role.ROLE_LECTURER, replacement);
+            Message<?> next = outboundMessage(topic, "replacement-session");
+            assertSame(next, interceptor.beforeHandle(next, channel, handler));
+            Message<byte[]> adminMessage = outboundMessage(topic, "admin-session");
+            assertSame(adminMessage, interceptor.beforeHandle(adminMessage, channel, handler));
+
+            interceptor.removeAttendanceSubscriber(new SessionDisconnectEvent(this, adminMessage, "admin-session", CloseStatus.NORMAL));
+            assertNull(interceptor.beforeHandle(adminMessage, channel, handler));
+            Message<?> notification = outboundMessage("/queue/notifications-user123", "other-session");
+            assertSame(notification, interceptor.beforeHandle(notification, channel, handler));
+        }
+
+        private void subscribeForAttendance(WebSocketAuthChannelInterceptor interceptor, String topic,
+                                            String connectionId, Role role, UUID userId) {
+            var headers = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            headers.setDestination(topic);
+            headers.setSessionId(connectionId);
+            headers.setUser(authFor(principalFor(role, userId)));
+            interceptor.preSend(MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders()), channel);
+        }
+
+        private Message<byte[]> outboundMessage(String destination, String connectionId) {
+            var headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+            headers.setDestination(destination);
+            headers.setSessionId(connectionId);
+            return MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders());
         }
 
         @Test
@@ -375,6 +434,8 @@ public class RealtimeAndNotificationIntegrationTest {
         @Test
         @DisplayName("closeSession broadcasts CLOSED status via WebSocket")
         void testCloseSessionBroadcastsClosedStatus() {
+            when(attendanceSessionRepository.findClassIdBySessionId(sessionId)).thenReturn(Optional.of(classId));
+            when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(session.getCourseClass()));
             when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(session));
             when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -393,6 +454,8 @@ public class RealtimeAndNotificationIntegrationTest {
             Instant originalClosedAt = Instant.parse("2026-11-30T10:00:00Z");
             session.setStatus(SessionStatus.CLOSED);
             session.setClosedAt(originalClosedAt);
+            when(attendanceSessionRepository.findClassIdBySessionId(sessionId)).thenReturn(Optional.of(classId));
+            when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(session.getCourseClass()));
             when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(session));
 
             LiveAttendanceSessionResponse resp = attendanceService.closeSession(sessionId, lecturerId);
@@ -483,7 +546,7 @@ public class RealtimeAndNotificationIntegrationTest {
                     .urgentAnnouncement(true)
                     .build();
 
-            when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+            when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
             when(materialRepository.save(any(Material.class))).thenAnswer(i -> i.getArgument(0));
 
             classService.createMaterial(classId, UUID.randomUUID(), request);
@@ -507,7 +570,7 @@ public class RealtimeAndNotificationIntegrationTest {
                     .notifyStudents(true)
                     .build();
 
-            when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+            when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
             when(assignmentRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 
             assignmentService.createAssignment(classId, UUID.randomUUID(), request);

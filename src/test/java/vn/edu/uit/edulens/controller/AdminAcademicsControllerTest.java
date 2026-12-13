@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = AdminAcademicsController.class)
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class, AdminRequestExceptionHandler.class})
+@Import({SecurityConfig.class, JwtAuthenticationFilter.class})
 class AdminAcademicsControllerTest {
 
     @Autowired private MockMvc mvc;
@@ -45,7 +45,7 @@ class AdminAcademicsControllerTest {
                 .andExpect(status().isForbidden());
 
         UUID classId = UUID.randomUUID();
-        when(academicsService.getSummary("HK1", classId)).thenReturn(new AdminAcademicsSummaryResponse(
+        when(academicsService.getSummary("HK1", null, classId)).thenReturn(new AdminAcademicsSummaryResponse(
                 4, 2, 2, 10, 6, 5, 1, 60.0, 6, 4, 2, 1, 66.7, 7, 5, 2, 1
         ));
 
@@ -57,7 +57,7 @@ class AdminAcademicsControllerTest {
                 .andExpect(jsonPath("$.data.assignmentCount").value(4))
                 .andExpect(jsonPath("$.data.urgentAnnouncementCount").value(1));
 
-        when(academicsService.listAssignments("lab", "HK1", classId, AdminAssignmentStatus.OPEN, true, 0, 20))
+        when(academicsService.listAssignments("lab", "HK1", null, classId, AdminAssignmentStatus.OPEN, true, 0, 20))
                 .thenReturn(new AdminSemesterPageResponse<>(List.of(), 0, 20, 0, List.of("HK1")));
         mvc.perform(get("/api/v1/admin/academics/assignments").with(user("admin").roles("ADMIN"))
                         .param("q", "lab")

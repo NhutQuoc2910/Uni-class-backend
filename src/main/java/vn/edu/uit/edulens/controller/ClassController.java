@@ -10,16 +10,24 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import vn.edu.uit.edulens.dto.request.*;
 import vn.edu.uit.edulens.dto.response.*;
+import vn.edu.uit.edulens.exception.AppException;
+import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.security.CustomUserDetails;
 import vn.edu.uit.edulens.service.AssignmentService;
 import vn.edu.uit.edulens.service.AttendanceService;
+import vn.edu.uit.edulens.service.ClassEnrollmentService;
 import vn.edu.uit.edulens.service.ClassService;
+import vn.edu.uit.edulens.service.ClassWriteRequestService;
+import vn.edu.uit.edulens.service.ClassWriteRequestService.Outcome;
+import vn.edu.uit.edulens.service.LecturerClassMemberService;
 import vn.edu.uit.edulens.service.ScheduleService;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
-@Tag(name = "4. Classes", description = "Các API danh sách lớp học, tạo/lưu trữ lớp, thành viên, tài liệu, thống kê và bảng điểm")
+import static vn.edu.uit.edulens.service.ClassWriteRequestService.REQUEST_HEADER;
+
+@Tag(name = "4. Classes", description = "Danh sách lớp, ghi danh, thành viên, tài liệu, thống kê và bảng điểm")
 @RestController
 @RequestMapping("/api/v1/classes")
 @RequiredArgsConstructor
@@ -27,67 +35,93 @@ public class ClassController {
 
     private final ScheduleService scheduleService;
     private final ClassService classService;
+    private final ClassEnrollmentService enrollment;
+    private final LecturerClassMemberService lecturerMembers;
     private final AssignmentService assignmentService;
     private final AttendanceService attendanceService;
+    private final ClassWriteRequestService classWrites;
 
     @Operation(summary = "Lấy danh sách lớp học của người dùng hiện tại")
     @GetMapping
     public ResponseEntity<ApiResponse<List<CourseClassItem>>> getClasses(
-            @AuthenticationPrincipal CustomUserDetails userDetails
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestParam(required = false) UUID semesterId
     ) {
         if (userDetails == null) {
             return ResponseEntity.ok(ApiResponse.success(Collections.emptyList()));
         }
         List<CourseClassItem> classes = classService.getClasses(
                 userDetails.getId(),
-                userDetails.getUser().getRole()
+                userDetails.getUser().getRole(),
+                semesterId
         );
         return ResponseEntity.ok(ApiResponse.success(classes));
     }
 
-    @PreAuthorize("hasAuthority('ROLE_LECTURER')")
-    @Operation(summary = "Giảng viên tạo lớp học mới và sinh mã mời 7 ký tự")
     @PostMapping
-    public ResponseEntity<ApiResponse<CourseClassItem>> createClass(
-            @AuthenticationPrincipal CustomUserDetails userDetails,
-            @Valid @RequestBody CreateClassRequest request
-    ) {
-        CourseClassItem created = classService.createClass(userDetails.getId(), request);
-        return ResponseEntity.ok(ApiResponse.success("Tạo lớp học mới thành công", created));
+    public void createClass() {
+        throw new AppException(ErrorCode.FORBIDDEN);
     }
 
-    @PreAuthorize("hasAuthority('ROLE_LECTURER')")
-    @Operation(summary = "Giảng viên lưu trữ lớp học cuối kỳ")
     @PutMapping("/{classId}/archive")
-    public ResponseEntity<ApiResponse<CourseClassItem>> archiveClass(
-            @AuthenticationPrincipal CustomUserDetails userDetails,
-            @PathVariable UUID classId
-    ) {
-        UUID lecturerId = userDetails != null ? userDetails.getId() : null;
-        CourseClassItem archived = classService.archiveClass(classId, lecturerId);
-        return ResponseEntity.ok(ApiResponse.success("Đã lưu trữ lớp học thành công", archived));
+    public void archiveClass() {
+        throw new AppException(ErrorCode.FORBIDDEN);
     }
 
     @DeleteMapping("/{classId}")
-    @PreAuthorize("hasRole('LECTURER')")
-    @Operation(summary = "Giảng viên xóa vĩnh viễn lớp học khi chưa có sinh viên tham gia")
-    public ResponseEntity<ApiResponse<Void>> deleteClass(
-            @PathVariable UUID classId,
-            @AuthenticationPrincipal CustomUserDetails userDetails
-    ) {
-        UUID lecturerId = userDetails != null ? userDetails.getId() : null;
-        classService.deleteClass(classId, lecturerId);
-        return ResponseEntity.ok(ApiResponse.success("Đã xóa vĩnh viễn lớp học thành công", null));
+    public void deleteClass() {
+        throw new AppException(ErrorCode.FORBIDDEN);
     }
 
-    @Operation(summary = "Tham gia lớp học bằng mã mời (inviteCode)")
     @PostMapping("/join")
-    public ResponseEntity<ApiResponse<CourseClassItem>> joinClass(
+    public void joinClass() {
+        throw new AppException(ErrorCode.INVITE_CODE_JOIN_GONE);
+    }
+
+    @Operation(summary = "Tìm lớp đang mở đăng ký")
+    @GetMapping("/open")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<List<OpenCourseClassItem>> listOpen(
             @AuthenticationPrincipal CustomUserDetails userDetails,
-            @Valid @RequestBody JoinClassRequest request
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) UUID semesterId
     ) {
-        CourseClassItem joined = classService.joinClass(userDetails.getId(), request.getInviteCode());
-        return ResponseEntity.ok(ApiResponse.success("Tham gia lớp học thành công", joined));
+        return ApiResponse.success(enrollment.listOpen(userDetails.getId(), q, semesterId));
+    }
+
+    @Operation(summary = "Đăng ký vào lớp đang mở")
+    @PostMapping("/{classId}/enroll")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<CourseClassItem> enroll(@AuthenticationPrincipal CustomUserDetails userDetails, @PathVariable UUID classId) {
+        return ApiResponse.success("Đã đăng ký lớp học", enrollment.enroll(userDetails.getId(), classId));
+    }
+
+    @Operation(summary = "Rời lớp đang mở đăng ký")
+    @DeleteMapping("/{classId}/leave")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<Void> leave(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable UUID classId,
+            @RequestHeader(name = REQUEST_HEADER, required = false) UUID requestId
+    ) {
+        if (requestId == null) {
+            enrollment.leave(userDetails.getId(), classId);
+        } else {
+            classWrites.apply(userDetails.getId(), requestId, () -> {
+                enrollment.leave(userDetails.getId(), classId);
+                return null;
+            });
+        }
+        return ApiResponse.success("Đã rời lớp học", null);
+    }
+
+    @Operation(summary = "Hủy yêu cầu rời lớp chưa hoàn tất hoặc xác nhận yêu cầu đã thành công")
+    @PutMapping("/leave-requests/{id}/cancel")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<Outcome> cancelLeave(
+            @AuthenticationPrincipal CustomUserDetails userDetails, @PathVariable UUID id
+    ) {
+        return ApiResponse.success(classWrites.cancelOrRead(userDetails.getId(), id));
     }
 
     @Operation(summary = "Lấy chi tiết lớp học (Thông báo, Tài liệu, Bài tập, Điểm danh)")
@@ -115,16 +149,21 @@ public class ClassController {
         return ResponseEntity.ok(ApiResponse.success(members));
     }
 
-    @PreAuthorize("hasAuthority('ROLE_LECTURER')")
-    @Operation(summary = "Giảng viên xóa sinh viên khỏi lớp học")
-    @DeleteMapping("/{classId}/members/{studentId}")
-    public ResponseEntity<ApiResponse<Void>> removeClassMember(
+    @PreAuthorize("hasRole('LECTURER')")
+    @Operation(summary = "Giảng viên phụ trách thêm sinh viên vào lớp bằng MSSV")
+    @PostMapping("/{classId}/members")
+    public ApiResponse<Void> addClassStudent(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable UUID classId,
-            @PathVariable UUID studentId
+            @Valid @RequestBody AddClassStudentRequest request
     ) {
-        classService.removeClassMember(classId, studentId, userDetails.getId());
-        return ResponseEntity.ok(ApiResponse.success("Đã xóa sinh viên khỏi lớp học", null));
+        lecturerMembers.addStudent(classId, userDetails.getId(), request.studentCode());
+        return ApiResponse.success("Đã thêm sinh viên vào lớp", null);
+    }
+
+    @DeleteMapping("/{classId}/members/{studentId}")
+    public void removeClassMember() {
+        throw new AppException(ErrorCode.FORBIDDEN);
     }
 
     @PreAuthorize("hasAuthority('ROLE_LECTURER')")

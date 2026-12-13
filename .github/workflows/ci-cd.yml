@@ -96,7 +96,10 @@ jobs:
           ADMIN_TEST_DB_URL="jdbc:postgresql://127.0.0.1:15433/uniclass_admin_test" \
           ADMIN_TEST_DB_USERNAME="uniclass_app" \
           ADMIN_TEST_DB_PASSWORD="${db_app_pw}" \
-            ./mvnw -B '-Dtest=*PostgresIT' test
+            ./mvnw -B '-Dtest=*PostgresIT' \
+              -Dspring.datasource.hikari.maximum-pool-size=5 \
+              -Dspring.datasource.hikari.minimum-idle=1 \
+              -Dspring.test.context.cache.maxSize=5 test
 
           ./docker/deploy/check-backend.sh verify-surefire-it
 
@@ -203,6 +206,13 @@ jobs:
             exit 1
           fi
 
+          notification_services="src/main/java/vn/edu/uit/edulens/service"
+          if ! git cat-file -e "$deploy_sha:$notification_services/NotificationIntentWorker.java" ||
+             ! git cat-file -e "$deploy_sha:$notification_services/NotificationOutboxWorker.java"; then
+            echo "ERROR: semester deployment requires the notification runtime from Backend PR #11" >&2
+            exit 1
+          fi
+
           git merge --ff-only "$deploy_sha"
           test "$(git rev-parse HEAD)" = "$deploy_sha"
           chmod +x ./docker/deploy/check-backend.sh
@@ -230,9 +240,8 @@ jobs:
           revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$candidate_id")
           test "$revision" = "$deploy_sha"
 
-          # Wave 1 policy (pinned per commit): validate-only (requires V1 & V2 Success, stops on Pending).
-          # Switch to 'migrate' via reviewed workflow change in Wave 2 after Wave 1 acceptance.
-          FLYWAY_DEPLOY_MODE="validate-only"
+          # Apply all pending migrations before starting the new Backend.
+          FLYWAY_DEPLOY_MODE="migrate"
           ./docker/deploy/check-backend.sh flyway --mode "$FLYWAY_DEPLOY_MODE"
 
           # Re-verify preflight right before replacing the backend container.

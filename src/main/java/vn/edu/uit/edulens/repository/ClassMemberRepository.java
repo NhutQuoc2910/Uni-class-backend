@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import vn.edu.uit.edulens.entity.ClassMember;
+import vn.edu.uit.edulens.entity.enums.ClassStatus;
 
 import java.util.List;
 import java.util.Optional;
@@ -21,6 +22,16 @@ public interface ClassMemberRepository extends JpaRepository<ClassMember, UUID> 
     @EntityGraph(attributePaths = "student")
     List<ClassMember> findWithStudentByCourseClassId(UUID classId);
     List<ClassMember> findByStudentId(UUID studentId);
+
+    @EntityGraph(attributePaths = "courseClass")
+    List<ClassMember> findByStudentIdAndCourseClassStatus(UUID studentId, ClassStatus status);
+
+    @Query("""
+            select m.courseClass.id from ClassMember m
+            where m.student.id = :studentId and m.courseClass.id in :classIds
+            """)
+    List<UUID> findEnrolledClassIds(UUID studentId, Collection<UUID> classIds);
+
     Optional<ClassMember> findByCourseClassIdAndStudentId(UUID classId, UUID studentId);
     boolean existsByCourseClassIdAndStudentId(UUID classId, UUID studentId);
     long countByCourseClassId(UUID classId);

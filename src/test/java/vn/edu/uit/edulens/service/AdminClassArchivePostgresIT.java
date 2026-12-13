@@ -35,6 +35,8 @@ import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.SubmissionRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 
+import vn.edu.uit.edulens.repository.SemesterRepository;
+
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -71,15 +73,17 @@ class AdminClassArchivePostgresIT {
         if (url == null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/uniclass_admin_test")) {
             throw new IllegalStateException("Use the disposable localhost database uniclass_admin_test");
         }
+        registry.add("app.lifecycle.scheduler-enabled", () -> false);
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", () -> System.getenv("ADMIN_TEST_DB_USERNAME"));
         registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));
     }
 
+    @Autowired private SemesterRepository semesters;
     @Autowired private Clock clock;
     @Autowired private TransactionTemplate transactions;
     @Autowired private AdminClassArchiveService archive;
-    @Autowired private ClassService classService;
+    @Autowired private ClassEnrollmentService enrollment;
     @Autowired private AttendanceService attendance;
     @Autowired private AdminClassQueryService queries;
     @Autowired private AdminOverviewService overview;
@@ -213,6 +217,15 @@ class AdminClassArchivePostgresIT {
     @Test
     void restoreReopensArchivedClassForStudentJoinAndLecturerOpenSession() {
         CourseClass course = newCourse();
+        var term = ClassEnrollmentPolicyTest.configuredSemester();
+        term.setName("Restore " + UUID.randomUUID().toString().substring(0, 12));
+        term.setEnrollmentOpenAt(clock.instant().minusSeconds(3600));
+        term.setEnrollmentCloseAt(clock.instant().plusSeconds(3600));
+        term.setAutoArchiveAt(clock.instant().plusSeconds(7200));
+        term = semesters.save(term);
+        course.setAcademicSemester(term);
+        course.setSemester(term.getName());
+        classes.save(course);
         User enrolled = newUser(Role.ROLE_STUDENT);
         User newcomer = newUser(Role.ROLE_STUDENT);
         members.save(ClassMember.builder().courseClass(course).student(enrolled)
@@ -221,14 +234,14 @@ class AdminClassArchivePostgresIT {
         record(closed, enrolled);
 
         archive.archive(course.getId());
-        assertThrows(AppException.class, () -> classService.joinClass(newcomer.getId(), course.getInviteCode()));
+        assertThrows(AppException.class, () -> enrollment.enroll(newcomer.getId(), course.getId()));
         assertThrows(AppException.class, () -> attendance.openSession(course.getId(), null, course.getLecturer().getId()));
 
         var restored = archive.restore(course.getId());
         assertThat(restored.status()).isEqualTo(ClassStatus.ACTIVE);
         assertThat(archive.restore(course.getId()).status()).isEqualTo(ClassStatus.ACTIVE);
 
-        classService.joinClass(newcomer.getId(), course.getInviteCode());
+        enrollment.enroll(newcomer.getId(), course.getId());
         var live = attendance.openSession(course.getId(), currentOccurrence(course), course.getLecturer().getId());
         assertThat(live.getSessionId()).isNotNull();
 
@@ -283,7 +296,7 @@ class AdminClassArchivePostgresIT {
 
     private CourseClass newCourse() {
         String unique = UUID.randomUUID().toString();
-        return classes.save(CourseClass.builder().name("Lớp thử").code(unique).semester("HK1")
+        return classes.save(CourseClass.builder().name("Lớp thử").code(unique).semester("HK1").academicSemester(SemesterTestFixtures.ensure(semesters, "HK1"))
                 .inviteCode(unique.substring(0, 12).toUpperCase(java.util.Locale.ROOT))
                 .lecturer(newUser(Role.ROLE_LECTURER)).build());
     }

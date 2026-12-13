@@ -8,6 +8,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.config.DemoDataSeeder;
+import vn.edu.uit.edulens.entity.enums.VisibilityOverride;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 
@@ -34,6 +35,7 @@ class DemoSeedPostgresIT {
         if (url == null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/uniclass_admin_test")) {
             throw new IllegalStateException("Use the disposable localhost database uniclass_admin_test");
         }
+        registry.add("app.lifecycle.scheduler-enabled", () -> false);
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", () -> System.getenv("ADMIN_TEST_DB_USERNAME"));
         registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));
@@ -47,11 +49,17 @@ class DemoSeedPostgresIT {
             var lecturer = users.findByEmail("lecturer@uit.edu.vn").orElseThrow();
             assertThat(passwordEncoder.matches("TestOnlyStudent@2026", lecturer.getPasswordHash())).isTrue();
             var originalClasses = classes.findByLecturerId(lecturer.getId());
-            assertThat(originalClasses).isNotEmpty();
+            assertThat(originalClasses).isNotEmpty().allSatisfy(course -> {
+                assertThat(course.getAcademicSemester().getId()).isNotNull();
+                assertThat(course.getSemester()).isEqualTo(course.getAcademicSemester().getName());
+                assertThat(course.getVisibilityOverride()).isEqualTo(VisibilityOverride.FORCE_PRIVATE);
+            });
+            var semesterId = originalClasses.getFirst().getAcademicSemester().getId();
 
             seeder.seed();
 
-            assertThat(classes.findByLecturerId(lecturer.getId())).hasSameElementsAs(originalClasses);
+            assertThat(classes.findByLecturerId(lecturer.getId())).hasSameElementsAs(originalClasses)
+                    .allSatisfy(course -> assertThat(course.getAcademicSemester().getId()).isEqualTo(semesterId));
         } finally {
             seeder.setSeedEnabled(false);
         }

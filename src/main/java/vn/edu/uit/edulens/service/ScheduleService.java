@@ -65,7 +65,7 @@ public class ScheduleService {
             UUID lecturerId,
             CreateClassScheduleRequest request
     ) {
-        CourseClass cc = getOwnedClass(classId, lecturerId);
+        CourseClass cc = lockOwnedClass(classId, lecturerId);
 
         validateScheduleRequest(request);
 
@@ -370,7 +370,7 @@ public class ScheduleService {
             UUID lecturerId,
             CreateScheduleExceptionRequest request
     ) {
-        CourseClass cc = getOwnedClass(classId, lecturerId);
+        CourseClass cc = lockOwnedClass(classId, lecturerId);
 
         if (request == null || request.getExceptionType() == null) {
             throw new AppException(ErrorCode.INVALID_SCHEDULE_EXCEPTION);
@@ -657,7 +657,7 @@ public class ScheduleService {
 
     private List<UUID> getClassIdsForUser(UUID userId, Role role) {
         if (role == Role.ROLE_LECTURER) {
-            List<CourseClass> classes = courseClassRepository.findByLecturerId(userId);
+            List<CourseClass> classes = courseClassRepository.findByLecturerIdAndStatus(userId, ClassStatus.ACTIVE);
             if (classes == null || classes.isEmpty()) {
                 return Collections.emptyList();
             }
@@ -667,7 +667,7 @@ public class ScheduleService {
                     .distinct()
                     .collect(Collectors.toList());
         } else if (role == Role.ROLE_STUDENT) {
-            List<ClassMember> memberships = classMemberRepository.findByStudentId(userId);
+            List<ClassMember> memberships = classMemberRepository.findByStudentIdAndCourseClassStatus(userId, ClassStatus.ACTIVE);
             if (memberships == null || memberships.isEmpty()) {
                 return Collections.emptyList();
             }

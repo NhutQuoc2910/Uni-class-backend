@@ -27,7 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = AdminExportController.class)
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class, AdminRequestExceptionHandler.class})
+@Import({SecurityConfig.class, JwtAuthenticationFilter.class})
 class AdminExportControllerTest {
 
     @Autowired private MockMvc mvc;
@@ -58,7 +58,7 @@ class AdminExportControllerTest {
 
     @Test
     void returnsJsonErrorWithoutCsvHeadersWhenRowCapExceededOrParamInvalid() throws Exception {
-        when(exportService.exportClasses(null, null, null))
+        when(exportService.exportClasses(null, null, null, null))
                 .thenThrow(new AppException(ErrorCode.INVALID_INPUT, "Số lượng bản ghi vượt quá giới hạn 10.000 dòng khi xuất CSV."));
 
         mvc.perform(get("/api/v1/admin/exports/classes").with(user("admin").roles("ADMIN")))

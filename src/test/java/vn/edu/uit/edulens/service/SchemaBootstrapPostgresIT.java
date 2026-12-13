@@ -70,6 +70,31 @@ class SchemaBootstrapPostgresIT {
         }
     }
 
+    @Test
+    void classRequiresAnExistingSemesterAndRuntimeCanMaintainCatalogRows() throws SQLException {
+        try (Connection connection = testConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                UUID course = UUID.randomUUID();
+                insertCourse(connection, UUID.randomUUID(), course);
+                try (var statement = connection.prepareStatement("""
+                        UPDATE semesters SET updated_at = now() WHERE id = (SELECT semester_id FROM classes WHERE id = ?)
+                        """)) {
+                    statement.setObject(1, course);
+                    assertThat(statement.executeUpdate()).isEqualTo(1);
+                }
+                try (var statement = connection.prepareStatement("UPDATE classes SET semester_id = ? WHERE id = ?")) {
+                    statement.setObject(1, UUID.randomUUID());
+                    statement.setObject(2, course);
+                    assertThatThrownBy(statement::executeUpdate).isInstanceOfSatisfying(SQLException.class,
+                            error -> assertThat(error.getSQLState()).isEqualTo("23503"));
+                }
+            } finally {
+                connection.rollback();
+            }
+        }
+    }
+
     private Connection testConnection() throws SQLException {
         String url = System.getenv("ADMIN_TEST_DB_URL");
         if (url == null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/uniclass_admin_test")) {
@@ -89,13 +114,25 @@ class SchemaBootstrapPostgresIT {
             statement.setString(2, lecturer + "@example.invalid");
             statement.executeUpdate();
         }
+        UUID semester = UUID.randomUUID();
+        String semesterName = "Semester " + semester;
         try (var statement = connection.prepareStatement("""
-                INSERT INTO classes (id, lecturer_id, code, name, semester, invite_code, status, created_at)
-                VALUES (?, ?, 'TEST', 'Test class', 'Test semester', ?, 'ACTIVE', now())
+                INSERT INTO semesters (id, name, status, created_at, updated_at)
+                VALUES (?, ?, 'ACTIVE', now(), now())
+                """)) {
+            statement.setObject(1, semester);
+            statement.setString(2, semesterName);
+            assertThat(statement.executeUpdate()).isEqualTo(1);
+        }
+        try (var statement = connection.prepareStatement("""
+                INSERT INTO classes (id, lecturer_id, code, name, semester, semester_id, invite_code, status, created_at)
+                VALUES (?, ?, 'TEST', 'Test class', ?, ?, ?, 'ACTIVE', now())
                 """)) {
             statement.setObject(1, course);
             statement.setObject(2, lecturer);
-            statement.setString(3, course.toString().substring(0, 12));
+            statement.setString(3, semesterName);
+            statement.setObject(4, semester);
+            statement.setString(5, course.toString().substring(0, 12));
             statement.executeUpdate();
         }
     }

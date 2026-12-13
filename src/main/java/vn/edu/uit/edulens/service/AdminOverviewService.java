@@ -111,12 +111,17 @@ public class AdminOverviewService {
 
     @Transactional(readOnly = true)
     public AdminOverviewResponse getOverview() {
-        return getOverview(null);
+        return getOverview(null, null);
     }
 
     @Transactional(readOnly = true)
     public AdminOverviewResponse getOverview(String semester) {
-        String normalizedSemester = semester != null && !semester.isBlank() ? semester.strip() : null;
+        return getOverview(semester, null);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminOverviewResponse getOverview(String semester, UUID semesterId) {
+        boolean hasSemesterFilter = semesterId != null || (semester != null && !semester.isBlank());
         LocalDate today = LocalDate.now(clock.withZone(VN_ZONE));
         LocalDate currentWeekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         LocalDate firstWeekStart = currentWeekStart.minusWeeks(SPARKLINE_WEEKS - 1L);
@@ -132,9 +137,7 @@ public class AdminOverviewService {
                 firstWeekStart
         );
 
-        List<CourseClass> scopedClasses = normalizedSemester == null
-                ? classes.findAllWithLecturer()
-                : classes.findWithLecturerBySemester(normalizedSemester);
+        List<CourseClass> scopedClasses = AdminQuery.findScopedClasses(classes, semester, semesterId);
         long activeClassCount = scopedClasses.stream().filter(c -> c.getStatus() == ClassStatus.ACTIVE).count();
         long archivedClassCount = scopedClasses.size() - activeClassCount;
         long classCount = scopedClasses.size();
@@ -204,7 +207,7 @@ public class AdminOverviewService {
         List<LowAttendanceClassSummary> lowAttendanceClasses = allAlerts.stream().limit(MAX_LIST_ITEMS).toList();
 
         List<DailyAttendancePoint> attendanceTrend = buildAttendanceTrend(classIds, today);
-        List<ScheduleHeatmapCell> scheduleHeatmap = buildScheduleHeatmap(activeClassIds, normalizedSemester != null, today);
+        List<ScheduleHeatmapCell> scheduleHeatmap = buildScheduleHeatmap(activeClassIds, hasSemesterFilter, today);
         List<RecentSessionSummary> recentSessions = buildRecentSessions(classIds, memberCounts);
 
         List<Instant> activityInstants = new ArrayList<>();

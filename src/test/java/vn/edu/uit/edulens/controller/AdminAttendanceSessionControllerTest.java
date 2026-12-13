@@ -34,7 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = AdminAttendanceSessionController.class)
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class, AdminRequestExceptionHandler.class})
+@Import({SecurityConfig.class, JwtAuthenticationFilter.class})
 class AdminAttendanceSessionControllerTest {
 
     @Autowired
@@ -87,13 +87,13 @@ class AdminAttendanceSessionControllerTest {
         UUID studentId = UUID.randomUUID();
         Instant openedAt = Instant.parse("2026-11-30T08:00:00Z");
 
-        when(attendanceService.getSummary("HK1")).thenReturn(new AdminAttendanceSummaryResponse(
+        when(attendanceService.getSummary("HK1", null)).thenReturn(new AdminAttendanceSummaryResponse(
                 1L, 1L, 0L, 0L, 0L, null, 1L, 2L, List.of("HK1")));
 
         AdminAttendanceSessionItem openItem = new AdminAttendanceSessionItem(
                 sessionId, classId, "NT118", "Phát triển ứng dụng", "HK1", "TS. An",
                 SessionStatus.OPEN, openedAt, null, 0L, 0L, null, true);
-        when(attendanceService.listSessions("nt", "HK1", classId, SessionStatus.OPEN, 0, 20))
+        when(attendanceService.listSessions("nt", "HK1", null, classId, SessionStatus.OPEN, 0, 20))
                 .thenReturn(new AdminSemesterPageResponse<>(List.of(openItem), 0, 20, 1L, List.of("HK1")));
 
         AdminAttendanceSessionDetailResponse detail = new AdminAttendanceSessionDetailResponse(
@@ -110,11 +110,11 @@ class AdminAttendanceSessionControllerTest {
                 SessionStatus.CLOSED, openedAt, openedAt.plusSeconds(3600), 1L, 1L, 100.0, false);
         when(attendanceService.closeSession(sessionId)).thenReturn(closedItem);
 
-        when(attendanceService.listLowAttendanceClasses("HK1", 0, 20)).thenReturn(
+        when(attendanceService.listLowAttendanceClasses("HK1", null, 0, 20)).thenReturn(
                 new AdminSemesterPageResponse<>(List.of(new LowAttendanceClassSummary(
                         classId, "NT118", "Phát triển ứng dụng", "TS. An", 5L, 7999L, 10000L, 80.0, 20.0)),
                         0, 20, 1L, List.of("HK1")));
-        when(attendanceService.listHighAbsenceStudents("an", "HK1", classId, 0, 20)).thenReturn(
+        when(attendanceService.listHighAbsenceStudents("an", "HK1", null, classId, 0, 20)).thenReturn(
                 new AdminSemesterPageResponse<>(List.of(new AdminStudentAbsenceAlertItem(
                         studentId, "Nguyễn An", "an@uniclass.app", "24520001",
                         classId, "NT118", "Phát triển ứng dụng", "HK1", 2L, 5L, 3L, 60.0)),

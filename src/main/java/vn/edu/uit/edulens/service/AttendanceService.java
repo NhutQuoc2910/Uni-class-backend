@@ -21,6 +21,7 @@ import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
+import vn.edu.uit.edulens.entity.enums.SemesterStatus;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
@@ -33,6 +34,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -74,6 +76,7 @@ public class AttendanceService {
         if (course.getStatus() == ClassStatus.ARCHIVED) {
             throw new AppException(ErrorCode.CLASS_ARCHIVED);
         }
+        requireBeforeSemesterCutoff(course, clock.instant());
         if (request == null || request.occurrenceKey() == null || request.occurrenceKey().isBlank()) {
             throw new AppException(ErrorCode.OCCURRENCE_NOT_ACTIVE);
         }
@@ -89,6 +92,7 @@ public class AttendanceService {
         AttendanceLocationRequest location = requireLocation(request.location());
         Instant deadline = atSchool(occurrence.getDate(), occurrence.getEndTime());
         Instant openedAt = clock.instant();
+        requireBeforeSemesterCutoff(course, openedAt);
         if (!openedAt.isBefore(deadline)) {
             throw new AppException(ErrorCode.OCCURRENCE_NOT_ACTIVE);
         }
@@ -104,6 +108,14 @@ public class AttendanceService {
 
         refreshStudentNotificationsAfterCommit(classId);
         return toLiveSessionResponse(session);
+    }
+
+    private void requireBeforeSemesterCutoff(CourseClass course, Instant now) {
+        var semester = course.getAcademicSemester();
+        if (semester != null && semester.getStatus() != SemesterStatus.ARCHIVED
+                && ClassEnrollmentPolicy.isConfigured(semester) && !now.isBefore(semester.getAutoArchiveAt())) {
+            throw new AppException(ErrorCode.CLASS_ARCHIVED, "Học kỳ đã đến hạn lưu trữ");
+        }
     }
 
     private TodayScheduleItem activeOccurrence(UUID classId, String key, Instant now) {
@@ -122,15 +134,13 @@ public class AttendanceService {
 
     @Transactional
     public LiveAttendanceSessionResponse getLiveSession(UUID sessionId, UUID lecturerId) {
-        AttendanceSession session = lockedSession(sessionId);
-        verifyClassOwner(session.getCourseClass(), lecturerId);
+        AttendanceSession session = lockedLecturerSession(sessionId, lecturerId);
         return snapshotOrCloseExpired(session);
     }
 
     @Transactional
     public LiveAttendanceSessionResponse closeSession(UUID sessionId, UUID lecturerId) {
-        AttendanceSession session = lockedSession(sessionId);
-        verifyClassOwner(session.getCourseClass(), lecturerId);
+        AttendanceSession session = lockedLecturerSession(sessionId, lecturerId);
         return closeLockedSession(session, clock.instant());
     }
 
@@ -145,16 +155,51 @@ public class AttendanceService {
     }
 
     // The caller holds the class lock, so no session can open between this check and the membership write.
-    Instant lockSessionsForRosterChange(UUID classId) {
+    RosterChange lockSessionsForRosterChange(UUID classId) {
         List<AttendanceSession> sessions = attendanceSessionRepository.findOpenForRosterChange(classId);
         Instant effectiveAt = clock.instant();
+        List<AttendanceSession> openSessions = new ArrayList<>();
         for (AttendanceSession session : sessions) {
-            if (!session.isOpenAt(effectiveAt)) {
+            if (session.isOpenAt(effectiveAt)) {
+                openSessions.add(session);
+            } else {
                 closeLockedSession(session, effectiveAt);
             }
         }
-        return effectiveAt;
+        return new RosterChange(effectiveAt, openSessions);
     }
+
+    void publishRosterChange(RosterChange change) {
+        for (AttendanceSession session : change.openSessions()) {
+            session.setRevision(session.getRevision() + 1);
+            publishSnapshot(session);
+        }
+    }
+
+    void preserveWithdrawalAttendance(RosterChange change, ClassMember membership) {
+        User student = membership.getStudent();
+        for (AttendanceSession session : change.openSessions()) {
+            if (session.getOccurrenceKey() != null && !membership.getJoinedAt().isAfter(change.effectiveAt())
+                    && !attendanceRecordRepository.existsBySessionIdAndStudentId(session.getId(), student.getId())) {
+                attendanceRecordRepository.save(AttendanceRecord.builder().session(session).student(student)
+                        .scannedAt(change.effectiveAt()).status(AttendanceStatus.ABSENT).build());
+            }
+        }
+    }
+
+    void clearWithdrawalAbsencesForReenrollment(RosterChange change, UUID studentId) {
+        for (AttendanceSession session : change.openSessions()) {
+            if (session.getOccurrenceKey() != null) {
+                // Unmarked absences in an open occurrence only reserve eligibility for a withdrawn student.
+                attendanceRecordRepository.findBySessionIdAndStudentId(session.getId(), studentId)
+                        .filter(record -> record.getStatus() == AttendanceStatus.ABSENT
+                                && record.getManuallyUpdatedBy() == null && record.getDeviceId() == null)
+                        .ifPresent(attendanceRecordRepository::delete);
+            }
+        }
+    }
+
+    record RosterChange(Instant effectiveAt, List<AttendanceSession> openSessions) {}
 
     private LiveAttendanceSessionResponse snapshotOrCloseExpired(AttendanceSession session) {
         Instant now = clock.instant();
@@ -162,7 +207,7 @@ public class AttendanceService {
                 ? closeLockedSession(session, now) : toLiveSessionResponse(session);
     }
 
-    private LiveAttendanceSessionResponse closeLockedSession(AttendanceSession session, Instant now) {
+    LiveAttendanceSessionResponse closeLockedSession(AttendanceSession session, Instant now) {
         if (session.getStatus() == SessionStatus.CLOSED) {
             return toLiveSessionResponse(session);
         }
@@ -253,8 +298,7 @@ public class AttendanceService {
     @Transactional
     public LiveAttendanceSessionResponse updateStudent(UUID sessionId, UUID studentId,
                                                          AttendanceStatus status, UUID lecturerId) {
-        AttendanceSession session = lockedSession(sessionId);
-        verifyClassOwner(session.getCourseClass(), lecturerId);
+        AttendanceSession session = lockedLecturerSession(sessionId, lecturerId);
 
         Instant now = clock.instant();
         requireOpen(session, now);
@@ -282,6 +326,16 @@ public class AttendanceService {
     private AttendanceSession lockedSession(UUID id) {
         return attendanceSessionRepository.findForUpdateById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
+    }
+
+    private AttendanceSession lockedLecturerSession(UUID sessionId, UUID lecturerId) {
+        // Match the class-first order used by reassignment, attendance opening, and roster changes.
+        UUID classId = attendanceSessionRepository.findClassIdBySessionId(sessionId)
+                .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
+        CourseClass course = courseClassRepository.findForUpdateById(classId)
+                .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
+        verifyClassOwner(course, lecturerId);
+        return lockedSession(sessionId);
     }
 
     private User requireMember(AttendanceSession session, UUID studentId) {

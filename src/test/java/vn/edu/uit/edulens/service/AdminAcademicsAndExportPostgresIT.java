@@ -3,13 +3,18 @@ package vn.edu.uit.edulens.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.support.TransactionTemplate;
+import vn.edu.uit.edulens.dto.request.admin.AdminSemesterRequest;
 import vn.edu.uit.edulens.dto.response.admin.AdminAcademicsSummaryResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminAssignmentDetailResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminAssignmentStatus;
@@ -41,8 +46,11 @@ import vn.edu.uit.edulens.repository.MaterialRepository;
 import vn.edu.uit.edulens.repository.SubmissionRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 
+import vn.edu.uit.edulens.repository.SemesterRepository;
+
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -56,12 +64,18 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
         "spring.jpa.hibernate.ddl-auto=validate",
 
         "app.demo.seed-enabled=false"
 })
+@AutoConfigureMockMvc
 class AdminAcademicsAndExportPostgresIT {
 
     @DynamicPropertySource
@@ -70,11 +84,15 @@ class AdminAcademicsAndExportPostgresIT {
         if (url == null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/uniclass_admin_test")) {
             throw new IllegalStateException("Use the disposable localhost database uniclass_admin_test");
         }
+        registry.add("app.lifecycle.scheduler-enabled", () -> false);
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", () -> System.getenv("ADMIN_TEST_DB_USERNAME"));
         registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));
     }
 
+    @Autowired private MockMvc mvc;
+    @Autowired private SemesterRepository semesters;
+    @Autowired private SemesterService semesterService;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private TransactionTemplate transactions;
     @Autowired private AdminOverviewService overviewService;
@@ -392,6 +410,89 @@ class AdminAcademicsAndExportPostgresIT {
                 .contains("Thông báo khẩn chữ thường khoảng trắng");
     }
 
+    @Test
+    void classAndAcademicReportsUseTheSameSemesterIdAfterRename() throws Exception {
+        User lecturer = saveUser("GV Học kỳ", "gv.semester@uit.vn", null, "GV9303012", Role.ROLE_LECTURER);
+        String originalName = "Học kỳ báo cáo";
+        String otherName = "Học kỳ khác";
+        String newName = "Học kỳ đã đổi tên";
+        CourseClass selected = saveClass("Z-SELECTED", "Lớp cần lọc", originalName, lecturer, ClassStatus.ACTIVE);
+        CourseClass other = saveClass("A-OTHER", "Lớp kỳ khác", otherName, lecturer, ClassStatus.ACTIVE);
+        Instant now = Instant.now();
+        saveAssignment(selected, "Bài tập cần lọc", now.plus(4, ChronoUnit.DAYS), null);
+        saveAssignment(other, "Bài tập kỳ khác", now.plus(3, ChronoUnit.DAYS), null);
+        saveAssignment(other, "Bài tập thứ hai kỳ khác", now.plus(2, ChronoUnit.DAYS), null);
+        saveMaterial(selected, "Học liệu cần lọc", "https://uit.edu.vn/selected.pdf", "PDF");
+        saveMaterial(other, "Học liệu kỳ khác", "https://uit.edu.vn/other.pdf", "PDF");
+        saveMaterial(other, "Thông báo kỳ khác", "Nội dung thông báo", "ANNOUNCEMENT");
+
+        UUID semesterId = selected.getAcademicSemester().getId();
+        assertFilteredAcademicReports(selected.getId(), semesterId, otherName, originalName);
+
+        LocalDate today = LocalDate.now();
+        semesterService.update(semesterId, new AdminSemesterRequest(
+                newName, today, today.plusDays(30), now.minusSeconds(60), now.plusSeconds(60),
+                now.plus(31, ChronoUnit.DAYS)));
+
+        assertFilteredAcademicReports(selected.getId(), semesterId, otherName, newName);
+        mvc.perform(adminGet("/classes").param("semesterId", semesterId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].id").value(selected.getId().toString()))
+                .andExpect(jsonPath("$.data.totalElements").value(1));
+        mvc.perform(adminGet("/classes").param("semester", newName))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].id").value(selected.getId().toString()))
+                .andExpect(jsonPath("$.data.totalElements").value(1));
+        mvc.perform(adminGet("/classes"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2));
+
+        UUID missingId = UUID.randomUUID();
+        report("/classes", missingId, newName).andExpect(jsonPath("$.data.totalElements").value(0));
+        report("/overview", missingId, newName).andExpect(jsonPath("$.data.classCount").value(0));
+        report("/academics/summary", missingId, newName).andExpect(jsonPath("$.data.assignmentCount").value(0));
+        for (String path : List.of("/exports/classes", "/exports/assignments", "/exports/materials")) {
+            report(path, missingId, newName).andExpect(header().string("X-Export-Row-Count", "0"));
+        }
+    }
+
+    private void assertFilteredAcademicReports(UUID classId, UUID semesterId, String otherName, String displayName)
+            throws Exception {
+        report("/classes", semesterId, otherName)
+                .andExpect(jsonPath("$.data.items[0].id").value(classId.toString()))
+                .andExpect(jsonPath("$.data.items[0].semester").value(displayName))
+                .andExpect(jsonPath("$.data.totalElements").value(1));
+        report("/overview", semesterId, otherName)
+                .andExpect(jsonPath("$.data.classCount").value(1))
+                .andExpect(jsonPath("$.data.assignmentCount").value(1))
+                .andExpect(jsonPath("$.data.materialCount").value(1));
+        report("/academics/summary", semesterId, otherName)
+                .andExpect(jsonPath("$.data.assignmentCount").value(1))
+                .andExpect(jsonPath("$.data.materialCount").value(1));
+        for (String path : List.of("/academics/assignments", "/academics/materials", "/attendance-by-class")) {
+            report(path, semesterId, otherName)
+                    .andExpect(jsonPath("$.data.items[0].classId").value(classId.toString()))
+                    .andExpect(jsonPath("$.data.totalElements").value(1));
+        }
+        for (String path : List.of("/exports/classes", "/exports/assignments", "/exports/materials")) {
+            var result = report(path, semesterId, otherName).andExpect(header().string("X-Export-Row-Count", "1"))
+                    .andReturn().getResponse();
+            assertThat(result.getContentAsString(StandardCharsets.UTF_8))
+                    .contains("Z-SELECTED", displayName)
+                    .doesNotContain("A-OTHER", otherName);
+        }
+    }
+
+    private ResultActions report(String path, UUID semesterId, String legacyName) throws Exception {
+        return mvc.perform(adminGet(path)
+                        .param("semesterId", semesterId.toString()).param("semester", legacyName).param("size", "1"))
+                .andExpect(status().isOk());
+    }
+
+    private MockHttpServletRequestBuilder adminGet(String path) {
+        return get("/api/v1/admin" + path).with(user("admin").roles("ADMIN"));
+    }
+
     private User saveUser(String name, String email, String studentId, String lecturerId, Role role) {
         var fixture = User.builder()
                 .fullName(name).email(email).studentId(studentId).lecturerId(lecturerId)
@@ -407,7 +508,7 @@ class AdminAcademicsAndExportPostgresIT {
         return classes.saveAndFlush(CourseClass.builder()
                 .code(code)
                 .name(name)
-                .semester(semester)
+                .semester(semester).academicSemester(SemesterTestFixtures.ensure(semesters, semester))
                 .inviteCode(code + "-" + UUID.randomUUID().toString().substring(0, 6))
                 .lecturer(lecturer)
                 .status(status)

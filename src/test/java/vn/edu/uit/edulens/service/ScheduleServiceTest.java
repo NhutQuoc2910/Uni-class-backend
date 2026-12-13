@@ -366,7 +366,7 @@ class ScheduleServiceTest {
                 .room("B101")
                 .build();
 
-        when(courseClassRepository.findByLecturerId(lecturerId)).thenReturn(List.of(courseClass));
+        when(courseClassRepository.findByLecturerIdAndStatus(lecturerId, ClassStatus.ACTIVE)).thenReturn(List.of(courseClass));
         when(classScheduleRepository.findByCourseClassIdInAndDayOfWeekAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                 List.of(classId), todayDow, today, today
         )).thenReturn(List.of(cancelledSchedule, regularSchedule));
@@ -436,7 +436,7 @@ class ScheduleServiceTest {
                 .room("C205")
                 .build();
 
-        when(classMemberRepository.findByStudentId(studentId)).thenReturn(List.of(member));
+        when(classMemberRepository.findByStudentIdAndCourseClassStatus(studentId, ClassStatus.ACTIVE)).thenReturn(List.of(member));
         when(classScheduleRepository.findByCourseClassIdInAndDayOfWeekAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                 List.of(classId), todayDow, today, today
         )).thenReturn(List.of(schedule));
@@ -495,7 +495,7 @@ class ScheduleServiceTest {
                 .originalDate(LocalDate.of(2026, 11, 20))
                 .build();
 
-        when(courseClassRepository.findByLecturerId(lecturerId)).thenReturn(List.of(courseClass));
+        when(courseClassRepository.findByLecturerIdAndStatus(lecturerId, ClassStatus.ACTIVE)).thenReturn(List.of(courseClass));
         when(classScheduleRepository.findByCourseClassIdIn(List.of(classId)))
                 .thenReturn(List.of(sMon, sFri, sMonEarly));
         when(scheduleExceptionRepository.findByCourseClassIdInAndStatusOrderByOriginalDateDesc(
@@ -518,7 +518,7 @@ class ScheduleServiceTest {
     @Test
     @DisplayName("getSemesterSchedule - Không có lớp học trả về danh sách rỗng")
     void getSemesterSchedule_EmptyClasses_ReturnsEmptyLists() {
-        when(courseClassRepository.findByLecturerId(lecturerId)).thenReturn(Collections.emptyList());
+        when(courseClassRepository.findByLecturerIdAndStatus(lecturerId, ClassStatus.ACTIVE)).thenReturn(Collections.emptyList());
 
         SemesterScheduleResponse response = scheduleService.getSemesterSchedule(lecturerId, Role.ROLE_LECTURER);
 
