@@ -230,9 +230,8 @@ jobs:
           revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$candidate_id")
           test "$revision" = "$deploy_sha"
 
-          # Wave 1 policy (pinned per commit): validate-only (requires V1 & V2 Success, stops on Pending).
-          # Switch to 'migrate' via reviewed workflow change in Wave 2 after Wave 1 acceptance.
-          FLYWAY_DEPLOY_MODE="validate-only"
+          # Apply V7 before starting the backend that uses the semesters schema.
+          FLYWAY_DEPLOY_MODE="migrate"
           ./docker/deploy/check-backend.sh flyway --mode "$FLYWAY_DEPLOY_MODE"
 
           # Re-verify preflight right before replacing the backend container.
