@@ -29,7 +29,6 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import vn.edu.uit.edulens.dto.response.AcademicUnitResponse;
 import java.time.Duration;
@@ -39,6 +38,8 @@ import java.time.Instant;
 @Service
 @RequiredArgsConstructor
 public class AuthService {
+
+    private static final long REGISTRATION_OTP_COOLDOWN_SECONDS = 30;
 
     private final UserRepository userRepository;
     private final PendingRegistrationRepository pendingRegistrationRepository;
@@ -467,20 +468,11 @@ public class AuthService {
         if (pending == null) {
             pending = PendingRegistration.builder().email(email).build();
         } else if (pending.getLastSentAt() != null
-                && now.isBefore(pending.getLastSentAt().plusSeconds(60))
+                && now.isBefore(pending.getLastSentAt().plusSeconds(REGISTRATION_OTP_COOLDOWN_SECONDS))
                 && pending.getOtpHash() != null
                 && pending.getOtpExpiresAt() != null
                 && now.isBefore(pending.getOtpExpiresAt())) {
-            if (Objects.equals(phone, pending.getPhone())
-                    && fullName.equals(pending.getFullName())
-                    && role == pending.getRole()
-                    && unit.key().equals(pending.getAcademicUnitKey())
-                    && passwordEncoder.matches(request.getPassword(), pending.getPasswordHash())) {
-                return "Mã OTP đã được gửi trước đó vào email của bạn. Vui lòng kiểm tra hộp thư.";
-            }
-
-            throw new AppException(ErrorCode.OTP_RESEND_TOO_SOON,
-                    "Thông tin đăng ký đã thay đổi. Hãy đợi đủ 60 giây kể từ lần gửi trước rồi yêu cầu mã OTP mới.");
+            throw new AppException(ErrorCode.OTP_RESEND_TOO_SOON);
         }
 
         pending.setPhone(phone);

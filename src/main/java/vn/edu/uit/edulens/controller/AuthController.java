@@ -6,13 +6,17 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import vn.edu.uit.edulens.dto.request.*;
 import vn.edu.uit.edulens.dto.response.ApiResponse;
 import vn.edu.uit.edulens.dto.response.AuthResponse;
+import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.service.AuthService;
 
 import java.util.List;
@@ -33,6 +37,12 @@ public class AuthController {
     @GetMapping("/academic-units")
     public ApiResponse<List<AcademicUnitResponse>> academicUnits(@RequestParam Role role) {
         return ApiResponse.success(authService.academicUnits(role));
+    }
+
+    @ExceptionHandler({MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<ApiResponse<Void>> handleInvalidQueryParameter() {
+        ErrorCode error = ErrorCode.INVALID_INPUT;
+        return ResponseEntity.badRequest().body(ApiResponse.error(error.getCode(), error.getMessage()));
     }
 
     @Operation(summary = "Gửi OTP xác thực đăng ký")

@@ -99,6 +99,10 @@ class AcademicCodePostgresIT {
                 .andExpect(jsonPath("$.data[2].key").value(FACULTY));
         mvc.perform(get("/api/v1/auth/academic-units").param("role", "ROLE_ADMIN"))
                 .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/auth/academic-units").param("role", "invalid"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(ErrorCode.INVALID_INPUT.getCode()));
+        mvc.perform(get("/api/v1/auth/academic-units"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(ErrorCode.INVALID_INPUT.getCode()));
     }
 
     @Test
@@ -119,9 +123,17 @@ class AcademicCodePostgresIT {
     }
 
     @Test
-    void unchangedResendWithinCooldownKeepsOtp() {
+    void resendWithinCooldownReturnsSameResponseRegardlessOfPassword() {
         send(FIRST, STUDENT, MAJOR);
-        send(FIRST, STUDENT, MAJOR);
+        when(clock.instant()).thenReturn(beforeMidnight.plusSeconds(29));
+
+        String cooldownMessage = "Bạn cần chờ trước khi yêu cầu gửi OTP mới";
+        assertThatThrownBy(() -> send(FIRST, STUDENT, MAJOR))
+                .isInstanceOf(AppException.class).hasMessage(cooldownMessage)
+                .extracting("errorCode").isEqualTo(ErrorCode.OTP_RESEND_TOO_SOON);
+        assertThatThrownBy(() -> send(FIRST, STUDENT, MAJOR, "changed-test-password"))
+                .isInstanceOf(AppException.class).hasMessage(cooldownMessage)
+                .extracting("errorCode").isEqualTo(ErrorCode.OTP_RESEND_TOO_SOON);
         verify(email, times(1)).sendOtpEmail(eq(FIRST), anyString(), eq(OtpPurpose.REGISTER));
         assertThat(verifyResult(FIRST)).isEqualTo("ok");
         assertThat(users.findByEmail(FIRST).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06000"));
@@ -146,7 +158,7 @@ class AcademicCodePostgresIT {
 
     @Test
     void changedRegistrationAfterCooldownRequiresNewOtpAndUsesYearWhenVerified() {
-        when(clock.instant()).thenReturn(beforeMidnight.minusSeconds(60));
+        when(clock.instant()).thenReturn(beforeMidnight.minusSeconds(30));
         send(FIRST, STUDENT, MAJOR);
         String originalOtp = inbox.get(FIRST);
 
@@ -185,7 +197,7 @@ class AcademicCodePostgresIT {
         send(FIRST, STUDENT, MAJOR);
         assertThat(verifyResult(FIRST)).isEqualTo("ok");
         assertThat(users.findByEmail(FIRST).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06999"));
-        when(clock.instant()).thenReturn(beforeMidnight.minusSeconds(60));
+        when(clock.instant()).thenReturn(beforeMidnight.minusSeconds(30));
         send(SECOND, STUDENT, MAJOR);
         assertThat(verifyResult(SECOND)).isEqualTo("ACADEMIC_CODE_EXHAUSTED");
         assertThat(users.findByEmail(SECOND)).isEmpty();
@@ -212,7 +224,7 @@ class AcademicCodePostgresIT {
         assertThatThrownBy(() -> send(FIRST, STUDENT, FACULTY))
                 .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
         verifyNoInteractions(email);
-        when(clock.instant()).thenReturn(beforeMidnight.minusSeconds(60));
+        when(clock.instant()).thenReturn(beforeMidnight.minusSeconds(30));
         send(FIRST, STUDENT, MAJOR);
         jdbc.update("UPDATE pending_registrations SET academic_unit_key=NULL WHERE email=?", FIRST);
         assertThat(verifyResult(FIRST)).isEqualTo("INVALID_INPUT");
@@ -254,8 +266,12 @@ class AcademicCodePostgresIT {
     }
 
     private void send(String address, String role, String unit) {
+        send(address, role, unit, "test-password");
+    }
+
+    private void send(String address, String role, String unit, String password) {
         auth.sendOtp(mapper.convertValue(Map.of("email", address, "purpose", "REGISTER",
-                "fullName", "Nguyễn An", "password", "test-password", "role", role,
+                "fullName", "Nguyễn An", "password", password, "role", role,
                 "academicUnitKey", unit), SendOtpRequest.class));
     }
 

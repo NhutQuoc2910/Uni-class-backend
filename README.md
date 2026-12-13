@@ -76,7 +76,7 @@ CD dùng project `uni-class-backend` và tệp `$HOME/.config/uniclass/backend-s
 
 ### Nâng cấp từ V4 lên V5 cho mã học vụ
 
-Trong cửa sổ bảo trì, chủ dự án xử lý các tài khoản sinh viên và giảng viên từ trước đợt refactor. V5 yêu cầu mã học vụ hợp lệ cho hai vai trò này và sẽ từ chối dữ liệu cũ thiếu mã. Tài khoản admin được giữ nguyên. Dừng phiên bản backend cũ trước khi chạy Flyway `migrate` và `validate`. Triển khai backend cùng bản Android có bước chọn ngành/khoa. Với đăng ký đang chờ OTP từ bản cũ, người dùng mở lại đăng ký, chọn ngành/khoa và yêu cầu OTP. Workflow deploy dùng `validate-only` nên V5 phải được áp dụng trước khi workflow thay container.
+Trong cửa sổ bảo trì, xác nhận database V4 không còn tài khoản sinh viên hoặc giảng viên trước khi chạy V5. Migration này không bổ sung năm cấp và ngành/khoa cho dữ liệu cũ, kể cả khi tài khoản đã có mã đúng định dạng. Tài khoản admin được giữ nguyên. Dừng toàn bộ instance backend cũ trước khi chạy Flyway `migrate` và `validate`, sau đó khởi động backend tương thích V5 và xác nhận đúng commit trước khi mở lại lưu lượng. Triển khai backend cùng bản Android có bước chọn ngành/khoa. Với đăng ký đang chờ OTP từ bản cũ, người dùng mở lại đăng ký, chọn ngành/khoa và yêu cầu OTP. Workflow deploy dùng `validate-only` nên V5 phải được áp dụng trước khi workflow thay container.
 
 ### Chuyển từ QR sang điểm danh theo lịch
 
