@@ -315,11 +315,13 @@ public class AssignmentService {
             throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng chọn tệp bài nộp");
         }
 
+        UUID classId = assignmentRepository.findClassIdByAssignmentId(assignmentId)
+                .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
+        CourseClass course = courseClassRepository.findForUpdateById(classId)
+                .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
-
-        CourseClass course = assignment.getCourseClass();
-        classAccess.requireCurrentStudent(course.getId(), studentId);
+        classAccess.requireCurrentStudent(classId, studentId);
         User student = userRepository.findById(studentId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
         if (student.getRole() != Role.ROLE_STUDENT) {

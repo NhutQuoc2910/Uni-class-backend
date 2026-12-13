@@ -153,6 +153,44 @@ class ClassEnrollmentPostgresIT {
     }
 
     @Test
+    void anEditWithoutVisibilityPreservesTheExplicitPrivateSetting() throws Exception {
+        var course = course("PRIVATE-EDIT", "Private course", 2, VisibilityOverride.FORCE_PRIVATE);
+        reassign(course, lecturer);
+
+        assertThat(classes.findById(course.getId()).orElseThrow().getVisibilityOverride())
+                .isEqualTo(VisibilityOverride.FORCE_PRIVATE);
+        catalog(student, "PRIVATE-EDIT").andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    void studentCanSettleAnUnconfirmedLeaveWithoutChangingClassMembership() throws Exception {
+        var course = course("LEAVE-KEY", "Keyed leave", 2, VisibilityOverride.AUTO);
+        enroll(course, student).andExpect(status().isOk());
+        UUID cancelled = UUID.randomUUID();
+        String cancelPath = CLASSES + "/leave-requests/{id}/cancel";
+        String leavePath = CLASSES + "/{id}/leave";
+
+        asAccount(put(cancelPath, cancelled), lecturer).andExpect(status().isForbidden());
+        asAccount(put(cancelPath, cancelled), student).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").value("CANCELLED"));
+        asAccount(delete(leavePath, course.getId()).header("Idempotency-Key", cancelled), student)
+                .andExpect(status().isConflict());
+        assertThat(members.existsByCourseClassIdAndStudentId(course.getId(), student.getId())).isTrue();
+
+        UUID applied = UUID.randomUUID();
+        whileRequestIsBlocked(
+                () -> asAccount(delete(leavePath, course.getId()).header("Idempotency-Key", applied), student)
+                        .andExpect(status().isOk()),
+                () -> asAccount(put(cancelPath, applied), student), () -> {})
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").value("APPLIED"));
+        assertThat(members.existsByCourseClassIdAndStudentId(course.getId(), student.getId())).isFalse();
+
+        var other = account(Role.ROLE_STUDENT, "Other class write actor");
+        asAccount(put(cancelPath, applied), other).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").value("CANCELLED"));
+    }
+
+    @Test
     void lastSeatAllowsOneEnrollment() throws Exception {
         var course = course("LAST", "Last seat", 1, VisibilityOverride.AUTO);
         User second = account(Role.ROLE_STUDENT, "Second student");
@@ -406,7 +444,7 @@ class ClassEnrollmentPostgresIT {
         var submission = submissions.save(Submission.builder().assignment(assignment).student(student)
                 .fileUrl("https://example.test/answer.pdf").score(9.0).feedback("Good").build());
         var session = sessions.save(AttendanceSession.builder().courseClass(course).createdAt(OPEN)
-                .occurrenceKey("fixture/" + UUID.randomUUID()).scheduledEndAt(CLOSE).closedAt(CLOSE).status(SessionStatus.CLOSED).build());
+                .occurrenceKey("fixture/" + UUID.randomUUID()).scheduledEndAt(Instant.parse("2099-12-08T02:00:00Z")).closedAt(CLOSE).status(SessionStatus.CLOSED).build());
         var presence = records.save(AttendanceRecord.builder().session(session).student(student)
                 .status(AttendanceStatus.PRESENT).build());
 
@@ -508,7 +546,7 @@ class ClassEnrollmentPostgresIT {
 
     private AttendanceSession openSession(CourseClass course) {
         return sessions.save(AttendanceSession.builder().courseClass(course).createdAt(OPEN)
-                .occurrenceKey("fixture/" + UUID.randomUUID()).scheduledEndAt(CLOSE)
+                .occurrenceKey("fixture/" + UUID.randomUUID()).scheduledEndAt(Instant.parse("2099-12-08T02:00:00Z"))
                 .latitude(10.87).longitude(106.80).build());
     }
 

@@ -206,6 +206,13 @@ jobs:
             exit 1
           fi
 
+          notification_services="src/main/java/vn/edu/uit/edulens/service"
+          if ! git cat-file -e "$deploy_sha:$notification_services/NotificationIntentWorker.java" ||
+             ! git cat-file -e "$deploy_sha:$notification_services/NotificationOutboxWorker.java"; then
+            echo "ERROR: semester deployment requires the notification runtime from Backend PR #11" >&2
+            exit 1
+          fi
+
           git merge --ff-only "$deploy_sha"
           test "$(git rev-parse HEAD)" = "$deploy_sha"
           chmod +x ./docker/deploy/check-backend.sh

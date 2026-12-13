@@ -511,7 +511,7 @@ env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   MIGRATIONS_DIR="$SEMESTER_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
 cp "$MIGRATION_SOURCE"/V8_1__notification_intent.sql "$MIGRATION_SOURCE"/V9__semesters_and_public_enrollment.sql \
-  "$MIGRATION_SOURCE"/V9_1__admin_class_write_requests.sql "$SEMESTER_MIGRATIONS/"
+  "$MIGRATION_SOURCE"/V9_1__admin_class_write_requests.sql "$MIGRATION_SOURCE"/V9_2__share_class_write_requests.sql "$SEMESTER_MIGRATIONS/"
 
 for attempt in 1 2; do
   env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \

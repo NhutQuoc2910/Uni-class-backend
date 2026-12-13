@@ -66,6 +66,7 @@ public class AuthContractAndRbacSecurityTest {
     private ObjectMapper objectMapper;
 
     @MockBean private ClassEnrollmentService enrollment;
+    @MockBean private vn.edu.uit.edulens.service.ClassWriteRequestService classWrites;
     @MockBean private LecturerClassMemberService lecturerMembers;
 
     @MockBean

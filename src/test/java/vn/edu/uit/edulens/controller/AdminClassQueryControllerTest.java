@@ -55,7 +55,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         AdminAttendanceStatsService.class})
 class AdminClassQueryControllerTest {
     @MockBean private AdminClassMemberService classMembers;
-    @MockBean private vn.edu.uit.edulens.service.AdminClassWriteRequestService writeRequests;
+    @MockBean private vn.edu.uit.edulens.service.ClassWriteRequestService writeRequests;
 
     @MockBean
     private vn.edu.uit.edulens.service.AdminClassManagementService classManagementService;

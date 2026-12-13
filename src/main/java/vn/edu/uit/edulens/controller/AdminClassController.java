@@ -21,7 +21,7 @@ import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.security.CustomUserDetails;
-import vn.edu.uit.edulens.service.AdminClassWriteRequestService;
+import vn.edu.uit.edulens.service.ClassWriteRequestService;
 import vn.edu.uit.edulens.service.AdminClassArchiveService;
 import vn.edu.uit.edulens.service.AdminClassQueryService;
 import vn.edu.uit.edulens.service.AdminClassManagementService;
@@ -32,7 +32,7 @@ import vn.edu.uit.edulens.service.AdminClassMemberService;
 import java.util.UUID;
 import java.util.function.Supplier;
 
-import static vn.edu.uit.edulens.service.AdminClassWriteRequestService.REQUEST_HEADER;
+import static vn.edu.uit.edulens.service.ClassWriteRequestService.REQUEST_HEADER;
 
 @RestController
 @RequestMapping("/api/v1/admin/classes")
@@ -43,7 +43,7 @@ public class AdminClassController {
     private final AdminClassArchiveService classArchiveService;
     private final AdminClassManagementService classManagementService;
     private final AdminClassMemberService classMemberService;
-    private final AdminClassWriteRequestService writeRequests;
+    private final ClassWriteRequestService writeRequests;
 
     @PostMapping
     public ApiResponse<AdminClassResponse> create(

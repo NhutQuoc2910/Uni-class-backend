@@ -33,6 +33,7 @@ class ClassEnrollmentControllerTest {
     private static final String CLASSES = "/api/v1/classes";
     @Autowired MockMvc mvc;
     @MockBean private ClassEnrollmentService enrollment;
+    @MockBean private vn.edu.uit.edulens.service.ClassWriteRequestService classWrites;
     @MockBean private LecturerClassMemberService lecturerMembers;
 
     @MockBean JwtTokenProvider tokens;

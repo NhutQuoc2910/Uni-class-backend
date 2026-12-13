@@ -10,8 +10,8 @@ import vn.edu.uit.edulens.dto.response.ApiResponse;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.security.CustomUserDetails;
-import vn.edu.uit.edulens.service.AdminClassWriteRequestService;
-import vn.edu.uit.edulens.service.AdminClassWriteRequestService.Outcome;
+import vn.edu.uit.edulens.service.ClassWriteRequestService;
+import vn.edu.uit.edulens.service.ClassWriteRequestService.Outcome;
 
 import java.util.UUID;
 
@@ -19,7 +19,7 @@ import java.util.UUID;
 @RequestMapping("/api/v1/admin/class-write-requests")
 @RequiredArgsConstructor
 public class AdminClassWriteRequestController {
-    private final AdminClassWriteRequestService requests;
+    private final ClassWriteRequestService requests;
 
     @PutMapping("/{id}/cancel")
     public ApiResponse<Outcome> cancel(@PathVariable UUID id, @AuthenticationPrincipal CustomUserDetails admin) {

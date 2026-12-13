@@ -57,7 +57,7 @@ class AdminClassWriteRequestPostgresIT {
     @Autowired private UserRepository users;
     @Autowired private AcademicCodeIssuer codes;
     @Autowired private TransactionTemplate transactions;
-    @Autowired private AdminClassWriteRequestService requests;
+    @Autowired private ClassWriteRequestService requests;
 
     private User admin;
     private Semester semester;
@@ -147,7 +147,7 @@ class AdminClassWriteRequestPostgresIT {
                 assertThat(cancellationStarted.await(5, TimeUnit.SECONDS)).isTrue();
                 allowCommit.countDown();
                 assertThat(write.get(5, TimeUnit.SECONDS)).isTrue();
-                assertThat(cancellation.get(5, TimeUnit.SECONDS)).isEqualTo(AdminClassWriteRequestService.Outcome.APPLIED);
+                assertThat(cancellation.get(5, TimeUnit.SECONDS)).isEqualTo(ClassWriteRequestService.Outcome.APPLIED);
             } finally {
                 allowCommit.countDown();
             }

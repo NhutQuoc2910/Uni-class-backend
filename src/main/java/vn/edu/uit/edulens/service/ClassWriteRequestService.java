@@ -12,7 +12,7 @@ import java.util.function.Supplier;
 
 @Service
 @RequiredArgsConstructor
-public class AdminClassWriteRequestService {
+public class ClassWriteRequestService {
     public static final String REQUEST_HEADER = "Idempotency-Key";
 
     public enum Outcome { APPLIED, CANCELLED }
@@ -20,30 +20,30 @@ public class AdminClassWriteRequestService {
     private final JdbcTemplate jdbc;
 
     @Transactional
-    public <T> T apply(UUID adminId, UUID requestId, Supplier<T> write) {
+    public <T> T apply(UUID actorId, UUID requestId, Supplier<T> write) {
         // The claim becomes visible only if the class mutation commits with it.
-        if (!recordOutcome(adminId, requestId, Outcome.APPLIED)) {
+        if (!recordOutcome(actorId, requestId, Outcome.APPLIED)) {
             throw new AppException(ErrorCode.CLASS_WRITE_REQUEST_SETTLED);
         }
         return write.get();
     }
 
     @Transactional
-    public Outcome cancelOrRead(UUID adminId, UUID requestId) {
+    public Outcome cancelOrRead(UUID actorId, UUID requestId) {
         // The unique key waits for an in-flight write before choosing the outcome.
-        if (recordOutcome(adminId, requestId, Outcome.CANCELLED)) {
+        if (recordOutcome(actorId, requestId, Outcome.CANCELLED)) {
             return Outcome.CANCELLED;
         }
         String outcome = jdbc.queryForObject("""
-                SELECT outcome FROM admin_class_write_requests WHERE admin_id = ? AND request_id = ?
-                """, String.class, adminId, requestId);
+                SELECT outcome FROM class_write_requests WHERE actor_id = ? AND request_id = ?
+                """, String.class, actorId, requestId);
         return Outcome.valueOf(outcome);
     }
 
-    private boolean recordOutcome(UUID adminId, UUID requestId, Outcome outcome) {
+    private boolean recordOutcome(UUID actorId, UUID requestId, Outcome outcome) {
         return jdbc.update("""
-                INSERT INTO admin_class_write_requests (admin_id, request_id, outcome)
-                VALUES (?, ?, ?) ON CONFLICT (admin_id, request_id) DO NOTHING
-                """, adminId, requestId, outcome.name()) == 1;
+                INSERT INTO class_write_requests (actor_id, request_id, outcome)
+                VALUES (?, ?, ?) ON CONFLICT (actor_id, request_id) DO NOTHING
+                """, actorId, requestId, outcome.name()) == 1;
     }
 }

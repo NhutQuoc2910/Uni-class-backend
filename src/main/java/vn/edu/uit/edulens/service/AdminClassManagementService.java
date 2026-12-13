@@ -102,7 +102,7 @@ public class AdminClassManagementService {
         }
 
         Instant now = clock.instant();
-        var override = request.visibilityOverride() == null ? VisibilityOverride.AUTO : request.visibilityOverride();
+        var override = request.visibilityOverride() == null ? course.getVisibilityOverride() : request.visibilityOverride();
         boolean changesWindow = !Objects.equals(course.getEnrollmentOpenAt(), request.enrollmentOpenAt())
                 || !Objects.equals(course.getEnrollmentCloseAt(), request.enrollmentCloseAt());
         if (moving || (override == VisibilityOverride.FORCE_PUBLIC && course.getVisibilityOverride() != override)) {

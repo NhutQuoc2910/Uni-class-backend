@@ -17,11 +17,15 @@ import vn.edu.uit.edulens.service.AssignmentService;
 import vn.edu.uit.edulens.service.AttendanceService;
 import vn.edu.uit.edulens.service.ClassEnrollmentService;
 import vn.edu.uit.edulens.service.ClassService;
+import vn.edu.uit.edulens.service.ClassWriteRequestService;
+import vn.edu.uit.edulens.service.ClassWriteRequestService.Outcome;
 import vn.edu.uit.edulens.service.LecturerClassMemberService;
 import vn.edu.uit.edulens.service.ScheduleService;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+
+import static vn.edu.uit.edulens.service.ClassWriteRequestService.REQUEST_HEADER;
 
 @Tag(name = "4. Classes", description = "Danh sách lớp, ghi danh, thành viên, tài liệu, thống kê và bảng điểm")
 @RestController
@@ -35,6 +39,7 @@ public class ClassController {
     private final LecturerClassMemberService lecturerMembers;
     private final AssignmentService assignmentService;
     private final AttendanceService attendanceService;
+    private final ClassWriteRequestService classWrites;
 
     @Operation(summary = "Lấy danh sách lớp học của người dùng hiện tại")
     @GetMapping
@@ -94,9 +99,29 @@ public class ClassController {
     @Operation(summary = "Rời lớp đang mở đăng ký")
     @DeleteMapping("/{classId}/leave")
     @PreAuthorize("hasRole('STUDENT')")
-    public ApiResponse<Void> leave(@AuthenticationPrincipal CustomUserDetails userDetails, @PathVariable UUID classId) {
-        enrollment.leave(userDetails.getId(), classId);
+    public ApiResponse<Void> leave(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable UUID classId,
+            @RequestHeader(name = REQUEST_HEADER, required = false) UUID requestId
+    ) {
+        if (requestId == null) {
+            enrollment.leave(userDetails.getId(), classId);
+        } else {
+            classWrites.apply(userDetails.getId(), requestId, () -> {
+                enrollment.leave(userDetails.getId(), classId);
+                return null;
+            });
+        }
         return ApiResponse.success("Đã rời lớp học", null);
+    }
+
+    @Operation(summary = "Hủy yêu cầu rời lớp chưa hoàn tất hoặc xác nhận yêu cầu đã thành công")
+    @PutMapping("/leave-requests/{id}/cancel")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<Outcome> cancelLeave(
+            @AuthenticationPrincipal CustomUserDetails userDetails, @PathVariable UUID id
+    ) {
+        return ApiResponse.success(classWrites.cancelOrRead(userDetails.getId(), id));
     }
 
     @Operation(summary = "Lấy chi tiết lớp học (Thông báo, Tài liệu, Bài tập, Điểm danh)")
