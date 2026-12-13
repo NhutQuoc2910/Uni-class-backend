@@ -333,7 +333,10 @@ class ClassEnrollmentPostgresIT {
                     boolean blocked = false;
                     while (System.nanoTime() < deadline && !result.isDone()) {
                         blocked = Boolean.TRUE.equals(jdbc.queryForObject("""
-                                select exists (select 1 from pg_stat_activity where ? = any(pg_blocking_pids(pid)))
+                                select exists (
+                                    select 1 from (select distinct pid from pg_locks where not granted) waiting
+                                    where ? = any(pg_blocking_pids(waiting.pid))
+                                )
                                 """, Boolean.class, blocker));
                         if (blocked) {
                             break;

@@ -96,7 +96,9 @@ jobs:
           ADMIN_TEST_DB_URL="jdbc:postgresql://127.0.0.1:15433/uniclass_admin_test" \
           ADMIN_TEST_DB_USERNAME="uniclass_app" \
           ADMIN_TEST_DB_PASSWORD="${db_app_pw}" \
-            ./mvnw -B '-Dtest=*PostgresIT' test
+            ./mvnw -B '-Dtest=*PostgresIT' \
+              -Dspring.datasource.hikari.maximum-pool-size=5 \
+              -Dspring.datasource.hikari.minimum-idle=1 test
 
           ./docker/deploy/check-backend.sh verify-surefire-it
 

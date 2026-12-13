@@ -339,7 +339,10 @@ class SemesterArchivePostgresIT {
                     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                     while (!waiting.isDone() && System.nanoTime() < deadline) {
                         if (Boolean.TRUE.equals(jdbc.queryForObject("""
-                                select exists (select 1 from pg_stat_activity where ? = any(pg_blocking_pids(pid)))
+                                select exists (
+                                    select 1 from (select distinct pid from pg_locks where not granted) waiting
+                                    where ? = any(pg_blocking_pids(waiting.pid))
+                                )
                                 """, Boolean.class, blocker))) {
                             return waiting;
                         }
