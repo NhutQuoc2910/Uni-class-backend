@@ -20,6 +20,8 @@ import vn.edu.uit.edulens.service.AdminClassArchiveService;
 import vn.edu.uit.edulens.service.AdminClassQueryService;
 import vn.edu.uit.edulens.service.AdminClassManagementService;
 import vn.edu.uit.edulens.dto.request.admin.AdminClassUpsertRequest;
+import vn.edu.uit.edulens.dto.request.admin.AdminClassMemberRequest;
+import vn.edu.uit.edulens.service.AdminClassMemberService;
 
 import java.util.UUID;
 
@@ -31,6 +33,7 @@ public class AdminClassController {
     private final AdminClassQueryService classQueryService;
     private final AdminClassArchiveService classArchiveService;
     private final AdminClassManagementService classManagementService;
+    private final AdminClassMemberService classMemberService;
 
     @PostMapping
     public ApiResponse<AdminClassResponse> create(@Valid @RequestBody AdminClassUpsertRequest request) {
@@ -46,6 +49,18 @@ public class AdminClassController {
     public ApiResponse<Void> delete(@PathVariable UUID id) {
         classManagementService.delete(id);
         return ApiResponse.success("Đã xóa vĩnh viễn lớp học", null);
+    }
+
+    @PostMapping("/{id}/members")
+    public ApiResponse<Void> addMember(@PathVariable UUID id, @Valid @RequestBody AdminClassMemberRequest request) {
+        classMemberService.add(id, request.studentId(), request.allowOverCapacity());
+        return ApiResponse.success("Đã thêm sinh viên vào lớp học", null);
+    }
+
+    @DeleteMapping("/{id}/members/{studentId}")
+    public ApiResponse<Void> removeMember(@PathVariable UUID id, @PathVariable UUID studentId) {
+        classMemberService.remove(id, studentId);
+        return ApiResponse.success("Đã gỡ sinh viên khỏi lớp học", null);
     }
 
     @GetMapping

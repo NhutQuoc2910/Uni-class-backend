@@ -231,17 +231,6 @@ public class ClassService {
     }
 
     @Transactional
-    public void removeClassMember(UUID classId, UUID studentId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findForUpdateById(classId)
-                .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-        classAccess.requireLecturer(cc, lecturerId);
-        ClassMember member = classMemberRepository.findByCourseClassIdAndStudentId(classId, studentId)
-                .orElseThrow(() -> new AppException(ErrorCode.MEMBER_NOT_FOUND));
-        attendance.lockSessionsForRosterChange(classId);
-        classMemberRepository.delete(member);
-    }
-
-    @Transactional
     public ClassDetailResponse.MaterialItem createMaterial(UUID classId, UUID lecturerId, CreateMaterialRequest request) {
         if (request == null
                 || request.getTitle() == null || request.getTitle().isBlank()

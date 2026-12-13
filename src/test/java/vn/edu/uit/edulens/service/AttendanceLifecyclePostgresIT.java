@@ -45,6 +45,7 @@ class AttendanceLifecyclePostgresIT {
     @Autowired private SemesterRepository semesters;
     @Autowired AttendanceService attendance;
     @Autowired ClassService classService;
+    @Autowired AdminClassMemberService adminMembers;
     @Autowired HomeService home;
     @Autowired AttendanceSessionRepository sessions;
     @Autowired AttendanceRecordRepository records;
@@ -76,7 +77,7 @@ class AttendanceLifecyclePostgresIT {
                 .joinedAt(Instant.now().minusSeconds(120)).build());
         AttendanceSession expired = sessionEndingAt(Instant.now().minusSeconds(5));
 
-        classService.removeClassMember(course.getId(), student.getId(), lecturer.getId());
+        adminMembers.remove(course.getId(), student.getId());
 
         var snapshot = attendance.getLiveSession(expired.getId(), lecturer.getId());
         assertThat(snapshot.getTotalStudents()).isEqualTo(1);

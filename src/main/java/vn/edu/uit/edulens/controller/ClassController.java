@@ -97,16 +97,9 @@ public class ClassController {
         return ResponseEntity.ok(ApiResponse.success(members));
     }
 
-    @PreAuthorize("hasAuthority('ROLE_LECTURER')")
-    @Operation(summary = "Giảng viên xóa sinh viên khỏi lớp học")
     @DeleteMapping("/{classId}/members/{studentId}")
-    public ResponseEntity<ApiResponse<Void>> removeClassMember(
-            @AuthenticationPrincipal CustomUserDetails userDetails,
-            @PathVariable UUID classId,
-            @PathVariable UUID studentId
-    ) {
-        classService.removeClassMember(classId, studentId, userDetails.getId());
-        return ResponseEntity.ok(ApiResponse.success("Đã xóa sinh viên khỏi lớp học", null));
+    public void removeClassMember() {
+        throw new AppException(ErrorCode.FORBIDDEN);
     }
 
     @PreAuthorize("hasAuthority('ROLE_LECTURER')")

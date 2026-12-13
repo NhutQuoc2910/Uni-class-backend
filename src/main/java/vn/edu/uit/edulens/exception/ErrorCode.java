@@ -41,6 +41,7 @@ public enum ErrorCode {
     SEMESTER_NOT_FOUND(40410, "Không tìm thấy học kỳ", HttpStatus.NOT_FOUND),
     SEMESTER_ALREADY_EXISTS(40905, "Tên học kỳ đã tồn tại", HttpStatus.CONFLICT),
     SEMESTER_ARCHIVED(40033, "Học kỳ đã được lưu trữ", HttpStatus.BAD_REQUEST),
+    CLASS_FULL(40904, "Lớp học đã đủ sĩ số tối đa", HttpStatus.CONFLICT),
     SEMESTER_IN_USE(40903, "Học kỳ vẫn còn lớp học", HttpStatus.CONFLICT),
     FORBIDDEN(40300, "Bạn không có quyền thực hiện thao tác này", HttpStatus.FORBIDDEN),
     INVALID_INPUT(40000, "Dữ liệu gửi lên không hợp lệ", HttpStatus.BAD_REQUEST),

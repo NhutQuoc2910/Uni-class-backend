@@ -165,8 +165,13 @@ class StorageAccessPostgresIT {
         download(file, student).andExpect(status().isOk());
         submit(student, file).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40015));
 
-        mvc.perform(delete(classUrl + "/members/" + student.getId()).with(user(principal(lecturer))))
-                .andExpect(status().isOk());
+        String adminClassUrl = "/api/v1/admin/classes/" + course.getId();
+        String memberUrl = adminClassUrl + "/members/" + student.getId();
+        var adminRequest = user("admin").roles("ADMIN");
+        mvc.perform(delete(memberUrl).with(adminRequest))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40015));
+        mvc.perform(put(adminClassUrl + "/restore").with(adminRequest)).andExpect(status().isOk());
+        mvc.perform(delete(memberUrl).with(adminRequest)).andExpect(status().isOk());
 
         mvc.perform(get("/api/v1/classes").with(user(principal(student))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());

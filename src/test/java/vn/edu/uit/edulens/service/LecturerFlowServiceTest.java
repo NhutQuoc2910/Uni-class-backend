@@ -129,7 +129,7 @@ class LecturerFlowServiceTest {
     }
 
     @Test
-    @DisplayName("getClassMembers & removeClassMember: Liệt kê thành viên kèm chuyên cần/điểm TB và xóa sinh viên")
+    @DisplayName("Giảng viên xem thành viên và Admin gỡ sinh viên khỏi lớp")
     void getClassMembersAndRemove_Success() {
         student1.setStudentId("SV2606003");
         ClassMember cm1 = ClassMember.builder().id(UUID.randomUUID()).courseClass(activeClass).student(student1).build();
@@ -189,7 +189,8 @@ class LecturerFlowServiceTest {
 
         when(classMemberRepository.findByCourseClassIdAndStudentId(classId, student2Id)).thenReturn(Optional.of(cm2));
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
-        classService.removeClassMember(classId, student2Id, lecturerId);
+        var roster = new ClassRosterService(courseClassRepository, classMemberRepository, mock(AttendanceService.class));
+        new AdminClassMemberService(roster, userRepository).remove(classId, student2Id);
         verify(classMemberRepository, times(1)).delete(cm2);
     }
 

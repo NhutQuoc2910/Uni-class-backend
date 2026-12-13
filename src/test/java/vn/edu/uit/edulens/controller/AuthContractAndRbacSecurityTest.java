@@ -217,19 +217,13 @@ public class AuthContractAndRbacSecurityTest {
         }
 
         @Test
-        @DisplayName("DELETE /api/v1/classes/{classId}/members/{studentId} - Student 403 Forbidden, Lecturer 200 OK")
-        void testRemoveClassMemberRbac() throws Exception {
-            // Student -> 403
-            mockMvc.perform(delete("/api/v1/classes/{classId}/members/{studentId}", classId, studentId)
-                            .with(user(studentDetails)))
-                    .andExpect(status().isForbidden())
-                    .andExpect(jsonPath("$.code").value(40300));
-
-            // Lecturer -> 200
-            mockMvc.perform(delete("/api/v1/classes/{classId}/members/{studentId}", classId, studentId)
-                            .with(user(lecturerDetails)))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.success").value(true));
+        void retiredClassMemberDeleteIsForbiddenForAllAuthenticatedRoles() throws Exception {
+            String url = "/api/v1/classes/{classId}/members/{studentId}";
+            for (var account : List.of(user(studentDetails), user(lecturerDetails), user("admin").roles("ADMIN"))) {
+                mockMvc.perform(delete(url, "invalid-class", "invalid-student").with(account))
+                        .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40300));
+            }
+            mockMvc.perform(delete(url, classId, studentId)).andExpect(status().isUnauthorized());
         }
 
         @Test

@@ -17,11 +17,13 @@ import vn.edu.uit.edulens.entity.ScheduleException;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.ScheduleExceptionType;
 import vn.edu.uit.edulens.repository.ClassScheduleRepository;
+import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.ScheduleExceptionRepository;
 import vn.edu.uit.edulens.entity.Semester;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.UserStatus;
+import vn.edu.uit.edulens.entity.enums.VisibilityOverride;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.SemesterRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
@@ -51,6 +53,8 @@ class AdminClassManagementPostgresIT {
     @Autowired CourseClassRepository classes;
     @Autowired UserRepository users;
     @Autowired ClassScheduleRepository schedules;
+    @Autowired ClassMemberRepository members;
+    @Autowired AcademicCodeIssuer academicCodes;
     @Autowired ScheduleExceptionRepository exceptions;
     @MockBean Clock clock;
 
@@ -163,6 +167,47 @@ class AdminClassManagementPostgresIT {
         assertThat(schedules.existsById(schedule.getId())).isFalse();
         assertThat(exceptions.existsById(cancelled.getId())).isFalse();
         assertThat(exceptions.existsById(related.getId())).isFalse();
+    }
+
+    @Test
+    void managesPrivateClassRosterAndRequiresExplicitCapacityOverride() throws Exception {
+        var semester = saveConfiguredSemester();
+        var lecturer = lecturer(UserStatus.ACTIVE);
+        var classId = classes.saveAndFlush(CourseClass.builder().code("PRIVATE").name("Private class")
+                .academicSemester(semester).semester(semester.getName()).lecturer(lecturer)
+                .visibilityOverride(VisibilityOverride.FORCE_PRIVATE)
+                .inviteCode("PRV-042").maxStudents(1).build()).getId();
+        User first = student();
+        User second = student();
+        String url = "/api/v1/admin/classes/" + classId + "/members";
+        String firstBody = "{\"studentId\":\"%s\"}".formatted(first.getId());
+        String secondBody = "{\"studentId\":\"%s\"}".formatted(second.getId());
+        var admin = user("admin").roles("ADMIN");
+
+        mvc.perform(post(url).with(user("student").roles("STUDENT"))
+                        .contentType(MediaType.APPLICATION_JSON).content(firstBody))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(url).with(admin).contentType(MediaType.APPLICATION_JSON).content(firstBody))
+                .andExpect(status().isOk());
+        mvc.perform(post(url).with(admin).contentType(MediaType.APPLICATION_JSON).content(firstBody))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40008));
+        mvc.perform(post(url).with(admin).contentType(MediaType.APPLICATION_JSON).content(secondBody))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(40904));
+        mvc.perform(post(url).with(admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"studentId\":\"%s\",\"allowOverCapacity\":true}".formatted(second.getId())))
+                .andExpect(status().isOk());
+        assertThat(members.countByCourseClassId(classId)).isEqualTo(2);
+        mvc.perform(delete(url + "/{studentId}", first.getId()).with(admin)).andExpect(status().isOk());
+        mvc.perform(delete(url + "/{studentId}", first.getId()).with(admin))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value(40406));
+        assertThat(members.countByCourseClassId(classId)).isEqualTo(1);
+    }
+
+    private User student() {
+        var student = User.builder().email(UUID.randomUUID() + "@semester.example.test")
+                .passwordHash("fixture").fullName("Test student").role(Role.ROLE_STUDENT).build();
+        academicCodes.issue(student, "major-information-systems", ClassEnrollmentPolicyTest.OPEN);
+        return users.saveAndFlush(student);
     }
 
     private Semester saveConfiguredSemester() {
