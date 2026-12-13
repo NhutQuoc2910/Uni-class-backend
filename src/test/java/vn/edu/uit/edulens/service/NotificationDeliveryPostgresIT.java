@@ -19,6 +19,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.edu.uit.edulens.dto.request.AttendanceLocationRequest;
+import vn.edu.uit.edulens.dto.request.GradeSubmissionRequest;
 import vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest;
 import vn.edu.uit.edulens.entity.Assignment;
 import vn.edu.uit.edulens.entity.ClassMember;
@@ -43,6 +44,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -51,6 +53,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -84,6 +87,7 @@ class NotificationDeliveryPostgresIT {
     @Autowired private AcademicCodeIssuer academicCodes;
     @Autowired private AttendanceService attendance;
     @Autowired private AssignmentRepository assignments;
+    @Autowired private AssignmentService assignmentService;
     @Autowired private DeadlineReminderService reminders;
     @Autowired private AttendanceSessionRepository sessions;
     @Autowired private ClassScheduleRepository schedules;
@@ -111,13 +115,13 @@ class NotificationDeliveryPostgresIT {
 
     @Test
     void onlyCurrentMemberCanReadAndMarkClassNotifications() throws Exception {
-        notifications.notifyUser(student.getEmail(), course.getId(), "Grade", "Feedback", Map.of("type", "GRADE"));
+        notifications.notifyUser(student.getEmail(), course.getId(), "Notice", "Latest update", Map.of("type", "GENERAL"));
         intents.dispatch();
         String id = "evt-" + jdbc.queryForObject("select id from notification_event where recipient = ?", UUID.class, student.getEmail());
         mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(id));
 
-        notifications.notifyUser(student.getEmail(), course.getId(), "New grade", "Private", Map.of("type", "GRADE"));
+        notifications.notifyUser(student.getEmail(), course.getId(), "New notice", "Private", Map.of("type", "GENERAL"));
         members.delete(membership);
         intents.dispatch();
         mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
@@ -148,10 +152,10 @@ class NotificationDeliveryPostgresIT {
             members.save(ClassMember.builder().courseClass(course).student(account).build());
             return account;
         });
-        notifications.notifyUser(removed.getEmail(), course.getId(), "Grade", "", Map.of("type", "GRADE"));
+        notifications.notifyUser(removed.getEmail(), course.getId(), "Notice", "", Map.of("type", "GENERAL"));
         intents.dispatch();
         jdbc.update("delete from class_members where class_id = ? and student_id = ?", course.getId(), removed.getId());
-        notifications.notifyUser(student.getEmail(), course.getId(), "Grade", "", Map.of("type", "GRADE"));
+        notifications.notifyUser(student.getEmail(), course.getId(), "Notice", "", Map.of("type", "GENERAL"));
         String oldAttendance = UUID.randomUUID().toString();
         notifications.notifyUser(student.getEmail(), course.getId(), "Attendance", "",
                 Map.of("type", "ATTENDANCE_SESSION_OPEN", "sessionId", oldAttendance));
@@ -171,14 +175,71 @@ class NotificationDeliveryPostgresIT {
     }
 
     @Test
-    void liveGradeOnlySignalsAnAuthorizedRestRefresh() throws Exception {
-        notifications.notifyUser(student.getEmail(), course.getId(), "Có điểm mới", "Điểm: 9.5 · Nhận xét: Bài tốt",
-                Map.of("type", "GRADE", "submissionId", UUID.randomUUID().toString()));
+    void regradeShowsCurrentGradeBeforeTheNewIntentIsDeliveredAndAfterItArrives() throws Exception {
+        Assignment assignment = assignment();
+        grade(assignment, 4.0, "Điểm cũ");
         intents.dispatch();
-        verify(messages).convertAndSendToUser(student.getEmail(), "/queue/notifications", Map.of("type", "NOTIFICATIONS_UPDATED"));
+        UUID firstEvent = jdbc.queryForObject("select id from notification_event where recipient = ?",
+                UUID.class, student.getEmail());
+        grade(assignment, 9.5, "Bài tốt");
+
         mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].body").value("Điểm: 9.5 · Nhận xét: Bài tốt"));
+                .andExpect(jsonPath("$.data[?(@.category == 'GRADE')].id").value(contains("evt-" + firstEvent)))
+                .andExpect(jsonPath("$.data[?(@.category == 'GRADE')].body")
+                        .value(contains("Điểm: 9.5 · Nhận xét: Bài tốt")));
+        assertThat(jdbc.queryForList("select body from notification_intent where recipient = ?",
+                String.class, student.getEmail())).containsExactly("Mở UniClass để xem điểm.");
+        assertThat(jdbc.queryForList("select body from notification_event where recipient = ?",
+                String.class, student.getEmail())).containsExactly("Mở UniClass để xem điểm.");
+
+        intents.dispatch();
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.category == 'GRADE')].body")
+                        .value(contains("Điểm: 9.5 · Nhận xét: Bài tốt")));
+        verify(messages, times(2))
+                .convertAndSendToUser(student.getEmail(), "/queue/notifications", Map.of("type", "NOTIFICATIONS_UPDATED"));
+    }
+
+    @Test
+    void deletingAssignmentHidesSavedGradeAndDiscardsQueuedGrade() throws Exception {
+        Assignment assignment = assignment();
+        grade(assignment, 4.0, "Điểm cũ");
+        intents.dispatch();
+        UUID firstEvent = jdbc.queryForObject("select id from notification_event where recipient = ?",
+                UUID.class, student.getEmail());
+        assertThat(events.maySendEmail(firstEvent)).isTrue();
+        grade(assignment, 9.5, "Bài tốt");
+        UUID queued = jdbc.queryForObject("select id from notification_intent where recipient = ?",
+                UUID.class, student.getEmail());
+
+        assignmentService.deleteAssignment(course.getId(), assignment.getId(), lecturer.getId());
+
+        intents.dispatch();
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        assertThat(events.maySendEmail(firstEvent)).isFalse();
+        assertThat(jdbc.queryForList("select id from notification_event where recipient = ?", UUID.class,
+                student.getEmail())).containsExactly(firstEvent);
+        assertThat(jdbc.queryForObject("select count(*) from notification_intent where id = ?",
+                Integer.class, queued)).isZero();
+        verify(messages).convertAndSendToUser(student.getEmail(), "/queue/notifications", Map.of("type", "NOTIFICATIONS_UPDATED"));
+    }
+
+    @Test
+    void postgresQueueWriteFailureDoesNotRollBackTheBusinessTransaction() {
+        transaction.executeWithoutResult(status -> {
+            jdbc.update("update classes set room = 'A01' where id = ?", course.getId());
+            notifications.notifyClassStudents(course.getId(), "Queue error", "",
+                    Map.of("type", "NEW_ASSIGNMENT", "assignmentId", "x".repeat(101)));
+            jdbc.update("update classes set room = 'B02' where id = ?", course.getId());
+        });
+
+        assertThat(jdbc.queryForObject("select room from classes where id = ?", String.class,
+                course.getId())).isEqualTo("B02");
+        assertThat(jdbc.queryForObject("select count(*) from notification_intent where class_id = ?", Integer.class,
+                course.getId())).isZero();
     }
 
     @Test
@@ -265,9 +326,9 @@ class NotificationDeliveryPostgresIT {
     void ordersNotificationsByTimestampDespiteDifferentFractionalPrecision() throws Exception {
         UUID earlier = UUID.randomUUID();
         UUID later = UUID.randomUUID();
-        events.insert(earlier, student.getEmail(), course.getId(), "Earlier", "", "GRADE", null,
+        events.insert(earlier, student.getEmail(), course.getId(), "Earlier", "", "GENERAL", null,
                 Instant.parse("2026-12-01T10:00:00.100Z"), false);
-        events.insert(later, student.getEmail(), course.getId(), "Later", "", "GRADE", null,
+        events.insert(later, student.getEmail(), course.getId(), "Later", "", "GENERAL", null,
                 Instant.parse("2026-12-01T10:00:00.100001Z"), false);
 
         mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
@@ -299,6 +360,16 @@ class NotificationDeliveryPostgresIT {
         String deadlineScheduler = DeadlineReminderService.class.getMethod("remind").getAnnotation(Scheduled.class).scheduler();
         String attendanceScheduler = AttendanceExpiryJob.class.getMethod("closeDueSessions").getAnnotation(Scheduled.class).scheduler();
         assertThat(deadlineScheduler).isNotBlank().isNotEqualTo(attendanceScheduler);
+    }
+
+    private Assignment assignment() {
+        return assignments.save(Assignment.builder().courseClass(course).title("Final assignment")
+                .deadline(Instant.now().plusSeconds(86400 * 7)).build());
+    }
+
+    private void grade(Assignment assignment, double score, String feedback) {
+        assignmentService.gradeSubmission(assignment.getId(), student.getId(), lecturer.getId(),
+                GradeSubmissionRequest.builder().score(score).feedback(feedback).build());
     }
 
     private OpenAttendanceSessionRequest currentOccurrence() {

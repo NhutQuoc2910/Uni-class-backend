@@ -1,7 +1,9 @@
 package vn.edu.uit.edulens.service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
@@ -13,6 +15,7 @@ import java.util.Map;
 import java.util.UUID;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class NotificationService {
     public static final String USER_DESTINATION = "/queue/notifications";
@@ -32,13 +35,18 @@ public class NotificationService {
     }
 
     @Transactional
-    public void notifyUser(String recipient, UUID classId, String title, String body, Map<String, String> data) {
-        if (classId == null || recipient == null || recipient.isBlank()) return;
-        enqueue(classId, title, body, data, List.of(recipient));
+    public void notifyGrade(String recipient, UUID classId, UUID submissionId) {
+        notifyUser(recipient, classId, null, null, Map.of("type", "GRADE", "submissionId", submissionId.toString()));
     }
 
-    private void enqueue(UUID classId, String title, String body, Map<String, String> data, List<String> recipients) {
-        if (recipients.isEmpty()) return;
+    @Transactional
+    public boolean notifyUser(String recipient, UUID classId, String title, String body, Map<String, String> data) {
+        if (classId == null || recipient == null || recipient.isBlank()) return false;
+        return enqueue(classId, title, body, data, List.of(recipient));
+    }
+
+    private boolean enqueue(UUID classId, String title, String body, Map<String, String> data, List<String> recipients) {
+        if (recipients.isEmpty()) return true;
         Map<String, String> payload = data == null ? Map.of() : data;
         String type = payload.getOrDefault("type", "GENERAL");
         String category = switch (type) {
@@ -55,8 +63,18 @@ public class NotificationService {
             case "GRADE" -> reference("grade-", payload.get("submissionId"));
             default -> null;
         };
-        events.enqueue(recipients, classId, title == null ? "UniClass" : title, body == null ? "" : body,
-                category, legacyId, Instant.now(), emailEnabled);
+        if ("GRADE".equals(type)) {
+            title = "Có điểm mới";
+            body = "Mở UniClass để xem điểm.";
+        }
+        try {
+            events.enqueue(recipients, classId, title == null ? "UniClass" : title, body == null ? "" : body,
+                    category, legacyId, Instant.now(), emailEnabled);
+            return true;
+        } catch (DataAccessException error) {
+            log.warn("Could not queue {} notification for class {}: {}", category, classId, error.getClass().getSimpleName());
+            return false;
+        }
     }
 
     private static String reference(String prefix, String id) {

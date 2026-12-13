@@ -38,7 +38,7 @@ public class NotificationIntentWorker {
     }
 
     private PendingIntent materialize(PendingIntent intent) {
-        boolean permitted = events.canReceive(intent.classId(), intent.recipient());
+        boolean permitted = events.mayMaterialize(intent.id());
         if (permitted) {
             events.insert(intent.id(), intent.recipient(), intent.classId(), intent.title(), intent.body(),
                     intent.category(), intent.legacyId(), intent.createdAt(), intent.queueEmail());

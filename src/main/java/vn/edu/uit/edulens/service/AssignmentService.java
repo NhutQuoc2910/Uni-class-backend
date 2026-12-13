@@ -289,7 +289,6 @@ public class AssignmentService {
             }
             classAccess.requireCurrentStudent(assignment.getCourseClass().getId(), studentId);
             submission = Submission.builder()
-                    .id(UUID.randomUUID())
                     .assignment(assignment)
                     .student(student)
                     .fileUrl("graded-by-lecturer")
@@ -303,12 +302,8 @@ public class AssignmentService {
 
         submissionRepository.save(submission);
         if (notificationService != null && submission.getStudent() != null) {
-            String feedback = submission.getFeedback();
-            String body = "Điểm: " + roundedScore
-                    + (feedback != null && !feedback.isBlank() ? " · Nhận xét: " + feedback : "");
-            notificationService.notifyUser(submission.getStudent().getEmail(), assignment.getCourseClass().getId(),
-                "Có điểm mới: " + assignment.getTitle(), body,
-                Map.of("type", "GRADE", "assignmentId", assignmentId.toString(), "submissionId", submission.getId().toString()));
+            notificationService.notifyGrade(submission.getStudent().getEmail(), assignment.getCourseClass().getId(),
+                    submission.getId());
         }
         return getAssignmentSubmissions(assignmentId, lecturerId);
     }

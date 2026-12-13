@@ -55,12 +55,14 @@ public class NotificationController {
         for (var stored : listSaved(userDetails.getUser().getEmail())) {
             String legacyId = stored.legacyId();
             var saved = stored.item();
+            boolean grade = "GRADE".equals(saved.getCategory());
             boolean transientEvent = legacyId != null && (legacyId.startsWith("att-") || legacyId.startsWith("urgent-"));
-            if (transientEvent) {
+            if (grade || transientEvent) {
                 var live = byId.get(legacyId);
-                if (live == null || !matched.add(legacyId)) continue;
+                if (live == null || (grade && !"GRADE".equals(live.getCategory())) || !matched.add(legacyId)) continue;
                 result.add(new NotificationItemResponse(saved.getId(), live.getTitle(), live.getBody(),
-                        live.getCourseCode(), live.getCreatedAt(), live.getCategory(), saved.isUnread() && live.isUnread()));
+                        live.getCourseCode(), grade ? saved.getCreatedAt() : live.getCreatedAt(), live.getCategory(),
+                        saved.isUnread() && live.isUnread()));
             } else {
                 if (legacyId != null) matched.add(legacyId);
                 result.add(saved);

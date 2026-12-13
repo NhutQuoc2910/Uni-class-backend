@@ -1,6 +1,8 @@
 package vn.edu.uit.edulens.repository;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Repository;
@@ -28,6 +30,16 @@ public class NotificationEventStore {
             )
             """;
 
+    private static final String GRADE_SOURCE = """
+            (n.category <> 'GRADE' or exists (
+                select 1 from submissions s
+                join assignments a on a.id = s.assignment_id
+                join users u on u.id = s.student_id
+                where n.legacy_id = 'grade-' || s.id and s.score is not null
+                  and a.class_id = n.class_id and u.email = n.recipient
+            ))
+            """;
+
     private final JdbcTemplate jdbc;
 
     public record StoredNotification(NotificationItemResponse item, String legacyId) {}
@@ -39,13 +51,25 @@ public class NotificationEventStore {
 
     public void enqueue(List<String> recipients, UUID classId, String title, String body, String category,
                         String legacyId, Instant createdAt, boolean queueEmail) {
-        jdbc.update("""
-                insert into notification_intent
-                    (id, recipient, class_id, title, body, category, legacy_id, created_at, queue_email)
-                select gen_random_uuid(), recipient, ?, ?, ?, ?, ?, ?, ?
-                from unnest(?::text[]) as audience(recipient)
-                """, classId, title, body, category, legacyId, Timestamp.from(createdAt), queueEmail,
-                new SqlArrayValue("text", recipients.toArray()));
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            // Keep the intent atomic with successful business writes, but undo a queue-only SQL error.
+            var savepoint = connection.setSavepoint();
+            try {
+                jdbc.update("""
+                        insert into notification_intent
+                            (id, recipient, class_id, title, body, category, legacy_id, created_at, queue_email)
+                        select gen_random_uuid(), recipient, ?, ?, ?, ?, ?, ?, ?
+                        from unnest(?::text[]) as audience(recipient)
+                        """, classId, title, body, category, legacyId, Timestamp.from(createdAt), queueEmail,
+                        new SqlArrayValue("text", recipients.toArray()));
+            } catch (DataAccessException error) {
+                connection.rollback(savepoint);
+                connection.releaseSavepoint(savepoint);
+                throw error;
+            }
+            connection.releaseSavepoint(savepoint);
+            return null;
+        });
     }
 
     public List<UUID> pendingIntentIds() {
@@ -88,6 +112,12 @@ public class NotificationEventStore {
                 Boolean.class, classId, recipient));
     }
 
+    public boolean mayMaterialize(UUID id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists (select 1 from notification_intent n where n.id = ? and "
+                        + ACCESS + " and " + GRADE_SOURCE + ")", Boolean.class, id));
+    }
+
     public void insert(UUID id, String recipient, UUID classId, String title, String body, String category,
                        String legacyId, Instant createdAt, boolean queueEmail) {
         Timestamp now = Timestamp.from(createdAt);
@@ -105,7 +135,7 @@ public class NotificationEventStore {
                 select n.id, n.title, n.body, c.code, n.created_at, n.category, n.unread, n.legacy_id
                 from notification_event n join classes c on c.id = n.class_id
                 where n.recipient = ? and
-                """ + ACCESS + " order by n.created_at desc",
+                """ + ACCESS + " and " + GRADE_SOURCE + " order by n.created_at desc, n.id desc",
                 (rs, rowNum) -> new StoredNotification(new NotificationItemResponse(
                         "evt-" + rs.getObject("id", UUID.class), rs.getString("title"), rs.getString("body"),
                         rs.getString("code"), rs.getTimestamp("created_at").toInstant().toString(),
@@ -115,7 +145,7 @@ public class NotificationEventStore {
 
     public boolean markRead(UUID id, String recipient, boolean unread) {
         return jdbc.update("update notification_event n set unread = ? where n.id = ? and n.recipient = ? and "
-                + ACCESS, unread, id, recipient) > 0;
+                + ACCESS + " and " + GRADE_SOURCE, unread, id, recipient) > 0;
     }
 
     public Optional<PendingEmail> lockNextPendingEmail() {
@@ -130,7 +160,7 @@ public class NotificationEventStore {
     public boolean maySendEmail(UUID id) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 select exists (select 1 from notification_event n where n.id = ? and
-                """ + ACCESS + """
+                """ + ACCESS + " and " + GRADE_SOURCE + """
                   and (n.legacy_id is null or n.legacy_id not like 'att-%' or exists (
                     select 1 from attendance_sessions s
                     where n.legacy_id = 'att-' || s.id and s.class_id = n.class_id
