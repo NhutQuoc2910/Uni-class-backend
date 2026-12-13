@@ -116,11 +116,13 @@ class LecturerFlowServiceTest {
     }
 
     @Test
-    void lecturerCanStillArchiveAssignedClass() {
+    void lecturerArchiveReadsClassLabelUnderTheSameLockAsSemesterRename() {
         when(courseClassRepository.save(any(CourseClass.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
+        activeClass.setSemester("HK1 2026-2027 renamed");
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
         CourseClassItem archived = classService.archiveClass(classId, lecturerId);
         assertEquals("ARCHIVED", archived.getStatus());
+        assertEquals("HK1 2026-2027 renamed", archived.getSemester());
         assertEquals(ClassStatus.ARCHIVED, activeClass.getStatus());
     }
 

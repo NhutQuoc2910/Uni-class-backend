@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = AdminAcademicsController.class)
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class, AdminRequestExceptionHandler.class})
+@Import({SecurityConfig.class, JwtAuthenticationFilter.class})
 class AdminAcademicsControllerTest {
 
     @Autowired private MockMvc mvc;

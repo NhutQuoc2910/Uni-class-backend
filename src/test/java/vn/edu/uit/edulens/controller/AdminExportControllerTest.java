@@ -27,7 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = AdminExportController.class)
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class, AdminRequestExceptionHandler.class})
+@Import({SecurityConfig.class, JwtAuthenticationFilter.class})
 class AdminExportControllerTest {
 
     @Autowired private MockMvc mvc;

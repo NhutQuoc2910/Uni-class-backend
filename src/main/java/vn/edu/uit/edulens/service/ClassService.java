@@ -101,7 +101,7 @@ public class ClassService {
 
     @Transactional
     public CourseClassItem archiveClass(UUID classId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findById(classId)
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
 
         cc.setStatus(ClassStatus.ARCHIVED);

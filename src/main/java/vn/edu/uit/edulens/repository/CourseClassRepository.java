@@ -28,6 +28,27 @@ public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>,
     @Query("select c from CourseClass c where c.id = :id")
     Optional<CourseClass> findForUpdateById(@Param("id") UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from CourseClass c where c.academicSemester.id = :semesterId order by c.id")
+    List<CourseClass> findForUpdateBySemesterId(UUID semesterId);
+
+    boolean existsByAcademicSemesterId(UUID semesterId);
+
+    interface SemesterClassCount {
+        UUID getSemesterId();
+        long getClassCount();
+        long getActiveClassCount();
+    }
+
+    @Query("""
+            select c.academicSemester.id as semesterId, count(c) as classCount,
+                   sum(case when c.status = vn.edu.uit.edulens.entity.enums.ClassStatus.ACTIVE
+                       then 1 else 0 end) as activeClassCount
+            from CourseClass c where c.academicSemester.id in :semesterIds
+            group by c.academicSemester.id
+            """)
+    List<SemesterClassCount> countClassesBySemester(List<UUID> semesterIds);
+
     @Override
     @EntityGraph(attributePaths = {"lecturer", "academicSemester"})
     Page<CourseClass> findAll(Specification<CourseClass> specification, Pageable pageable);
