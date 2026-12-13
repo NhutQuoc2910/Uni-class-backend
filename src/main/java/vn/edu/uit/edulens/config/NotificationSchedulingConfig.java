@@ -13,4 +13,12 @@ public class NotificationSchedulingConfig {
         scheduler.setThreadNamePrefix("uniclass-business-");
         return scheduler;
     }
+
+    @Bean
+    public ThreadPoolTaskScheduler notificationIntentTaskScheduler() {
+        var scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setThreadNamePrefix("uniclass-notification-intent-");
+        scheduler.setRemoveOnCancelPolicy(true);
+        return scheduler;
+    }
 }

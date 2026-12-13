@@ -26,7 +26,7 @@ public class DeadlineReminderService {
             """, rs -> {
             UUID assignment=rs.getObject("id",UUID.class), student=rs.getObject("student_id",UUID.class);
             int claimed=jdbc.update("insert into notification_deadline_claims(assignment_id,student_id) values (?,?) on conflict do nothing",assignment,student);
-            if(claimed==1) notifications.storeClaimedReminder(rs.getString("email"),rs.getObject("class_id",UUID.class),
+            if(claimed==1) notifications.notifyUser(rs.getString("email"),rs.getObject("class_id",UUID.class),
                 "Sắp hết hạn: " + rs.getString("title"), "Hạn nộp: " + rs.getTimestamp("deadline").toInstant(),
                 Map.of("type","DEADLINE_REMINDER","assignmentId",assignment.toString()));
         });

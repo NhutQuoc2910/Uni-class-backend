@@ -2,6 +2,7 @@ package vn.edu.uit.edulens.repository;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Repository;
 import vn.edu.uit.edulens.dto.response.NotificationItemResponse;
 
@@ -31,7 +32,48 @@ public class NotificationEventStore {
 
     public record StoredNotification(NotificationItemResponse item, String legacyId) {}
 
+    public record PendingIntent(UUID id, String recipient, UUID classId, String title, String body,
+                                String category, String legacyId, Instant createdAt, boolean queueEmail) {}
+
     public record PendingEmail(UUID id, String recipient, int attempts) {}
+
+    public void enqueue(List<String> recipients, UUID classId, String title, String body, String category,
+                        String legacyId, Instant createdAt, boolean queueEmail) {
+        jdbc.update("""
+                insert into notification_intent
+                    (id, recipient, class_id, title, body, category, legacy_id, created_at, queue_email)
+                select gen_random_uuid(), recipient, ?, ?, ?, ?, ?, ?, ?
+                from unnest(?::text[]) as audience(recipient)
+                """, classId, title, body, category, legacyId, Timestamp.from(createdAt), queueEmail,
+                new SqlArrayValue("text", recipients.toArray()));
+    }
+
+    public List<UUID> pendingIntentIds() {
+        return jdbc.queryForList("""
+                select id from notification_intent
+                where next_attempt <= now()
+                order by next_attempt, id limit 200
+                """, UUID.class);
+    }
+
+    public Optional<PendingIntent> lockIntent(UUID id) {
+        return jdbc.query("""
+                select id, recipient, class_id, title, body, category, legacy_id, created_at, queue_email
+                from notification_intent where id = ? and next_attempt <= now()
+                for update skip locked
+                """, (rs, row) -> new PendingIntent(rs.getObject("id", UUID.class), rs.getString("recipient"),
+                rs.getObject("class_id", UUID.class), rs.getString("title"), rs.getString("body"),
+                rs.getString("category"), rs.getString("legacy_id"), rs.getTimestamp("created_at").toInstant(),
+                rs.getBoolean("queue_email")), id).stream().findFirst();
+    }
+
+    public void finishIntent(UUID id) {
+        jdbc.update("delete from notification_intent where id = ?", id);
+    }
+
+    public void deferIntent(UUID id) {
+        jdbc.update("update notification_intent set next_attempt = now() + interval '30 seconds' where id = ?", id);
+    }
 
     public boolean canReceive(UUID classId, String recipient) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
