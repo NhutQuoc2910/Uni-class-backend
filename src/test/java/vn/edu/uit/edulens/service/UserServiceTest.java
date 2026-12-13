@@ -121,6 +121,7 @@ class UserServiceTest {
         sampleUser.setRole(Role.ROLE_STUDENT);
         sampleUser.setStudentId("SV2606000");
         sampleUser.setFaculty("Hệ thống thông tin");
+        sampleUser.setEducationProgram("Đại học chính quy");
         UpdateProfileRequest req = new ObjectMapper().readValue("""
                 {
                   "fullName": "Nguyễn Văn A",
@@ -144,6 +145,6 @@ class UserServiceTest {
         assertEquals("Hệ thống thông tin", res.getFaculty());
         assertNull(res.getLecturerId());
         assertNull(res.getCohort());
-        assertEquals("Đại học Chương trình tiên tiến", res.getEducationProgram());
+        assertEquals("Đại học chính quy", res.getEducationProgram());
     }
 }

@@ -8,13 +8,12 @@ import lombok.*;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-@JsonIgnoreProperties({"studentId", "lecturerId", "cohort"})
+@JsonIgnoreProperties({"studentId", "lecturerId", "cohort", "educationProgram"})
 public class UpdateProfileRequest {
     private String fullName;
     private String phone;
     private String avatarUrl;
     private String faculty;
-    private String educationProgram;
     private String academicDegree;
     private String academicRank;
     private String position;
