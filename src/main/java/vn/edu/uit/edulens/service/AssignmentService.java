@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import vn.edu.uit.edulens.dto.request.CreateAssignmentRequest;
 import vn.edu.uit.edulens.dto.request.GradeSubmissionRequest;
 import vn.edu.uit.edulens.dto.request.SubmitAssignmentRequest;
@@ -274,6 +275,7 @@ public class AssignmentService {
                     item.setDraftScore(draft.score());
                     item.setDraftFeedback(draft.feedback());
                 }
+                item.setDraftVersion(draftVersion(draft));
                 item.setDraftBatchVersion(draftBatchVersion(assignmentId, item.getStudentId(), currentDraftsVersion, draft));
             }
         }
@@ -317,6 +319,7 @@ public class AssignmentService {
             throw new AppException(ErrorCode.INVALID_INPUT, "Thao tác chấm điểm không hợp lệ");
         }
         boolean publishAll = "PUBLISH_ALL".equals(action);
+        boolean publishOne = "PUBLISH_ONE".equals(action);
         var existing = submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId);
         if ((!publishAll && existing.isEmpty()) || "SAVE_DRAFT".equals(action)) {
             classAccess.requireCurrentStudent(course.getId(), studentId);
@@ -330,8 +333,9 @@ public class AssignmentService {
             return getAssignmentSubmissions(assignmentId, lecturerId);
         }
 
-        if (request.getSubmissionVersion() == null || request.getSubmissionVersion().isBlank()
-                || (publishAll && (request.getDraftBatchVersion() == null || request.getDraftBatchVersion().isBlank()))) {
+        if (!StringUtils.hasText(request.getSubmissionVersion())
+                || (publishOne && !StringUtils.hasText(request.getDraftVersion()))
+                || (publishAll && !StringUtils.hasText(request.getDraftBatchVersion()))) {
             throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng tải lại danh sách để xác nhận phiên bản chấm điểm.");
         }
         if (!request.getSubmissionVersion().equals(submissionVersion(assignmentId, studentId, existing.orElse(null)))) {
@@ -354,9 +358,9 @@ public class AssignmentService {
         var applicableDrafts = drafts.stream()
                 .filter(draft -> draft.studentId().equals(studentId) || (publishAll && draft.currentStudent()))
                 .toList();
+        var selectedDraft = applicableDrafts.stream().filter(draft -> draft.studentId().equals(studentId))
+                .findFirst().orElse(null);
         if (publishAll) {
-            var selectedDraft = applicableDrafts.stream().filter(draft -> draft.studentId().equals(studentId))
-                    .findFirst().orElse(null);
             if (existing.isEmpty() && selectedDraft == null) {
                 classAccess.requireCurrentStudent(classId, studentId);
             }
@@ -365,9 +369,11 @@ public class AssignmentService {
                     || (existing.isEmpty() && selectedDraft != null && !selectedDraft.currentStudent())) {
                 throw new AppException(ErrorCode.GRADING_VERSION_CONFLICT);
             }
+        } else if (!request.getDraftVersion().equals(draftVersion(selectedDraft))) {
+            throw new AppException(ErrorCode.GRADING_VERSION_CONFLICT);
         }
 
-        // Validate the entire batch under the same class lock as resubmission before writing grades.
+        // Check the drafts under the same class lock as resubmission before writing grades.
         for (DraftGrade draft : applicableDrafts) {
             requireCurrentDraft(assignmentId, draft);
         }
@@ -412,6 +418,10 @@ public class AssignmentService {
         String revision = submission == null ? "not-submitted"
                 : submission.getId() + "\n" + submission.getSubmittedAt() + "\n" + submission.getFileUrl();
         return hashVersion(assignmentId + "\n" + studentId + "\n" + revision);
+    }
+
+    private static String draftVersion(DraftGrade draft) {
+        return draft == null ? "none" : Objects.toString(draft.revision(), "unreviewed");
     }
 
     private static String currentDraftsVersion(List<DraftGrade> drafts) {

@@ -410,6 +410,9 @@ class NotificationDeliveryPostgresIT {
                 .andExpect(status().isBadRequest());
         performGrade(assignment, student, Map.of("action", "PUBLISH_ONE", "score", 8))
                 .andExpect(status().isBadRequest());
+        var missingDraftVersion = gradingRequest(assignment, student, "PUBLISH_ONE", 8);
+        missingDraftVersion.remove("draftVersion");
+        performGrade(assignment, student, missingDraftVersion).andExpect(status().isBadRequest());
         var missingBatchVersion = gradingRequest(assignment, student, "PUBLISH_ALL", 8);
         missingBatchVersion.remove("draftBatchVersion");
         performGrade(assignment, student, missingBatchVersion).andExpect(status().isBadRequest());
@@ -462,6 +465,40 @@ class NotificationDeliveryPostgresIT {
         assertThat(row.path("draftScore").asDouble()).isEqualTo(9.0);
         assertThat(jdbc.queryForObject("select count(*) from notification_intent where recipient = ?",
                 Integer.class, student.getEmail())).isEqualTo(1);
+    }
+
+    @Test
+    void publishingOneRejectsADraftSavedAfterTheRowWasReviewed() throws Exception {
+        var assignment = assignment();
+        grade(assignment, 6.0, "Official");
+        var approved = gradingRequest(assignment, student, "PUBLISH_ONE", 8);
+
+        performGrade(assignment, student, gradingRequest(assignment, student, "SAVE_DRAFT", 9))
+                .andExpect(status().isOk());
+        performGrade(assignment, student, approved).andExpect(status().isConflict());
+
+        var row = gradingRow(assignment, student);
+        assertThat(row.path("score").asDouble()).isEqualTo(6.0);
+        assertThat(row.path("draftScore").asDouble()).isEqualTo(9.0);
+        assertThat(jdbc.queryForObject("select count(*) from notification_intent where recipient = ?",
+                Integer.class, student.getEmail())).isEqualTo(1);
+    }
+
+    @Test
+    void publishingOneRejectsAnIdenticalDraftResaveAfterReview() throws Exception {
+        var assignment = assignment();
+        var draft = gradingRequest(assignment, student, "SAVE_DRAFT", 7);
+        performGrade(assignment, student, draft).andExpect(status().isOk());
+        var approved = gradingRequest(assignment, student, "PUBLISH_ONE", 7);
+
+        performGrade(assignment, student, draft).andExpect(status().isOk());
+        performGrade(assignment, student, approved).andExpect(status().isConflict());
+
+        var row = gradingRow(assignment, student);
+        assertThat(row.path("score").isNull()).isTrue();
+        assertThat(row.path("draftScore").asDouble()).isEqualTo(7.0);
+        performGrade(assignment, student, gradingRequest(assignment, student, "PUBLISH_ONE", 7))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -879,6 +916,8 @@ class NotificationDeliveryPostgresIT {
                 "action", action, "score", score, "submissionVersion", row.path("submissionVersion").asText()));
         if (action.equals("PUBLISH_ALL")) {
             request.put("draftBatchVersion", row.path("draftBatchVersion").asText());
+        } else if (action.equals("PUBLISH_ONE")) {
+            request.put("draftVersion", row.path("draftVersion").asText());
         }
         return request;
     }

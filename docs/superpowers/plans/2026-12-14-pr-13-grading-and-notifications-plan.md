@@ -25,6 +25,12 @@ Xác minh | Chạy Maven, PostgreSQL 16 IT và diễn tập Flyway, rồi cập 
 - [x] Dưới khóa lớp, so phiên bản bài nộp và phiên bản nhóm hiệu lực trước khi ghi. Với công bố hàng loạt cần ít nhất một nháp và mỗi nháp được tiêu thụ chỉ một lần. Mã lỗi sử dụng cơ chế `ErrorCode` và cấu trúc phản hồi hiện có. Nhánh legacy tiếp tục ghi điểm trực tiếp mà không xoá nháp.
 - [x] Chạy Flyway rồi chạy lại các ca mới cùng các luồng chấm điểm hiện có.
 
+### Bổ sung từ lượt review commit `22223b1`
+
+- [x] Tái hiện `PUBLISH_ONE` trên dòng cũ khi nháp mới xuất hiện hoặc nháp cũ được lưu lại với cùng nội dung.
+- [x] Trả `draftVersion` trên từng dòng và yêu cầu đúng giá trị đó với `PUBLISH_ONE`. Kiểm tra dưới khóa lớp trước khi ghi điểm hoặc xóa nháp.
+- [x] Chạy lại kiểm thử Maven và PostgreSQL, xác nhận client legacy và công bố hàng loạt vẫn hoạt động.
+
 ## Task 2 · Truy vấn người nhận và lần ghi danh
 
 Đổi `src/main/java/vn/edu/uit/edulens/repository/NotificationEventStore.java`, `src/main/java/vn/edu/uit/edulens/service/NotificationService.java` và `ClassRosterService.java`. Thêm ca trong `NotificationDeliveryPostgresIT.java`.
@@ -51,4 +57,4 @@ Xác minh | Chạy Maven, PostgreSQL 16 IT và diễn tập Flyway, rồi cập 
 - [x] Chạy `./docker/deploy/check-backend.test.sh` và `git diff --check`. Đối chiếu các tiêu chí trong thiết kế và nhờ review độc lập phần đồng thời.
 - [x] Kiểm tra diff cuối, bảng migration và nhánh nguồn của PR trước khi cập nhật.
 
-Kết quả cục bộ: 197 ca Maven, 133 ca tích hợp trên PostgreSQL 16.16 mới và 39 ca diễn tập deploy/Flyway đều đạt. SHA và kết quả CI của lần cập nhật được ghi trên [PR #13](https://github.com/NhutQuoc2910/Uni-class-backend/pull/13).
+Kết quả cục bộ: 197 ca Maven, 135 ca tích hợp trên PostgreSQL 16.16 và 39 ca diễn tập deploy/Flyway đều đạt. SHA và kết quả CI của lần cập nhật được ghi trên [PR #13](https://github.com/NhutQuoc2910/Uni-class-backend/pull/13).
