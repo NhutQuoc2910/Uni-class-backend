@@ -11,7 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class DeadlineReminderService {
     private final JdbcTemplate jdbc;
     private final NotificationService notifications;
-    @Scheduled(fixedDelay = 300000, initialDelay = 60000)
+    @Scheduled(fixedDelay = 300000, initialDelay = 60000, scheduler = "deadlineReminderTaskScheduler")
     @Transactional
     public void remind() {
         jdbc.query("""

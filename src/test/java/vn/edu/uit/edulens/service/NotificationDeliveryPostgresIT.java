@@ -7,29 +7,48 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
+import vn.edu.uit.edulens.dto.request.AttendanceLocationRequest;
+import vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest;
+import vn.edu.uit.edulens.entity.Assignment;
 import vn.edu.uit.edulens.entity.ClassMember;
+import vn.edu.uit.edulens.entity.ClassSchedule;
 import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.Role;
+import vn.edu.uit.edulens.repository.AssignmentRepository;
+import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
+import vn.edu.uit.edulens.repository.ClassScheduleRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.NotificationEventStore;
 import vn.edu.uit.edulens.repository.UserRepository;
 import vn.edu.uit.edulens.security.CustomUserDetails;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -48,6 +67,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.jpa.hibernate.ddl-auto=validate"
 })
 @AutoConfigureMockMvc
+@Import(AdminClassArchivePostgresIT.TestTime.class)
 @DirtiesContext
 class NotificationDeliveryPostgresIT {
     @DynamicPropertySource
@@ -62,11 +82,18 @@ class NotificationDeliveryPostgresIT {
     @Autowired private CourseClassRepository classes;
     @Autowired private ClassMemberRepository members;
     @Autowired private AcademicCodeIssuer academicCodes;
+    @Autowired private AttendanceService attendance;
+    @Autowired private AssignmentRepository assignments;
+    @Autowired private DeadlineReminderService reminders;
+    @Autowired private AttendanceSessionRepository sessions;
+    @Autowired private ClassScheduleRepository schedules;
+    @Autowired private Clock clock;
     @Autowired private NotificationService notifications;
     @Autowired private NotificationIntentWorker intents;
     @SpyBean private NotificationEventStore events;
     @MockBean(name = "brokerMessagingTemplate") private SimpMessagingTemplate messages;
 
+    private User lecturer;
     private User student;
     private CourseClass course;
     private ClassMember membership;
@@ -74,7 +101,7 @@ class NotificationDeliveryPostgresIT {
     @BeforeEach
     void setUp() {
         transaction.executeWithoutResult(status -> {
-            var lecturer = account(Role.ROLE_LECTURER, "faculty-information-systems");
+            lecturer = account(Role.ROLE_LECTURER, "faculty-information-systems");
             student = account(Role.ROLE_STUDENT, "major-information-systems");
             String code = "N-" + UUID.randomUUID().toString().substring(0, 8);
             course = createCourse(lecturer, code);
@@ -201,6 +228,88 @@ class NotificationDeliveryPostgresIT {
                 intentId)).isZero();
         verify(messages).convertAndSendToUser(student.getEmail(), "/queue/notifications", Map.of("type", "NOTIFICATIONS_UPDATED"));
         verifyNoMoreInteractions(messages);
+    }
+
+    @Test
+    void opensAttendanceAndSignalsStudentsWhenNotificationQueueCannotWrite() {
+        doThrow(new DataAccessResourceFailureException("notification queue unavailable"))
+                .when(events).enqueue(anyList(), eq(course.getId()), anyString(), anyString(), anyString(),
+                        nullable(String.class), any(Instant.class), anyBoolean());
+
+        var session = attendance.openSession(course.getId(), currentOccurrence(), lecturer.getId());
+
+        assertThat(sessions.findById(session.getSessionId())).isPresent();
+        assertThat(session.getStatus()).isEqualTo("OPEN");
+        verify(messages).convertAndSendToUser(student.getEmail(), "/queue/notifications", Map.of("type", "NOTIFICATIONS_UPDATED"));
+        assertThat(jdbc.queryForObject("select count(*) from notification_intent where class_id = ?", Integer.class,
+                course.getId())).isZero();
+    }
+
+    @Test
+    void currentAttendanceFeedRemainsAvailableToMembersWhenSavedEventReadFails() throws Exception {
+        var session = attendance.openSession(course.getId(), currentOccurrence(), lecturer.getId());
+        doThrow(new DataAccessResourceFailureException("saved events unavailable"))
+                .when(events).listFor(student.getEmail());
+
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value("att-" + session.getSessionId()));
+        mvc.perform(get("/api/v1/notifications")).andExpect(status().isUnauthorized());
+
+        members.delete(membership);
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    void ordersNotificationsByTimestampDespiteDifferentFractionalPrecision() throws Exception {
+        UUID earlier = UUID.randomUUID();
+        UUID later = UUID.randomUUID();
+        events.insert(earlier, student.getEmail(), course.getId(), "Earlier", "", "GRADE", null,
+                Instant.parse("2026-12-01T10:00:00.100Z"), false);
+        events.insert(later, student.getEmail(), course.getId(), "Later", "", "GRADE", null,
+                Instant.parse("2026-12-01T10:00:00.100001Z"), false);
+
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value("evt-" + later))
+                .andExpect(jsonPath("$.data[1].id").value("evt-" + earlier));
+    }
+
+    @Test
+    void discardedDeadlineIntentCanBeClaimedAgainAfterClassRestore() {
+        var assignment = assignments.save(Assignment.builder().courseClass(course).title("Due soon")
+                .deadline(Instant.now().plusSeconds(3600)).build());
+        reminders.remind();
+
+        jdbc.update("update classes set status = 'ARCHIVED' where id = ?", course.getId());
+        intents.dispatch();
+        assertThat(jdbc.queryForObject("select count(*) from notification_deadline_claims where assignment_id = ?",
+                Integer.class, assignment.getId())).isZero();
+
+        jdbc.update("update classes set status = 'ACTIVE' where id = ?", course.getId());
+        reminders.remind();
+        intents.dispatch();
+        assertThat(jdbc.queryForObject("select count(*) from notification_event where legacy_id = ? and recipient = ?",
+                Integer.class, "urgent-" + assignment.getId(), student.getEmail())).isEqualTo(1);
+    }
+
+    @Test
+    void deadlineReminderUsesADifferentSchedulerThanAttendanceExpiry() throws NoSuchMethodException {
+        String deadlineScheduler = DeadlineReminderService.class.getMethod("remind").getAnnotation(Scheduled.class).scheduler();
+        String attendanceScheduler = AttendanceExpiryJob.class.getMethod("closeDueSessions").getAnnotation(Scheduled.class).scheduler();
+        assertThat(deadlineScheduler).isNotBlank().isNotEqualTo(attendanceScheduler);
+    }
+
+    private OpenAttendanceSessionRequest currentOccurrence() {
+        LocalDate date = LocalDate.now(clock);
+        var schedule = schedules.save(ClassSchedule.builder()
+                .courseClass(course).dayOfWeek(date.getDayOfWeek().getValue())
+                .startDate(date).endDate(date).startTime(LocalTime.of(9, 0))
+                .endTime(LocalTime.of(11, 0)).build());
+        return new OpenAttendanceSessionRequest(
+                "schedule/" + schedule.getId() + "/" + date,
+                new AttendanceLocationRequest(10.87, 106.80, 5.0, false, 0L));
     }
 
     private CourseClass createCourse(User lecturer, String code) {

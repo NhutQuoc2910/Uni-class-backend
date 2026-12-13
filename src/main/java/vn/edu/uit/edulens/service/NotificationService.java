@@ -16,6 +16,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class NotificationService {
     public static final String USER_DESTINATION = "/queue/notifications";
+    static final String DEADLINE_PREFIX = "urgent-";
+    static final Map<String, String> REFRESH_SIGNAL = Map.of("type", "NOTIFICATIONS_UPDATED");
 
     private final ClassMemberRepository classMembers;
     private final NotificationEventStore events;
@@ -47,7 +49,7 @@ public class NotificationService {
         };
         String legacyId = switch (type) {
             case "NEW_ASSIGNMENT" -> reference("assign-", payload.get("assignmentId"));
-            case "DEADLINE_REMINDER" -> reference("urgent-", payload.get("assignmentId"));
+            case "DEADLINE_REMINDER" -> reference(DEADLINE_PREFIX, payload.get("assignmentId"));
             case "ANNOUNCEMENT", "URGENT_ANNOUNCEMENT" -> reference("mat-", payload.get("materialId"));
             case "ATTENDANCE_SESSION_OPEN" -> reference("att-", payload.get("sessionId"));
             case "GRADE" -> reference("grade-", payload.get("submissionId"));

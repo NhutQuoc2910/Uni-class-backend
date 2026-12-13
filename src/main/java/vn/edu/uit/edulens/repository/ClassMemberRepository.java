@@ -32,6 +32,8 @@ public interface ClassMemberRepository extends JpaRepository<ClassMember, UUID> 
             SELECT DISTINCT cm.student.email
             FROM ClassMember cm
             WHERE cm.courseClass.id = :classId
+              AND cm.courseClass.status = vn.edu.uit.edulens.entity.enums.ClassStatus.ACTIVE
+              AND cm.student.role = vn.edu.uit.edulens.entity.enums.Role.ROLE_STUDENT
               AND cm.student.status = vn.edu.uit.edulens.entity.enums.UserStatus.ACTIVE
             """)
     List<String> findStudentEmailsByCourseClassId(@Param("classId") UUID classId);

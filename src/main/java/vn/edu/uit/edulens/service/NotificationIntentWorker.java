@@ -9,7 +9,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import vn.edu.uit.edulens.repository.NotificationEventStore;
 import vn.edu.uit.edulens.repository.NotificationEventStore.PendingIntent;
 
-import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -43,6 +42,9 @@ public class NotificationIntentWorker {
         if (permitted) {
             events.insert(intent.id(), intent.recipient(), intent.classId(), intent.title(), intent.body(),
                     intent.category(), intent.legacyId(), intent.createdAt(), intent.queueEmail());
+        } else if (intent.legacyId() != null && intent.legacyId().startsWith(NotificationService.DEADLINE_PREFIX)) {
+            UUID assignmentId = UUID.fromString(intent.legacyId().substring(NotificationService.DEADLINE_PREFIX.length()));
+            events.releaseDeadlineClaim(assignmentId, intent.recipient());
         }
         events.finishIntent(intent.id());
         return permitted ? intent : null;
@@ -53,7 +55,7 @@ public class NotificationIntentWorker {
             if (events.canReceive(delivery.classId(), delivery.recipient())) {
                 // Clients fetch details over REST, which checks current access on every read.
                 messages.convertAndSendToUser(delivery.recipient(), NotificationService.USER_DESTINATION,
-                        Map.of("type", "NOTIFICATIONS_UPDATED"));
+                        NotificationService.REFRESH_SIGNAL);
             }
         } catch (RuntimeException error) {
             log.warn("Failed to signal notification refresh for event {}: {}", delivery.id(), error.getClass().getSimpleName());

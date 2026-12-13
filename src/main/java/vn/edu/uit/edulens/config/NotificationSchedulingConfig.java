@@ -16,8 +16,17 @@ public class NotificationSchedulingConfig {
 
     @Bean
     public ThreadPoolTaskScheduler notificationIntentTaskScheduler() {
+        return workerScheduler("uniclass-notification-intent-");
+    }
+
+    @Bean
+    public ThreadPoolTaskScheduler deadlineReminderTaskScheduler() {
+        return workerScheduler("uniclass-deadline-reminder-");
+    }
+
+    private ThreadPoolTaskScheduler workerScheduler(String threadNamePrefix) {
         var scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setThreadNamePrefix("uniclass-notification-intent-");
+        scheduler.setThreadNamePrefix(threadNamePrefix);
         scheduler.setRemoveOnCancelPolicy(true);
         return scheduler;
     }

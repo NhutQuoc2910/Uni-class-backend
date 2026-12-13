@@ -71,6 +71,13 @@ public class NotificationEventStore {
         jdbc.update("delete from notification_intent where id = ?", id);
     }
 
+    public void releaseDeadlineClaim(UUID assignmentId, String recipient) {
+        jdbc.update("""
+                delete from notification_deadline_claims claim using users u
+                where claim.assignment_id = ? and claim.student_id = u.id and u.email = ?
+                """, assignmentId, recipient);
+    }
+
     public void deferIntent(UUID id) {
         jdbc.update("update notification_intent set next_attempt = now() + interval '30 seconds' where id = ?", id);
     }

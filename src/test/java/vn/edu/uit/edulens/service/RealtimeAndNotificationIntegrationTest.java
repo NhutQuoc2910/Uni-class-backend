@@ -5,7 +5,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -22,6 +21,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.StompWebSocketEndpointRegistration;
 import vn.edu.uit.edulens.config.WebSocketConfig;
@@ -301,9 +302,6 @@ public class RealtimeAndNotificationIntegrationTest {
 
         @Mock
         private SimpMessagingTemplate messagingTemplate;
-        @Mock
-        private NotificationService notificationService;
-
         @InjectMocks
         private AttendanceService attendanceService;
 
@@ -354,7 +352,6 @@ public class RealtimeAndNotificationIntegrationTest {
                     .build();
 
             org.springframework.test.util.ReflectionTestUtils.setField(attendanceService, "messagingTemplate", messagingTemplate);
-            org.springframework.test.util.ReflectionTestUtils.setField(attendanceService, "notificationService", notificationService);
         }
 
         @Test
@@ -407,8 +404,8 @@ public class RealtimeAndNotificationIntegrationTest {
         }
 
         @Test
-        @DisplayName("openSession announces the GPS session to enrolled students")
-        void testOpenSessionNotifiesStudents() {
+        @DisplayName("openSession signals eligible students after commit")
+        void testOpenSessionSignalsRefreshAfterCommit() {
             var date = java.time.LocalDate.now(ScheduleService.SCHOOL_ZONE);
             OpenAttendanceSessionRequest request = new OpenAttendanceSessionRequest("test-occurrence",
                     new AttendanceLocationRequest(10.87, 106.8031, 8.0, false, 0L));
@@ -422,21 +419,19 @@ public class RealtimeAndNotificationIntegrationTest {
                 return saved;
             });
 
-            attendanceService.openSession(classId, request, lecturerId);
+            when(classMemberRepository.findStudentEmailsByCourseClassId(classId))
+                    .thenReturn(List.of("student@uit.edu.vn"));
 
-            ArgumentCaptor<Map<String, String>> dataCaptor = ArgumentCaptor.forClass(Map.class);
-            verify(notificationService).notifyClassStudents(
-                    eq(classId),
-                    contains("Điểm danh"),
-                    contains("Phiên đã mở"),
-                    dataCaptor.capture()
-            );
-
-            Map<String, String> data = dataCaptor.getValue();
-            assertEquals("ATTENDANCE_SESSION_OPEN", data.get("type"));
-            assertEquals(classId.toString(), data.get("classId"));
-            assertEquals(sessionId.toString(), data.get("sessionId"));
-            assertEquals("test-occurrence", data.get("occurrenceKey"));
+            TransactionSynchronizationManager.initSynchronization();
+            try {
+                attendanceService.openSession(classId, request, lecturerId);
+                verifyNoInteractions(messagingTemplate);
+                TransactionSynchronizationUtils.triggerAfterCommit();
+                verify(messagingTemplate).convertAndSendToUser("student@uit.edu.vn", "/queue/notifications",
+                        Map.of("type", "NOTIFICATIONS_UPDATED"));
+            } finally {
+                TransactionSynchronizationManager.clearSynchronization();
+            }
         }
     }
 

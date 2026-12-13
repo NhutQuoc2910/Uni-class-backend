@@ -3,6 +3,8 @@ package vn.edu.uit.edulens.controller;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,9 +16,11 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.edu.uit.edulens.dto.response.ApiResponse;
 import vn.edu.uit.edulens.dto.response.NotificationItemResponse;
 import vn.edu.uit.edulens.repository.NotificationEventStore;
+import vn.edu.uit.edulens.repository.NotificationEventStore.StoredNotification;
 import vn.edu.uit.edulens.security.CustomUserDetails;
 import vn.edu.uit.edulens.service.ClassService;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -31,6 +35,7 @@ import static java.util.stream.Collectors.toMap;
 @RestController
 @RequestMapping("/api/v1/notifications")
 @RequiredArgsConstructor
+@Slf4j
 public class NotificationController {
     private final ClassService classService;
     private final NotificationEventStore events;
@@ -47,7 +52,7 @@ public class NotificationController {
                 NotificationItemResponse::getId, Function.identity(), (first, duplicate) -> first));
         var matched = new HashSet<String>();
         var result = new ArrayList<NotificationItemResponse>();
-        for (var stored : events.listFor(userDetails.getUser().getEmail())) {
+        for (var stored : listSaved(userDetails.getUser().getEmail())) {
             String legacyId = stored.legacyId();
             var saved = stored.item();
             boolean transientEvent = legacyId != null && (legacyId.startsWith("att-") || legacyId.startsWith("urgent-"));
@@ -62,9 +67,24 @@ public class NotificationController {
             }
         }
         current.stream().filter(item -> !matched.contains(item.getId())).forEach(result::add);
-        result.sort(Comparator.comparing(NotificationItemResponse::getCreatedAt,
+        result.sort(Comparator.comparing(NotificationController::createdAt,
                 Comparator.nullsFirst(Comparator.naturalOrder())).reversed());
         return ApiResponse.success(result);
+    }
+
+    private static Instant createdAt(NotificationItemResponse item) {
+        String timestamp = item.getCreatedAt();
+        return timestamp == null || timestamp.isBlank() ? null : Instant.parse(timestamp);
+    }
+
+    private List<StoredNotification> listSaved(String recipient) {
+        try {
+            return events.listFor(recipient);
+        } catch (DataAccessException error) {
+            log.warn("Could not read saved notifications; returning current class activity: {}",
+                    error.getClass().getSimpleName());
+            return List.of();
+        }
     }
 
     @PatchMapping("/{id}/read")
