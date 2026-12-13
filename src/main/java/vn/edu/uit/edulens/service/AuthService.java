@@ -29,6 +29,7 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import vn.edu.uit.edulens.dto.response.AcademicUnitResponse;
 import java.time.Duration;
@@ -459,47 +460,46 @@ public class AuthService {
         }
         var unit = academicCodeIssuer.requireUnit(role, request.getAcademicUnitKey());
 
-        // Lấy hoặc tạo dữ liệu đăng ký tạm
-        PendingRegistration pending = pendingRegistrationRepository
-                .findByEmail(email)
-                .orElse(null);
+        String fullName = request.getFullName().trim();
+        Instant now = clock.instant();
+        PendingRegistration pending = pendingRegistrationRepository.findByEmail(email).orElse(null);
 
         if (pending == null) {
-            pending = PendingRegistration.builder()
-                    .email(email)
-                    .build();
+            pending = PendingRegistration.builder().email(email).build();
+        } else if (pending.getLastSentAt() != null
+                && now.isBefore(pending.getLastSentAt().plusSeconds(60))
+                && pending.getOtpHash() != null
+                && pending.getOtpExpiresAt() != null
+                && now.isBefore(pending.getOtpExpiresAt())) {
+            if (Objects.equals(phone, pending.getPhone())
+                    && fullName.equals(pending.getFullName())
+                    && role == pending.getRole()
+                    && unit.key().equals(pending.getAcademicUnitKey())
+                    && passwordEncoder.matches(request.getPassword(), pending.getPasswordHash())) {
+                return "Mã OTP đã được gửi trước đó vào email của bạn. Vui lòng kiểm tra hộp thư.";
+            }
+
+            throw new AppException(ErrorCode.OTP_RESEND_TOO_SOON,
+                    "Thông tin đăng ký đã thay đổi. Hãy đợi đủ 60 giây kể từ lần gửi trước rồi yêu cầu mã OTP mới.");
         }
 
         pending.setPhone(phone);
-        pending.setFullName(request.getFullName().trim());
-        pending.setPasswordHash(
-                passwordEncoder.encode(request.getPassword())
-        );
+        pending.setFullName(fullName);
+        pending.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         pending.setRole(role);
         pending.setAcademicUnitKey(unit.key());
 
-        // Nếu đã gửi OTP trong vòng 60s và mã vẫn còn hiệu lực, cập nhật thông tin và tái sử dụng OTP để tránh spam email
-        if (pending.getLastSentAt() != null
-                && clock.instant().isBefore(pending.getLastSentAt().plusSeconds(60))
-                && pending.getOtpHash() != null
-                && pending.getOtpExpiresAt() != null
-                && clock.instant().isBefore(pending.getOtpExpiresAt())) {
-            pendingRegistrationRepository.save(pending);
-            return "Mã OTP đã được gửi trước đó vào email của bạn. Vui lòng kiểm tra hộp thư.";
-        }
+        String otpCode;
+        String otpHash;
+        do {
+            otpCode = String.format(Locale.ROOT, "%06d", secureRandom.nextInt(1_000_000));
+            otpHash = hashOtp(email, OtpPurpose.REGISTER, otpCode);
+        } while (otpHash.equals(pending.getOtpHash()));
 
-        // Tạo OTP 6 chữ số mới
-        String otpCode = String.format(
-                Locale.ROOT, "%06d",
-                secureRandom.nextInt(1_000_000)
-        );
-
-        pending.setOtpHash(
-                hashOtp(email, OtpPurpose.REGISTER, otpCode)
-        );
-        pending.setOtpExpiresAt(clock.instant().plus(Duration.ofMinutes(5)));
+        pending.setOtpHash(otpHash);
+        pending.setOtpExpiresAt(now.plus(Duration.ofMinutes(5)));
         pending.setFailedAttempts(0);
-        pending.setLastSentAt(clock.instant());
+        pending.setLastSentAt(now);
 
         pendingRegistrationRepository.save(pending);
 

@@ -119,13 +119,48 @@ class AcademicCodePostgresIT {
     }
 
     @Test
-    void replacingSelectionUsesNewRoleAndYearWhenVerificationSucceeds() {
+    void unchangedResendWithinCooldownKeepsOtp() {
         send(FIRST, STUDENT, MAJOR);
-        send(FIRST, LECTURER, FACULTY);
-        verify(email, times(1)).sendOtpEmail(anyString(), anyString(), any());
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM academic_code_counters WHERE issue_year=?", Integer.class, issueYear)).isZero();
-        when(clock.instant()).thenReturn(beforeMidnight.plusSeconds(120));
+        send(FIRST, STUDENT, MAJOR);
+        verify(email, times(1)).sendOtpEmail(eq(FIRST), anyString(), eq(OtpPurpose.REGISTER));
         assertThat(verifyResult(FIRST)).isEqualTo("ok");
+        assertThat(users.findByEmail(FIRST).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06000"));
+    }
+
+    @Test
+    void changedRegistrationWithinCooldownKeepsOriginalPayload() {
+        send(FIRST, STUDENT, MAJOR);
+
+        assertThatThrownBy(() -> send(FIRST, STUDENT, "major-applied-mathematics"))
+                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.OTP_RESEND_TOO_SOON);
+        assertThatThrownBy(() -> send(FIRST, LECTURER, FACULTY))
+                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.OTP_RESEND_TOO_SOON);
+        verify(email, times(1)).sendOtpEmail(eq(FIRST), anyString(), eq(OtpPurpose.REGISTER));
+        assertThat(verifyResult(FIRST)).isEqualTo("ok");
+
+        var user = users.findByEmail(FIRST).orElseThrow();
+        assertThat(user.getRole()).isEqualTo(Role.ROLE_STUDENT);
+        assertThat(user.getAcademicUnitKey()).isEqualTo(MAJOR);
+        assertThat(user.getStudentId()).isEqualTo(code("SV", issueYear, "06000"));
+    }
+
+    @Test
+    void changedRegistrationAfterCooldownRequiresNewOtpAndUsesYearWhenVerified() {
+        when(clock.instant()).thenReturn(beforeMidnight.minusSeconds(60));
+        send(FIRST, STUDENT, MAJOR);
+        String originalOtp = inbox.get(FIRST);
+
+        when(clock.instant()).thenReturn(beforeMidnight);
+        send(FIRST, LECTURER, FACULTY);
+        verify(email, times(2)).sendOtpEmail(eq(FIRST), anyString(), eq(OtpPurpose.REGISTER));
+        assertThat(inbox.get(FIRST)).isNotEqualTo(originalOtp);
+
+        when(clock.instant()).thenReturn(beforeMidnight.plusSeconds(120));
+        assertThatThrownBy(() -> verifyOtp(FIRST, originalOtp))
+                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.INVALID_OTP);
+        assertThat(users.findByEmail(FIRST)).isEmpty();
+        assertThat(verifyResult(FIRST)).isEqualTo("ok");
+
         var user = users.findByEmail(FIRST).orElseThrow();
         assertThat(user.getLecturerId()).isEqualTo(code("GV", issueYear + 1, "03000"));
         assertThat(user.getStudentId()).isNull();
@@ -150,9 +185,11 @@ class AcademicCodePostgresIT {
         send(FIRST, STUDENT, MAJOR);
         assertThat(verifyResult(FIRST)).isEqualTo("ok");
         assertThat(users.findByEmail(FIRST).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06999"));
+        when(clock.instant()).thenReturn(beforeMidnight.minusSeconds(60));
         send(SECOND, STUDENT, MAJOR);
         assertThat(verifyResult(SECOND)).isEqualTo("ACADEMIC_CODE_EXHAUSTED");
         assertThat(users.findByEmail(SECOND)).isEmpty();
+        when(clock.instant()).thenReturn(beforeMidnight);
         send(SECOND, LECTURER, FACULTY);
         assertThat(verifyResult(SECOND)).isEqualTo("ok");
         assertThat(users.findByEmail(SECOND).orElseThrow().getLecturerId()).isEqualTo(code("GV", issueYear, "03000"));
@@ -175,9 +212,11 @@ class AcademicCodePostgresIT {
         assertThatThrownBy(() -> send(FIRST, STUDENT, FACULTY))
                 .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
         verifyNoInteractions(email);
+        when(clock.instant()).thenReturn(beforeMidnight.minusSeconds(60));
         send(FIRST, STUDENT, MAJOR);
         jdbc.update("UPDATE pending_registrations SET academic_unit_key=NULL WHERE email=?", FIRST);
         assertThat(verifyResult(FIRST)).isEqualTo("INVALID_INPUT");
+        when(clock.instant()).thenReturn(beforeMidnight);
         send(FIRST, STUDENT, MAJOR);
         assertThat(verifyResult(FIRST)).isEqualTo("ok");
         var user = users.findByEmail(FIRST).orElseThrow();
