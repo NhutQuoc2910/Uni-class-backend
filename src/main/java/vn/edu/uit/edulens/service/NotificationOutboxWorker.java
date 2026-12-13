@@ -1,24 +1,50 @@
 package vn.edu.uit.edulens.service;
+
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
-import java.util.UUID;
-@Service @RequiredArgsConstructor
-@lombok.extern.slf4j.Slf4j
+import vn.edu.uit.edulens.repository.NotificationEventStore;
+import vn.edu.uit.edulens.repository.NotificationEventStore.PendingEmail;
+
+@Service
+@Slf4j
+@RequiredArgsConstructor
+@ConditionalOnProperty(name = "app.notifications.email-enabled", havingValue = "true")
 public class NotificationOutboxWorker {
- private final JdbcTemplate jdbc; private final TransactionTemplate tx; private final EmailService email;
- @Scheduled(fixedDelay=2000,initialDelay=5000) public void dispatch(){
-  for(int i=0;i<20;i++){
-   Boolean found=tx.execute(status->{
-    var rows=jdbc.queryForList("select id,recipient,title,body,attempts from notification_event where email_status='PENDING' and next_attempt<=now() order by next_attempt limit 1 for update skip locked");
-    if(rows.isEmpty())return false;
-    var r=rows.get(0); UUID id=(UUID)r.get("id"); int attempts=((Number)r.get("attempts")).intValue()+1;
-    try{email.sendNotificationEmail((String)r.get("recipient"),(String)r.get("title"),(String)r.get("body"));}
-    catch(Exception ex){log.warn("Notification email attempt {} failed for event {}: {}", attempts, id, ex.getClass().getSimpleName());jdbc.update("update notification_event set attempts=?,email_status=?,next_attempt=now()+ (? * interval '1 second') where id=?",attempts,attempts>=10?"FAILED":"PENDING",Math.min(3600,30*(1<<Math.min(attempts-1,7))),id);return true;}
-    jdbc.update("update notification_event set email_status='SENT',attempts=? where id=?",attempts,id);return true;
-   }); if(!Boolean.TRUE.equals(found))break;
-  }
- }
+    private final NotificationEventStore events;
+    private final TransactionTemplate transaction;
+    private final EmailService email;
+
+    @Scheduled(fixedDelay = 2000, initialDelay = 5000, scheduler = "notificationMailTaskScheduler")
+    public void dispatch() {
+        for (int i = 0; i < 20; i++) {
+            boolean found = Boolean.TRUE.equals(transaction.execute(status -> events.lockNextPendingEmail()
+                    .map(this::dispatchPending)
+                    .orElse(false)));
+            if (!found) break;
+        }
+    }
+
+    private boolean dispatchPending(PendingEmail pending) {
+        if (!events.maySendEmail(pending.id())) {
+            events.updateEmail(pending.id(), "CANCELLED", pending.attempts(), 0);
+            return true;
+        }
+
+        int attempts = pending.attempts() + 1;
+        try {
+            email.sendNotificationEmail(pending.recipient());
+        } catch (RuntimeException error) {
+            log.warn("Notification email attempt {} failed for event {}: {}", attempts, pending.id(),
+                    error.getClass().getSimpleName());
+            int delay = Math.min(3600, 30 * (1 << Math.min(attempts - 1, 7)));
+            events.updateEmail(pending.id(), attempts >= 10 ? "FAILED" : "PENDING", attempts, delay);
+            return true;
+        }
+        events.updateEmail(pending.id(), "SENT", attempts, 0);
+        return true;
+    }
 }

@@ -19,11 +19,14 @@ public class DeadlineReminderService {
             from assignments a join class_members m on m.class_id=a.class_id
             join users u on u.id=m.student_id join classes c on c.id=a.class_id
             where a.deadline > now() and a.deadline <= now() + interval '72 hours'
-            and c.status='ACTIVE' and u.status='ACTIVE' and not exists (select 1 from submissions s where s.assignment_id=a.id and s.student_id=u.id)
+            and c.status='ACTIVE' and u.status='ACTIVE' and u.role='ROLE_STUDENT'
+            and not exists (select 1 from submissions s where s.assignment_id=a.id and s.student_id=u.id)
+            and not exists (select 1 from notification_deadline_claims existing
+                            where existing.assignment_id=a.id and existing.student_id=u.id)
             """, rs -> {
             UUID assignment=rs.getObject("id",UUID.class), student=rs.getObject("student_id",UUID.class);
             int claimed=jdbc.update("insert into notification_deadline_claims(assignment_id,student_id) values (?,?) on conflict do nothing",assignment,student);
-            if(claimed==1) notifications.notifyUser(rs.getString("email"),rs.getObject("class_id",UUID.class),
+            if(claimed==1) notifications.storeClaimedReminder(rs.getString("email"),rs.getObject("class_id",UUID.class),
                 "Sắp hết hạn: " + rs.getString("title"), "Hạn nộp: " + rs.getTimestamp("deadline").toInstant(),
                 Map.of("type","DEADLINE_REMINDER","assignmentId",assignment.toString()));
         });

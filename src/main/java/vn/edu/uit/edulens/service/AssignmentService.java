@@ -302,10 +302,14 @@ public class AssignmentService {
         submission.setFeedback(request.getFeedback() != null ? request.getFeedback().trim() : null);
 
         submissionRepository.save(submission);
-        if (notificationService != null && submission.getStudent() != null)
+        if (notificationService != null && submission.getStudent() != null) {
+            String feedback = submission.getFeedback();
+            String body = "Điểm: " + roundedScore
+                    + (feedback != null && !feedback.isBlank() ? " · Nhận xét: " + feedback : "");
             notificationService.notifyUser(submission.getStudent().getEmail(), assignment.getCourseClass().getId(),
-                "Có điểm mới: " + assignment.getTitle(), "Điểm: " + roundedScore,
+                "Có điểm mới: " + assignment.getTitle(), body,
                 Map.of("type", "GRADE", "assignmentId", assignmentId.toString(), "submissionId", submission.getId().toString()));
+        }
         return getAssignmentSubmissions(assignmentId, lecturerId);
     }
 

@@ -25,14 +25,14 @@ public class EmailService {
     @Value("${OTP_LOG_CODE:false}")
     private boolean logOtpCode;
 
-    public void sendNotificationEmail(String to, String title, String body) {
+    public void sendNotificationEmail(String to) {
         if (fromEmail == null || fromEmail.isBlank()) { throw new IllegalStateException("Notification SMTP not configured"); }
         try {
             MimeMessageHelper helper = new MimeMessageHelper(mailSender.createMimeMessage(), false, "UTF-8");
             helper.setFrom(fromEmail, "UniClass");
             helper.setTo(to);
-            helper.setSubject("[UniClass] " + title.replaceAll("[\\r\\n]", " "));
-            helper.setText(body + "\n\nUniClass – Mở ứng dụng để xem chi tiết.", false);
+            helper.setSubject("[UniClass] Bạn có thông báo mới");
+            helper.setText("Đăng nhập UniClass để xem thông báo mới.", false);
             mailSender.send(helper.getMimeMessage());
         } catch (Exception ex) { throw new IllegalStateException("Notification email failed", ex); }
     }

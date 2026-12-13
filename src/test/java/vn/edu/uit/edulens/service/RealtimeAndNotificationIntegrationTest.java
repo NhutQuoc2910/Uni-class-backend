@@ -495,9 +495,11 @@ public class RealtimeAndNotificationIntegrationTest {
 
             verify(notificationService).notifyClassStudents(
                     eq(classId),
-                    contains("Thông báo khẩn"),
-                    eq("Thay đổi phòng thi cuối kỳ"),
-                    argThat(data -> "URGENT_ANNOUNCEMENT".equals(data.get("type")) && classId.toString().equals(data.get("classId")))
+                    eq("Thông báo khẩn: Thay đổi phòng thi cuối kỳ"),
+                    eq("https://example.com/notice.pdf"),
+                    argThat(data -> "URGENT_ANNOUNCEMENT".equals(data.get("type"))
+                            && classId.toString().equals(data.get("classId"))
+                            && "https://example.com/notice.pdf".equals(data.get("content")))
             );
         }
 

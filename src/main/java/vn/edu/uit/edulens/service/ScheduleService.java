@@ -43,7 +43,9 @@ public class ScheduleService {
     private void notifySchedule(UUID classId, ScheduleException e, boolean revoked) {
         if (notificationService == null) return;
         String title = revoked ? "Thu hồi thay đổi lịch học" : e.getExceptionType() == ScheduleExceptionType.CANCELLED ? "Thông báo nghỉ học" : e.getExceptionType() == ScheduleExceptionType.MAKEUP ? "Thông báo học bù" : "Thông báo đổi lịch học";
-        String body = "Ngày: " + (e.getOccurrenceDate() != null ? e.getOccurrenceDate() : e.getOriginalDate())
+        LocalDate affectedDate = e.getExceptionType() == ScheduleExceptionType.MAKEUP
+                ? e.getOccurrenceDate() : e.getOriginalDate();
+        String body = "Ngày: " + affectedDate
                 + (e.getStartTime() == null ? "" : " – " + e.getStartTime())
                 + (e.getRoom() == null ? "" : " – Phòng " + e.getRoom());
         notificationService.notifyClassStudents(classId, title, body, java.util.Map.of("type", "SCHEDULE", "exceptionId", e.getId().toString()));
@@ -534,12 +536,13 @@ public class ScheduleService {
             throw new AppException(ErrorCode.SCHEDULE_EXCEPTION_ALREADY_PROCESSED);
         }
 
-        if (exception.getStatus() == ScheduleExceptionStatus.PUBLISHED) {
+        boolean wasPublished = exception.getStatus() == ScheduleExceptionStatus.PUBLISHED;
+        if (wasPublished) {
             requireNoIssuedSession(classId, List.of(exceptionOccurrenceKey(exception)));
         }
         exception.setStatus(ScheduleExceptionStatus.REVOKED);
         ScheduleException saved = scheduleExceptionRepository.save(exception);
-        notifySchedule(classId, saved != null ? saved : exception, true);
+        if (wasPublished) notifySchedule(classId, saved != null ? saved : exception, true);
         return toExceptionResponse(saved);
     }
 

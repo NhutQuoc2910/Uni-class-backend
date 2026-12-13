@@ -6,54 +6,80 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.uit.edulens.dto.response.ApiResponse;
 import vn.edu.uit.edulens.dto.response.NotificationItemResponse;
+import vn.edu.uit.edulens.repository.NotificationEventStore;
 import vn.edu.uit.edulens.security.CustomUserDetails;
 import vn.edu.uit.edulens.service.ClassService;
 
-import java.util.Collections;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
+
+import static java.util.stream.Collectors.toMap;
 
 @Tag(name = "5. Notifications", description = "Các API danh sách thông báo của người dùng")
 @RestController
 @RequestMapping("/api/v1/notifications")
 @RequiredArgsConstructor
 public class NotificationController {
-
     private final ClassService classService;
-    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private final NotificationEventStore events;
 
     @Operation(summary = "Lấy danh sách thông báo tổng hợp từ các lớp đang tham gia")
     @GetMapping
-    public ResponseEntity<ApiResponse<List<NotificationItemResponse>>> getNotifications(
+    public ApiResponse<List<NotificationItemResponse>> getNotifications(
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
-        if (userDetails == null) {
-            return ResponseEntity.ok(ApiResponse.success(Collections.emptyList()));
+        if (userDetails == null) return ApiResponse.success(List.of());
+
+        var current = classService.getNotifications(userDetails.getId(), userDetails.getUser().getRole());
+        Map<String, NotificationItemResponse> byId = current.stream().collect(toMap(
+                NotificationItemResponse::getId, Function.identity(), (first, duplicate) -> first));
+        var matched = new HashSet<String>();
+        var result = new ArrayList<NotificationItemResponse>();
+        for (var stored : events.listFor(userDetails.getUser().getEmail())) {
+            String legacyId = stored.legacyId();
+            var saved = stored.item();
+            boolean transientEvent = legacyId != null && (legacyId.startsWith("att-") || legacyId.startsWith("urgent-"));
+            if (transientEvent) {
+                var live = byId.get(legacyId);
+                if (live == null || !matched.add(legacyId)) continue;
+                result.add(new NotificationItemResponse(saved.getId(), live.getTitle(), live.getBody(),
+                        live.getCourseCode(), live.getCreatedAt(), live.getCategory(), saved.isUnread() && live.isUnread()));
+            } else {
+                if (legacyId != null) matched.add(legacyId);
+                result.add(saved);
+            }
         }
-        List<NotificationItemResponse> notifications = classService.getNotifications(
-                userDetails.getId(),
-                userDetails.getUser().getRole()
-        );
-        var email = userDetails.getUser().getEmail();
-        var suppressed = new java.util.HashSet<String>();
-        var persisted = jdbc.query("select n.*, c.code from notification_event n left join classes c on c.id=n.class_id where n.recipient=? order by n.created_at desc", (rs,i)->{
-            String legacy = rs.getString("legacy_id");
-            if (legacy != null) { suppressed.add(legacy); }
-            return new NotificationItemResponse("evt-"+rs.getString("id"),rs.getString("title"),rs.getString("body"),rs.getString("code"),rs.getTimestamp("created_at").toInstant().toString(),rs.getString("category"),rs.getBoolean("unread"));
-        },email);
-        for(var item:notifications) if(!suppressed.contains(item.getId())) persisted.add(item);
-        persisted.sort(java.util.Comparator.comparing(NotificationItemResponse::getCreatedAt,java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())).reversed());
-        return ResponseEntity.ok(ApiResponse.success(persisted));
+        current.stream().filter(item -> !matched.contains(item.getId())).forEach(result::add);
+        result.sort(Comparator.comparing(NotificationItemResponse::getCreatedAt,
+                Comparator.nullsFirst(Comparator.naturalOrder())).reversed());
+        return ApiResponse.success(result);
     }
-    @org.springframework.web.bind.annotation.PatchMapping("/{id}/read")
-    public ResponseEntity<ApiResponse<Boolean>> markRead(@AuthenticationPrincipal CustomUserDetails userDetails, @org.springframework.web.bind.annotation.PathVariable String id, @org.springframework.web.bind.annotation.RequestParam(defaultValue="false") boolean unread) {
-        if(userDetails==null || !id.startsWith("evt-")) return ResponseEntity.badRequest().build();
-        java.util.UUID uuid;
-        try { uuid=java.util.UUID.fromString(id.substring(4)); } catch(IllegalArgumentException e){return ResponseEntity.badRequest().build();}
-        int changed=jdbc.update("update notification_event set unread=? where id=? and recipient=?",unread,uuid,userDetails.getUser().getEmail());
-        return ResponseEntity.ok(ApiResponse.success(changed>0));
+
+    @PatchMapping("/{id}/read")
+    public ResponseEntity<ApiResponse<Boolean>> markRead(
+            @AuthenticationPrincipal CustomUserDetails userDetails, @PathVariable String id,
+            @RequestParam(defaultValue = "false") boolean unread
+    ) {
+        if (userDetails == null || !id.startsWith("evt-")) return ResponseEntity.badRequest().build();
+        UUID notificationId;
+        try {
+            notificationId = UUID.fromString(id.substring(4));
+        } catch (IllegalArgumentException error) {
+            return ResponseEntity.badRequest().build();
+        }
+        return ResponseEntity.ok(ApiResponse.success(
+                events.markRead(notificationId, userDetails.getUser().getEmail(), unread)));
     }
 }
