@@ -10,6 +10,8 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import vn.edu.uit.edulens.dto.request.*;
 import vn.edu.uit.edulens.dto.response.*;
+import vn.edu.uit.edulens.exception.AppException;
+import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.security.CustomUserDetails;
 import vn.edu.uit.edulens.service.AssignmentService;
 import vn.edu.uit.edulens.service.AttendanceService;
@@ -45,15 +47,9 @@ public class ClassController {
         return ResponseEntity.ok(ApiResponse.success(classes));
     }
 
-    @PreAuthorize("hasAuthority('ROLE_LECTURER')")
-    @Operation(summary = "Giảng viên tạo lớp học mới và sinh mã mời 7 ký tự")
     @PostMapping
-    public ResponseEntity<ApiResponse<CourseClassItem>> createClass(
-            @AuthenticationPrincipal CustomUserDetails userDetails,
-            @Valid @RequestBody CreateClassRequest request
-    ) {
-        CourseClassItem created = classService.createClass(userDetails.getId(), request);
-        return ResponseEntity.ok(ApiResponse.success("Tạo lớp học mới thành công", created));
+    public void createClass() {
+        throw new AppException(ErrorCode.FORBIDDEN);
     }
 
     @PreAuthorize("hasAuthority('ROLE_LECTURER')")

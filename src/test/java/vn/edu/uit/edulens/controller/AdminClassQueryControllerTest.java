@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
+import vn.edu.uit.edulens.config.LifecycleClockConfig;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -49,9 +50,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest({AdminClassController.class, AdminAttendanceController.class})
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class, AdminClassQueryService.class,
+@Import({LifecycleClockConfig.class, SecurityConfig.class, JwtAuthenticationFilter.class, AdminClassQueryService.class,
         AdminAttendanceStatsService.class})
 class AdminClassQueryControllerTest {
+    @MockBean
+    private vn.edu.uit.edulens.service.AdminClassManagementService classManagementService;
+
     @Autowired private MockMvc mvc;
     @MockBean private JwtTokenProvider tokens;
     @MockBean private CustomUserDetailsService users;

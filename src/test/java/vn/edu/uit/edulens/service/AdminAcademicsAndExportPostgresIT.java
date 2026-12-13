@@ -41,6 +41,8 @@ import vn.edu.uit.edulens.repository.MaterialRepository;
 import vn.edu.uit.edulens.repository.SubmissionRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 
+import vn.edu.uit.edulens.repository.SemesterRepository;
+
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -75,6 +77,7 @@ class AdminAcademicsAndExportPostgresIT {
         registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));
     }
 
+    @Autowired private SemesterRepository semesters;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private TransactionTemplate transactions;
     @Autowired private AdminOverviewService overviewService;
@@ -407,7 +410,7 @@ class AdminAcademicsAndExportPostgresIT {
         return classes.saveAndFlush(CourseClass.builder()
                 .code(code)
                 .name(name)
-                .semester(semester)
+                .semester(semester).academicSemester(SemesterTestFixtures.ensure(semesters, semester))
                 .inviteCode(code + "-" + UUID.randomUUID().toString().substring(0, 6))
                 .lecturer(lecturer)
                 .status(status)

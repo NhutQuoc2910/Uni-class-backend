@@ -14,7 +14,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import vn.edu.uit.edulens.config.SecurityConfig;
 import vn.edu.uit.edulens.dto.request.CreateAssignmentRequest;
-import vn.edu.uit.edulens.dto.request.CreateClassRequest;
 import vn.edu.uit.edulens.dto.request.CreateMaterialRequest;
 import vn.edu.uit.edulens.dto.request.GradeSubmissionRequest;
 import vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest;
@@ -175,33 +174,17 @@ public class AuthContractAndRbacSecurityTest {
     class ClassControllerRbacTests {
 
         @Test
-        @DisplayName("POST /api/v1/classes - Student 403 Forbidden, Lecturer 200 OK")
-        void testCreateClassRbac() throws Exception {
-            CreateClassRequest req = CreateClassRequest.builder()
-                    .name("Lập trình mạng")
-                    .code("NT118")
-                    .semester("HK1-2026")
-                    .room("A101")
-                    .build();
-
-            when(classService.createClass(any(), any()))
-                    .thenReturn(new CourseClassItem(classId, "NT118", "Lập trình mạng", "HK1-2026", 0, 0));
-
-            // Student -> 403
+        void legacyClassCreationRejectsAllAuthenticatedRolesBeforeReadingBody() throws Exception {
+            for (var principal : java.util.List.of(studentDetails, lecturerDetails)) {
+                mockMvc.perform(post("/api/v1/classes")
+                                .with(user(principal)).contentType(MediaType.APPLICATION_JSON).content("{"))
+                        .andExpect(status().isForbidden())
+                        .andExpect(jsonPath("$.code").value(40300));
+            }
             mockMvc.perform(post("/api/v1/classes")
-                            .with(user(studentDetails))
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(objectMapper.writeValueAsString(req)))
-                    .andExpect(status().isForbidden())
-                    .andExpect(jsonPath("$.code").value(40300));
-
-            // Lecturer -> 200
-            mockMvc.perform(post("/api/v1/classes")
-                            .with(user(lecturerDetails))
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(objectMapper.writeValueAsString(req)))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.success").value(true));
+                            .with(user("admin").roles("ADMIN")).contentType(MediaType.APPLICATION_JSON).content("{"))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40300));
+            mockMvc.perform(post("/api/v1/classes")).andExpect(status().isUnauthorized());
         }
 
         @Test

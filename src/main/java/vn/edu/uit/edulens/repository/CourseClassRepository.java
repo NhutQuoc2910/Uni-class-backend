@@ -29,7 +29,7 @@ public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>,
     Optional<CourseClass> findForUpdateById(@Param("id") UUID id);
 
     @Override
-    @EntityGraph(attributePaths = "lecturer")
+    @EntityGraph(attributePaths = {"lecturer", "academicSemester"})
     Page<CourseClass> findAll(Specification<CourseClass> specification, Pageable pageable);
 
     @Query("select distinct c.semester from CourseClass c order by c.semester desc")

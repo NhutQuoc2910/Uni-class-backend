@@ -1,5 +1,7 @@
 package vn.edu.uit.edulens.service;
 
+import vn.edu.uit.edulens.repository.SemesterRepository;
+
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,7 @@ class AdminSearchPostgresIT {
     }
 
     @Autowired JdbcTemplate jdbc;
+    @Autowired SemesterRepository semesters;
     @Autowired AdminSearchRepository search;
 
     @Test
@@ -35,9 +38,9 @@ class AdminSearchPostgresIT {
         UUID course = UUID.randomUUID();
         String code = "SEARCH-" + course;
         jdbc.update("""
-                insert into classes(id,lecturer_id,name,code,semester,invite_code,status,created_at)
-                values (?,?,'Điện tử',?,'HK2','SEARCHTEST','ACTIVE',now())
-                """, course, user, code);
+                insert into classes(id,lecturer_id,name,code,semester,semester_id,invite_code,status,created_at)
+                values (?,?,'Điện tử',?,'HK2',?,'SEARCHTEST','ACTIVE',now())
+                """, course, user, code, SemesterTestFixtures.ensure(semesters, "HK2").getId());
         jdbc.update("""
                 insert into assignments(id,class_id,title,created_at,deadline)
                 values(gen_random_uuid(),?,'Bài Điện',now(),now())
@@ -62,9 +65,9 @@ class AdminSearchPostgresIT {
                 """, student);
         assertThat(search.search("sv9206234")).first().extracting(AdminSearchItem::id).isEqualTo(student);
         jdbc.update("""
-                insert into classes(id,lecturer_id,name,code,semester,invite_code,status,created_at)
-                values (gen_random_uuid(),?,'Lớp học kỳ cũ',?,'HK1','SEARCHHK1','ARCHIVED',now())
-                """, user, code + ".1");
+                insert into classes(id,lecturer_id,name,code,semester,semester_id,invite_code,status,created_at)
+                values (gen_random_uuid(),?,'Lớp học kỳ cũ',?,'HK1',?,'SEARCHHK1','ARCHIVED',now())
+                """, user, code + ".1", SemesterTestFixtures.ensure(semesters, "HK1").getId());
         assertThat(search.search(code)).extracting(AdminSearchItem::subtitle)
                 .contains(code + " · HK2", code + ".1 · HK1");
         assertThat(search.search("gv9203118")).first().extracting(AdminSearchItem::id).isEqualTo(user);

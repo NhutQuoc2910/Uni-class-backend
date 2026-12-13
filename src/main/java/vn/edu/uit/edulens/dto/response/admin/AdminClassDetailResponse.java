@@ -1,6 +1,8 @@
 package vn.edu.uit.edulens.dto.response.admin;
 
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
+import vn.edu.uit.edulens.entity.enums.EnrollmentVisibility;
+import vn.edu.uit.edulens.entity.enums.VisibilityOverride;
 
 import java.time.Instant;
 import java.util.List;
@@ -22,7 +24,10 @@ public record AdminClassDetailResponse(
         long materialCount,
         long openSessionCount,
         List<AdminClassScheduleItem> schedules,
-        List<AdminClassMemberItem> members
+        List<AdminClassMemberItem> members,
+        UUID semesterId, UUID lecturerId, int maxStudents, EnrollmentVisibility effectiveVisibility,
+        VisibilityOverride visibilityOverride, Instant enrollmentOpenAt, Instant enrollmentCloseAt,
+        boolean inheritsSemesterWindow
 ) {
     public static AdminClassDetailResponse from(
             AdminClassResponse course,
@@ -52,7 +57,9 @@ public record AdminClassDetailResponse(
                 materialCount,
                 openSessionCount,
                 schedules,
-                members
+                members,
+                course.semesterId(), course.lecturerId(), course.maxStudents(), course.effectiveVisibility(),
+                course.visibilityOverride(), course.enrollmentOpenAt(), course.enrollmentCloseAt(), course.inheritsSemesterWindow()
         );
     }
 }

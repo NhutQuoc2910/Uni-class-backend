@@ -30,6 +30,8 @@ import vn.edu.uit.edulens.repository.ClassScheduleRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.MaterialRepository;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -52,6 +54,7 @@ public class AdminClassQueryService {
     private final AttendanceSessionRepository sessions;
     private final ClassScheduleRepository schedules;
     private final AttendanceRecordRepository records;
+    private final Clock clock;
 
     @Transactional(readOnly = true)
     public AdminSemesterPageResponse<AdminClassResponse> listClasses(
@@ -63,8 +66,9 @@ public class AdminClassQueryService {
                 : members.countByClassIds(courses.map(CourseClass::getId).getContent()).stream()
                         .collect(Collectors.toMap(ClassMemberRepository.ClassMemberCount::getClassId,
                                 ClassMemberRepository.ClassMemberCount::getMemberCount));
+        Instant now = clock.instant();
         return AdminSemesterPageResponse.from(
-                courses.map(course -> AdminClassResponse.from(course, counts.getOrDefault(course.getId(), 0L))),
+                courses.map(course -> AdminClassResponse.from(course, counts.getOrDefault(course.getId(), 0L), now)),
                 classes.findAvailableSemesters());
     }
 
@@ -72,7 +76,7 @@ public class AdminClassQueryService {
     public AdminClassDetailResponse getClassDetail(UUID id) {
         CourseClass course = classes.findById(id).orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         List<ClassMember> memberEntities = members.findWithStudentByCourseClassId(id);
-        AdminClassResponse row = AdminClassResponse.from(course, memberEntities.size());
+        AdminClassResponse row = AdminClassResponse.from(course, memberEntities.size(), clock.instant());
         AdminAttendanceResponse stats = attendance.summarize(List.of(course)).get(id);
 
         long assignmentCount = assignments.countByCourseClassId(id);

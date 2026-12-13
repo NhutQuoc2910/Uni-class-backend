@@ -13,6 +13,7 @@ import vn.edu.uit.edulens.service.AcademicCodeIssuer;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -23,6 +24,7 @@ public class DemoDataSeeder {
 
     private final UserRepository userRepository;
     private final CourseClassRepository courseClassRepository;
+    private final SemesterRepository semesters;
     private final ClassMemberRepository classMemberRepository;
     private final AssignmentRepository assignmentRepository;
     private final SubmissionRepository submissionRepository;
@@ -111,11 +113,18 @@ public class DemoDataSeeder {
         List<User> students = List.of(student1, student2, student3);
 
         // 2. Classes
+        String semesterName = "HK1 2026-2027";
+        Semester semester = semesters.findByNormalizedName(semesterName).orElseGet(() ->
+                semesters.save(Semester.builder().name(semesterName).status(SemesterStatus.ACTIVE)
+                        .startDate(LocalDate.of(2026, 9, 1)).endDate(LocalDate.of(2027, 1, 15))
+                        .enrollmentOpenAt(Instant.parse("2026-08-20T00:00:00Z"))
+                        .enrollmentCloseAt(Instant.parse("2026-09-07T00:00:00Z"))
+                        .autoArchiveAt(Instant.parse("2027-02-01T00:00:00Z")).build()));
         List<CourseClass> classes = List.of(
-                CourseClass.builder().code("NT118.Q11").name("Phát triển ứng dụng trên thiết bị di động").semester("HK1 2026-2027").room("B1.12").inviteCode("NT118DEMO").lecturer(lecturer).status(ClassStatus.ACTIVE).build(),
-                CourseClass.builder().code("NT101.Q12").name("Nhập môn Mạng máy tính").semester("HK1 2026-2027").room("C2.05").inviteCode("NT101DEMO").lecturer(lecturer).status(ClassStatus.ACTIVE).build(),
-                CourseClass.builder().code("NT208.Q13").name("Lập trình ứng dụng Web").semester("HK1 2026-2027").room("B4.08").inviteCode("NT208DEMO").lecturer(lecturer).status(ClassStatus.ACTIVE).build(),
-                CourseClass.builder().code("NT132.Q14").name("Quản trị mạng và hệ thống").semester("HK1 2026-2027").room("E3.02").inviteCode("NT132DEMO").lecturer(lecturer).status(ClassStatus.ACTIVE).build()
+                CourseClass.builder().code("NT118.Q11").name("Phát triển ứng dụng trên thiết bị di động").semester(semester.getName()).academicSemester(semester).visibilityOverride(VisibilityOverride.FORCE_PRIVATE).room("B1.12").inviteCode("NT118DEMO").lecturer(lecturer).status(ClassStatus.ACTIVE).build(),
+                CourseClass.builder().code("NT101.Q12").name("Nhập môn Mạng máy tính").semester(semester.getName()).academicSemester(semester).visibilityOverride(VisibilityOverride.FORCE_PRIVATE).room("C2.05").inviteCode("NT101DEMO").lecturer(lecturer).status(ClassStatus.ACTIVE).build(),
+                CourseClass.builder().code("NT208.Q13").name("Lập trình ứng dụng Web").semester(semester.getName()).academicSemester(semester).visibilityOverride(VisibilityOverride.FORCE_PRIVATE).room("B4.08").inviteCode("NT208DEMO").lecturer(lecturer).status(ClassStatus.ACTIVE).build(),
+                CourseClass.builder().code("NT132.Q14").name("Quản trị mạng và hệ thống").semester(semester.getName()).academicSemester(semester).visibilityOverride(VisibilityOverride.FORCE_PRIVATE).room("E3.02").inviteCode("NT132DEMO").lecturer(lecturer).status(ClassStatus.ACTIVE).build()
         );
         classes = courseClassRepository.saveAll(classes);
 

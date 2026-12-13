@@ -5,7 +5,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import vn.edu.uit.edulens.dto.request.CreateClassRequest;
 import vn.edu.uit.edulens.dto.request.CreateMaterialRequest;
 import vn.edu.uit.edulens.dto.response.*;
 import vn.edu.uit.edulens.entity.*;
@@ -17,7 +16,6 @@ import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.*;
 
-import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -32,8 +30,6 @@ import java.util.UUID;
 @Service
 public class ClassService {
 
-    private static final String INVITE_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final CourseClassRepository courseClassRepository;
     private final ClassMemberRepository classMemberRepository;
@@ -101,40 +97,6 @@ public class ClassService {
             }
         }
         return result;
-    }
-
-    @Transactional
-    public CourseClassItem createClass(UUID lecturerId, CreateClassRequest request) {
-        if (request == null
-                || request.getName() == null || request.getName().isBlank()
-                || request.getCode() == null || request.getCode().isBlank()
-                || request.getSemester() == null || request.getSemester().isBlank()) {
-            throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng nhập đầy đủ tên môn học, mã lớp và học kỳ");
-        }
-
-        User lecturer = userRepository.findById(lecturerId)
-                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
-
-        String inviteCode = generateUniqueInviteCode();
-        String room = request.getRoom() != null && !request.getRoom().isBlank()
-                ? request.getRoom().trim()
-                : "P.B1.12";
-
-        CourseClass courseClass = CourseClass.builder()
-                .id(UUID.randomUUID())
-                .code(request.getCode().trim())
-                .name(request.getName().trim())
-                .semester(request.getSemester().trim())
-                .room(room)
-                .inviteCode(inviteCode)
-                .lecturer(lecturer)
-                .status(ClassStatus.ACTIVE)
-                .createdAt(Instant.now())
-                .build();
-
-        CourseClass saved = courseClassRepository.save(courseClass);
-        CourseClass effective = saved != null ? saved : courseClass;
-        return buildCourseClassItem(effective, lecturerId, Role.ROLE_LECTURER);
     }
 
     @Transactional
@@ -899,25 +861,6 @@ public class ClassService {
     private int closedClassAttendanceRate(UUID classId) {
         return attendanceSessionRepository.summarizeClosedAttendance(List.of(classId)).stream()
                 .findFirst().map(AttendanceSessionRepository.ClosedAttendanceTotals::getRate).orElse(0);
-    }
-
-    private String generateUniqueInviteCode() {
-        for (int attempt = 0; attempt < 10; attempt++) {
-            StringBuilder sb = new StringBuilder(7);
-            for (int i = 0; i < 6; i++) {
-                if (i == 3) {
-                    sb.append('-');
-                }
-                sb.append(INVITE_CODE_CHARS.charAt(RANDOM.nextInt(INVITE_CODE_CHARS.length())));
-            }
-            String candidate = sb.toString();
-            if (!courseClassRepository.existsByInviteCode(candidate)) {
-                return candidate;
-            }
-        }
-        return UUID.randomUUID().toString().substring(0, 3).toUpperCase()
-                + "-"
-                + UUID.randomUUID().toString().substring(4, 7).toUpperCase();
     }
 
     static String extractLecturerInitial(String fullName) {

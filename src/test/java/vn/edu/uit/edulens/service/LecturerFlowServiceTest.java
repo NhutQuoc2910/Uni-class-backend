@@ -116,29 +116,8 @@ class LecturerFlowServiceTest {
     }
 
     @Test
-    @DisplayName("createClass & archiveClass: Giảng viên tạo lớp mới sinh mã mời 7 ký tự và lưu trữ lớp cuối kỳ")
-    void createAndArchiveClass_Success() {
-        when(userRepository.findById(lecturerId)).thenReturn(Optional.of(lecturer));
-        when(courseClassRepository.existsByInviteCode(anyString())).thenReturn(false);
+    void lecturerCanStillArchiveAssignedClass() {
         when(courseClassRepository.save(any(CourseClass.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(classMemberRepository.countByCourseClassId(any())).thenReturn(0L);
-
-        CreateClassRequest req = CreateClassRequest.builder()
-                .name("Phát triển ứng dụng trên thiết bị di động")
-                .code("NT118.Q11")
-                .semester("HK1 2026-2027")
-                .room("P.B1.12")
-                .build();
-
-        CourseClassItem created = classService.createClass(lecturerId, req);
-
-        assertNotNull(created);
-        assertEquals("NT118.Q11", created.getCode());
-        assertEquals("ACTIVE", created.getStatus());
-        assertNotNull(created.getInviteCode());
-        assertEquals(7, created.getInviteCode().length());
-        assertEquals('-', created.getInviteCode().charAt(3));
-
         when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
         CourseClassItem archived = classService.archiveClass(classId, lecturerId);
         assertEquals("ARCHIVED", archived.getStatus());

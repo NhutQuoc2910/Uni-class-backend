@@ -1,9 +1,12 @@
 package vn.edu.uit.edulens.controller;
 
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -14,6 +17,8 @@ import vn.edu.uit.edulens.dto.response.admin.AdminSemesterPageResponse;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.service.AdminClassArchiveService;
 import vn.edu.uit.edulens.service.AdminClassQueryService;
+import vn.edu.uit.edulens.service.AdminClassManagementService;
+import vn.edu.uit.edulens.dto.request.admin.AdminClassUpsertRequest;
 
 import java.util.UUID;
 
@@ -24,6 +29,12 @@ public class AdminClassController {
 
     private final AdminClassQueryService classQueryService;
     private final AdminClassArchiveService classArchiveService;
+    private final AdminClassManagementService classManagementService;
+
+    @PostMapping
+    public ApiResponse<AdminClassResponse> create(@Valid @RequestBody AdminClassUpsertRequest request) {
+        return ApiResponse.success("Tạo lớp học mới thành công", classManagementService.create(request));
+    }
 
     @GetMapping
     public ApiResponse<AdminSemesterPageResponse<AdminClassResponse>> list(

@@ -31,6 +31,8 @@ import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 
+import vn.edu.uit.edulens.repository.SemesterRepository;
+
 import java.time.Instant;
 import java.util.Locale;
 import java.util.UUID;
@@ -69,6 +71,7 @@ class AdminAttendancePostgresIT {
         registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));
     }
 
+    @Autowired private SemesterRepository semesters;
     @Autowired private TransactionTemplate transactions;
     @Autowired private AdminAttendanceService adminAttendance;
     @Autowired private AdminClassArchiveService archive;
@@ -413,7 +416,7 @@ class AdminAttendancePostgresIT {
         return classes.save(CourseClass.builder()
                 .name("Lớp QR Test")
                 .code("QR-" + unique.substring(0, 8))
-                .semester("HK_QR")
+                .semester("HK_QR").academicSemester(SemesterTestFixtures.ensure(semesters, "HK_QR"))
                 .inviteCode(unique.substring(0, 12).toUpperCase(Locale.ROOT))
                 .lecturer(lecturer)
                 .status(ClassStatus.ACTIVE)

@@ -29,6 +29,8 @@ import vn.edu.uit.edulens.repository.UserRepository;
 import vn.edu.uit.edulens.security.CustomUserDetails;
 
 import javax.imageio.ImageIO;
+import vn.edu.uit.edulens.repository.SemesterRepository;
+
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Path;
@@ -60,6 +62,7 @@ class StorageAccessPostgresIT {
 
     @TempDir private static Path uploads;
 
+    @Autowired private SemesterRepository semesters;
     @Autowired private MockMvc mvc;
     @Autowired private ObjectMapper mapper;
     @Autowired private UserRepository users;
@@ -100,7 +103,7 @@ class StorageAccessPostgresIT {
         classmate = createUser(Role.ROLE_STUDENT);
         admin = createUser(Role.ROLE_ADMIN);
         course = classes.save(CourseClass.builder().lecturer(lecturer).code("NT118")
-                .name("Mobile programming").semester("2026-2027 HK1")
+                .name("Mobile programming").semester("2026-2027 HK1").academicSemester(SemesterTestFixtures.ensure(semesters, "2026-2027 HK1"))
                 .inviteCode(UUID.randomUUID().toString().substring(0, 16)).build());
         for (User member : new User[]{student, classmate}) {
             members.save(ClassMember.builder().courseClass(course).student(member).build());

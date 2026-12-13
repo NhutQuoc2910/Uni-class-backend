@@ -13,6 +13,7 @@ import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 
+import java.time.Clock;
 import java.util.UUID;
 
 @Service
@@ -22,6 +23,7 @@ public class AdminClassArchiveService {
     private final CourseClassRepository classes;
     private final ClassMemberRepository members;
     private final AttendanceSessionRepository sessions;
+    private final Clock clock;
 
     @Transactional
     public AdminClassResponse archive(UUID classId) {
@@ -33,7 +35,7 @@ public class AdminClassArchiveService {
             }
             course.setStatus(ClassStatus.ARCHIVED);
         }
-        return AdminClassResponse.from(course, members.countByCourseClassId(classId));
+        return AdminClassResponse.from(course, members.countByCourseClassId(classId), clock.instant());
     }
 
     @Transactional
@@ -43,6 +45,6 @@ public class AdminClassArchiveService {
         if (course.getStatus() != ClassStatus.ACTIVE) {
             course.setStatus(ClassStatus.ACTIVE);
         }
-        return AdminClassResponse.from(course, members.countByCourseClassId(classId));
+        return AdminClassResponse.from(course, members.countByCourseClassId(classId), clock.instant());
     }
 }

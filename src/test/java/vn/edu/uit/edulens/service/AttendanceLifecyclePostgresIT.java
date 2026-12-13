@@ -19,6 +19,8 @@ import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.*;
 
+import vn.edu.uit.edulens.repository.SemesterRepository;
+
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -40,6 +42,7 @@ class AttendanceLifecyclePostgresIT {
         AdminAttendancePostgresIT.useDisposableDatabase(registry);
     }
 
+    @Autowired private SemesterRepository semesters;
     @Autowired AttendanceService attendance;
     @Autowired ClassService classService;
     @Autowired HomeService home;
@@ -63,7 +66,7 @@ class AttendanceLifecyclePostgresIT {
         lecturer = user(Role.ROLE_LECTURER);
         String code = UUID.randomUUID().toString().substring(0, 8);
         course = courses.save(CourseClass.builder().code(code).name("Lớp " + code)
-                .inviteCode(code).semester("HK1").lecturer(lecturer).build());
+                .inviteCode(code).semester("HK1").academicSemester(SemesterTestFixtures.ensure(semesters, "HK1")).lecturer(lecturer).build());
     }
 
     @Test

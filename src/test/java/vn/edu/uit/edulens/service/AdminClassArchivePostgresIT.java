@@ -35,6 +35,8 @@ import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.SubmissionRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 
+import vn.edu.uit.edulens.repository.SemesterRepository;
+
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -76,6 +78,7 @@ class AdminClassArchivePostgresIT {
         registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));
     }
 
+    @Autowired private SemesterRepository semesters;
     @Autowired private Clock clock;
     @Autowired private TransactionTemplate transactions;
     @Autowired private AdminClassArchiveService archive;
@@ -283,7 +286,7 @@ class AdminClassArchivePostgresIT {
 
     private CourseClass newCourse() {
         String unique = UUID.randomUUID().toString();
-        return classes.save(CourseClass.builder().name("Lớp thử").code(unique).semester("HK1")
+        return classes.save(CourseClass.builder().name("Lớp thử").code(unique).semester("HK1").academicSemester(SemesterTestFixtures.ensure(semesters, "HK1"))
                 .inviteCode(unique.substring(0, 12).toUpperCase(java.util.Locale.ROOT))
                 .lecturer(newUser(Role.ROLE_LECTURER)).build());
     }
