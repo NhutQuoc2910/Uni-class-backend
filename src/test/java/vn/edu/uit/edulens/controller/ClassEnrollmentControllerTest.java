@@ -18,6 +18,7 @@ import vn.edu.uit.edulens.service.AssignmentService;
 import vn.edu.uit.edulens.service.AttendanceService;
 import vn.edu.uit.edulens.service.ClassEnrollmentService;
 import vn.edu.uit.edulens.service.ClassService;
+import vn.edu.uit.edulens.service.LecturerClassMemberService;
 import vn.edu.uit.edulens.service.ScheduleService;
 
 import java.util.UUID;
@@ -32,6 +33,7 @@ class ClassEnrollmentControllerTest {
     private static final String CLASSES = "/api/v1/classes";
     @Autowired MockMvc mvc;
     @MockBean private ClassEnrollmentService enrollment;
+    @MockBean private LecturerClassMemberService lecturerMembers;
 
     @MockBean JwtTokenProvider tokens;
     @MockBean CustomUserDetailsService users;
@@ -63,6 +65,19 @@ class ClassEnrollmentControllerTest {
             mvc.perform(delete(CLASSES + "/{id}/leave", classId).with(user(account(role))))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40300));
         }
+    }
+
+    @Test
+    void onlyLecturersCanUseTheMemberAddRoute() throws Exception {
+        UUID classId = UUID.randomUUID();
+        for (Role role : new Role[]{Role.ROLE_STUDENT, Role.ROLE_ADMIN}) {
+            mvc.perform(post(CLASSES + "/{id}/members", classId).with(user(account(role)))
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"studentCode\":\"SV2606000\"}"))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40300));
+        }
+        mvc.perform(post(CLASSES + "/{id}/members", classId).with(user(account(Role.ROLE_LECTURER)))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"studentCode\":\"SV2606\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40000));
     }
 
     @Test

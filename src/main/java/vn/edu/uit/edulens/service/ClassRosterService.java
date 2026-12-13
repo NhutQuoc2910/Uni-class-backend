@@ -21,12 +21,20 @@ class ClassRosterService {
     private final AttendanceService attendance;
 
     CourseClass lockActiveClass(UUID classId) {
-        CourseClass course = classes.findForUpdateById(classId)
+        CourseClass course = lockClass(classId);
+        requireActive(course);
+        return course;
+    }
+
+    CourseClass lockClass(UUID classId) {
+        return classes.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
+    }
+
+    void requireActive(CourseClass course) {
         if (course.getStatus() != ClassStatus.ACTIVE) {
             throw new AppException(ErrorCode.CLASS_ARCHIVED);
         }
-        return course;
     }
 
     // The enclosing transaction holds the class lock through the roster change.

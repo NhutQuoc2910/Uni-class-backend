@@ -17,6 +17,7 @@ import vn.edu.uit.edulens.service.AssignmentService;
 import vn.edu.uit.edulens.service.AttendanceService;
 import vn.edu.uit.edulens.service.ClassEnrollmentService;
 import vn.edu.uit.edulens.service.ClassService;
+import vn.edu.uit.edulens.service.LecturerClassMemberService;
 import vn.edu.uit.edulens.service.ScheduleService;
 import java.util.Collections;
 import java.util.List;
@@ -31,6 +32,7 @@ public class ClassController {
     private final ScheduleService scheduleService;
     private final ClassService classService;
     private final ClassEnrollmentService enrollment;
+    private final LecturerClassMemberService lecturerMembers;
     private final AssignmentService assignmentService;
     private final AttendanceService attendanceService;
 
@@ -120,6 +122,18 @@ public class ClassController {
     ) {
         List<ClassMemberItemResponse> members = classService.getClassMembers(classId, userDetails.getId());
         return ResponseEntity.ok(ApiResponse.success(members));
+    }
+
+    @PreAuthorize("hasRole('LECTURER')")
+    @Operation(summary = "Giảng viên phụ trách thêm sinh viên vào lớp bằng MSSV")
+    @PostMapping("/{classId}/members")
+    public ApiResponse<Void> addClassStudent(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable UUID classId,
+            @Valid @RequestBody AddClassStudentRequest request
+    ) {
+        lecturerMembers.addStudent(classId, userDetails.getId(), request.studentCode());
+        return ApiResponse.success("Đã thêm sinh viên vào lớp", null);
     }
 
     @DeleteMapping("/{classId}/members/{studentId}")

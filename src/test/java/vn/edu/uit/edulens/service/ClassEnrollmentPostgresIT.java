@@ -161,6 +161,52 @@ class ClassEnrollmentPostgresIT {
     }
 
     @Test
+    void assignedLecturerAddsByStudentCodeAfterCloseAndKeepsTheClassPrivate() throws Exception {
+        var course = course("TEACHER-ADD", "Teacher add", 2, VisibilityOverride.AUTO);
+        now.set(CLOSE);
+        enroll(course, student).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40034));
+        lecturerAdd(course, lecturer, " " + student.getStudentId().toLowerCase(java.util.Locale.ROOT) + " ")
+                .andExpect(status().isOk());
+        lecturerAdd(course, lecturer, student.getStudentId())
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40008));
+        detail(course, student).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.effectiveVisibility").value("PRIVATE"))
+                .andExpect(jsonPath("$.data.canLeave").value(false));
+        assertThat(members.countByCourseClassId(course.getId())).isEqualTo(1);
+    }
+
+    @Test
+    void lecturerAddRejectsOtherLecturersLockedStudentsAndArchivedClasses() throws Exception {
+        var course = course("TEACHER-GUARD", "Teacher permissions", 2, VisibilityOverride.FORCE_PRIVATE);
+        var otherLecturer = account(Role.ROLE_LECTURER, "Other lecturer");
+        lecturerAdd(course, otherLecturer, student.getStudentId())
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40300));
+        student.setStatus(UserStatus.LOCKED);
+        users.save(student);
+        lecturerAdd(course, lecturer, student.getStudentId())
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value(40401));
+        lecturerAdd(course, lecturer, "SV0000000")
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value(40401));
+        course.setStatus(ClassStatus.ARCHIVED);
+        classes.save(course);
+        lecturerAdd(course, lecturer, student.getStudentId())
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40015));
+        assertThat(members.countByCourseClassId(course.getId())).isZero();
+    }
+
+    @Test
+    void twoLecturerAddsCannotBothTakeTheLastSeat() throws Exception {
+        var course = course("TEACHER-CAP", "Teacher cap", 1, VisibilityOverride.FORCE_PRIVATE);
+        var second = account(Role.ROLE_STUDENT, "Second student");
+        now.set(CLOSE);
+        whileRequestIsBlocked(
+                () -> lecturerAdd(course, lecturer, student.getStudentId()).andExpect(status().isOk()),
+                () -> lecturerAdd(course, lecturer, second.getStudentId()), () -> {})
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(40904));
+        assertThat(members.countByCourseClassId(course.getId())).isEqualTo(1);
+    }
+
+    @Test
     void checksClockAfterAcquiringClassLock() throws Exception {
         var course = course("CLOCK", "Clock after lock", 2, VisibilityOverride.AUTO);
         whileRequestIsBlocked(
@@ -326,6 +372,12 @@ class ClassEnrollmentPostgresIT {
 
     private ResultActions enroll(CourseClass course, User account) throws Exception {
         return asAccount(post(CLASSES + "/{id}/enroll", course.getId()), account);
+    }
+
+    private ResultActions lecturerAdd(CourseClass course, User lecturerAccount, String studentCode) throws Exception {
+        return asAccount(post(CLASSES + "/{id}/members", course.getId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"studentCode\":\"%s\"}".formatted(studentCode)), lecturerAccount);
     }
 
     private ResultActions leave(CourseClass course, User account) throws Exception {

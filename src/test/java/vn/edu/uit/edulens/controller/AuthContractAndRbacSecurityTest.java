@@ -35,6 +35,7 @@ import vn.edu.uit.edulens.service.AssignmentService;
 import vn.edu.uit.edulens.service.AttendanceService;
 import vn.edu.uit.edulens.service.ClassEnrollmentService;
 import vn.edu.uit.edulens.service.ClassService;
+import vn.edu.uit.edulens.service.LecturerClassMemberService;
 import vn.edu.uit.edulens.service.ScheduleService;
 
 import java.util.Collections;
@@ -65,6 +66,7 @@ public class AuthContractAndRbacSecurityTest {
     private ObjectMapper objectMapper;
 
     @MockBean private ClassEnrollmentService enrollment;
+    @MockBean private LecturerClassMemberService lecturerMembers;
 
     @MockBean
     private JwtTokenProvider tokenProvider;
