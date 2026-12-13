@@ -302,6 +302,10 @@ public class AssignmentService {
         submission.setFeedback(request.getFeedback() != null ? request.getFeedback().trim() : null);
 
         submissionRepository.save(submission);
+        if (notificationService != null && submission.getStudent() != null)
+            notificationService.notifyUser(submission.getStudent().getEmail(), assignment.getCourseClass().getId(),
+                "Có điểm mới: " + assignment.getTitle(), "Điểm: " + roundedScore,
+                Map.of("type", "GRADE", "assignmentId", assignmentId.toString(), "submissionId", submission.getId().toString()));
         return getAssignmentSubmissions(assignmentId, lecturerId);
     }
 
@@ -347,6 +351,10 @@ public class AssignmentService {
         Submission saved = submissionRepository.save(submission);
         Submission effective = saved != null ? saved : submission;
 
+        if (notificationService != null && course.getLecturer() != null)
+            notificationService.notifyUser(course.getLecturer().getEmail(), course.getId(),
+                "Bài nộp mới: " + assignment.getTitle(), student.getFullName() + " đã nộp bài.",
+                Map.of("type", "SUBMISSION", "assignmentId", assignmentId.toString()));
         return buildAssignmentDetailResponse(assignment, Optional.of(effective));
     }
 

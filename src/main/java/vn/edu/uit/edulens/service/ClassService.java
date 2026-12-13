@@ -338,7 +338,8 @@ public class ClassService {
                         ? "Thông báo khẩn: " + effective.getTitle()
                         : "Thông báo mới: " + cc.getName();
                 String notifBody = effective.getTitle();
-                String content = effective.getFileUrl() != null ? effective.getFileUrl() : "";
+		String content = effective.getFileUrl() != null
+        		? effective.getFileUrl() : "";
                 notificationService.notifyClassStudents(
                         classId,
                         notifTitle,

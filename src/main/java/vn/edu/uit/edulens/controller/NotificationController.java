@@ -23,6 +23,7 @@ import java.util.List;
 public class NotificationController {
 
     private final ClassService classService;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Operation(summary = "Lấy danh sách thông báo tổng hợp từ các lớp đang tham gia")
     @GetMapping
@@ -36,6 +37,23 @@ public class NotificationController {
                 userDetails.getId(),
                 userDetails.getUser().getRole()
         );
-        return ResponseEntity.ok(ApiResponse.success(notifications));
+        var email = userDetails.getUser().getEmail();
+        var suppressed = new java.util.HashSet<String>();
+        var persisted = jdbc.query("select n.*, c.code from notification_event n left join classes c on c.id=n.class_id where n.recipient=? order by n.created_at desc", (rs,i)->{
+            String legacy = rs.getString("legacy_id");
+            if (legacy != null) { suppressed.add(legacy); }
+            return new NotificationItemResponse("evt-"+rs.getString("id"),rs.getString("title"),rs.getString("body"),rs.getString("code"),rs.getTimestamp("created_at").toInstant().toString(),rs.getString("category"),rs.getBoolean("unread"));
+        },email);
+        for(var item:notifications) if(!suppressed.contains(item.getId())) persisted.add(item);
+        persisted.sort(java.util.Comparator.comparing(NotificationItemResponse::getCreatedAt,java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())).reversed());
+        return ResponseEntity.ok(ApiResponse.success(persisted));
+    }
+    @org.springframework.web.bind.annotation.PatchMapping("/{id}/read")
+    public ResponseEntity<ApiResponse<Boolean>> markRead(@AuthenticationPrincipal CustomUserDetails userDetails, @org.springframework.web.bind.annotation.PathVariable String id, @org.springframework.web.bind.annotation.RequestParam(defaultValue="false") boolean unread) {
+        if(userDetails==null || !id.startsWith("evt-")) return ResponseEntity.badRequest().build();
+        java.util.UUID uuid;
+        try { uuid=java.util.UUID.fromString(id.substring(4)); } catch(IllegalArgumentException e){return ResponseEntity.badRequest().build();}
+        int changed=jdbc.update("update notification_event set unread=? where id=? and recipient=?",unread,uuid,userDetails.getUser().getEmail());
+        return ResponseEntity.ok(ApiResponse.success(changed>0));
     }
 }

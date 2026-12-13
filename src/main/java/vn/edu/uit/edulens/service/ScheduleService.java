@@ -37,6 +37,18 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ScheduleService {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private NotificationService notificationService;
+
+    private void notifySchedule(UUID classId, ScheduleException e, boolean revoked) {
+        if (notificationService == null) return;
+        String title = revoked ? "Thu hồi thay đổi lịch học" : e.getExceptionType() == ScheduleExceptionType.CANCELLED ? "Thông báo nghỉ học" : e.getExceptionType() == ScheduleExceptionType.MAKEUP ? "Thông báo học bù" : "Thông báo đổi lịch học";
+        String body = "Ngày: " + (e.getOccurrenceDate() != null ? e.getOccurrenceDate() : e.getOriginalDate())
+                + (e.getStartTime() == null ? "" : " – " + e.getStartTime())
+                + (e.getRoom() == null ? "" : " – Phòng " + e.getRoom());
+        notificationService.notifyClassStudents(classId, title, body, java.util.Map.of("type", "SCHEDULE", "exceptionId", e.getId().toString()));
+    }
+
     static final ZoneId SCHOOL_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final CourseClassRepository courseClassRepository;
@@ -504,8 +516,9 @@ public class ScheduleService {
             validateEffectiveTimes(schedule.getStartTime(), schedule.getEndTime(), exception);
         }
         exception.setStatus(ScheduleExceptionStatus.PUBLISHED);
-
-        return toExceptionResponse(scheduleExceptionRepository.save(exception));
+        ScheduleException saved = scheduleExceptionRepository.save(exception);
+        notifySchedule(classId, saved != null ? saved : exception, false);
+        return toExceptionResponse(saved);
     }
     @Transactional
     public ScheduleExceptionResponse revokeException(
@@ -525,8 +538,9 @@ public class ScheduleService {
             requireNoIssuedSession(classId, List.of(exceptionOccurrenceKey(exception)));
         }
         exception.setStatus(ScheduleExceptionStatus.REVOKED);
-
-        return toExceptionResponse(scheduleExceptionRepository.save(exception));
+        ScheduleException saved = scheduleExceptionRepository.save(exception);
+        notifySchedule(classId, saved != null ? saved : exception, true);
+        return toExceptionResponse(saved);
     }
 
     // Schedule changes and attendance opening serialize on the same class row.
