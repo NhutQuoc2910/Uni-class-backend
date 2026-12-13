@@ -21,7 +21,9 @@ public class ClassStatisticsResponse {
     private int enrolledCount;
     private int attendanceRate;
     private int plannedSessions;
+    // All CLOSED sessions, independent of the current schedule (including historical sessions).
     private int completedAttendanceSessions;
+    // Eligible student/session pairs within those same CLOSED sessions.
     private int recordedAttendanceCount;
     private int scoredCount;
     private int warningAbsentCount;

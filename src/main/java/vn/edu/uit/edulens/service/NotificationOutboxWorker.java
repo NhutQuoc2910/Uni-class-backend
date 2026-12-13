@@ -18,6 +18,10 @@ public class NotificationOutboxWorker {
     private final TransactionTemplate transaction;
     private final EmailService email;
 
+    // Separate opt-in: enabling this also approves detailed mail for eligible queued backlog.
+    @org.springframework.beans.factory.annotation.Value("${app.notifications.detailed-email-enabled:false}")
+    private boolean detailedEmailEnabled;
+
     @Scheduled(fixedDelay = 2000, initialDelay = 5000, scheduler = "notificationMailTaskScheduler")
     public void dispatch() {
         for (int i = 0; i < 20; i++) {
@@ -36,10 +40,14 @@ public class NotificationOutboxWorker {
 
         int attempts = pending.attempts() + 1;
         try {
-            String greeting = "Thông báo đến " + pending.fullName()
-                    + (pending.studentCode() == null || pending.studentCode().isBlank() ? "" : ", MSSV: " + pending.studentCode());
-            email.sendNotificationEmail(pending.recipient(), pending.title(), greeting + "\nLớp: " + pending.classLabel()
-                    + "\n\n" + pending.body() + "\n\nVui lòng đăng nhập UniClass để xem chi tiết.");
+            if (!detailedEmailEnabled) {
+                email.sendNotificationEmail(pending.recipient());
+            } else {
+                String greeting = "Thông báo đến " + pending.fullName()
+                        + (pending.studentCode() == null || pending.studentCode().isBlank() ? "" : ", MSSV: " + pending.studentCode());
+                email.sendNotificationEmail(pending.recipient(), pending.title(), greeting + "\nLớp: " + pending.classLabel()
+                        + "\n\n" + pending.body() + "\n\nVui lòng đăng nhập UniClass để xem chi tiết.");
+            }
         } catch (RuntimeException error) {
             log.warn("Notification email attempt {} failed for event {}: {}", attempts, pending.id(),
                     error.getClass().getSimpleName());

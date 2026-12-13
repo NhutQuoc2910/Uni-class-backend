@@ -40,6 +40,12 @@ public class NotificationEventStore {
             ))
             """;
 
+    private static final String MATERIAL_SOURCE = """
+            (n.legacy_id is null or n.legacy_id not like 'mat-%' or exists (
+                select 1 from materials m where n.legacy_id = 'mat-' || m.id and m.class_id = n.class_id
+            ))
+            """;
+
     private final JdbcTemplate jdbc;
 
     public record StoredNotification(NotificationItemResponse item, String legacyId) {}
@@ -115,7 +121,7 @@ public class NotificationEventStore {
     public boolean mayMaterialize(UUID id) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
                 "select exists (select 1 from notification_intent n where n.id = ? and "
-                        + ACCESS + " and " + GRADE_SOURCE + ")", Boolean.class, id));
+                        + ACCESS + " and " + GRADE_SOURCE + " and " + MATERIAL_SOURCE + ")", Boolean.class, id));
     }
 
     public void insert(UUID id, String recipient, UUID classId, String title, String body, String category,
@@ -135,7 +141,7 @@ public class NotificationEventStore {
                 select n.id, n.title, n.body, c.code, n.created_at, n.category, n.unread, n.legacy_id
                 from notification_event n join classes c on c.id = n.class_id
                 where n.recipient = ? and
-                """ + ACCESS + " and " + GRADE_SOURCE + " order by n.created_at desc, n.id desc",
+                """ + ACCESS + " and " + GRADE_SOURCE + " and " + MATERIAL_SOURCE + " order by n.created_at desc, n.id desc",
                 (rs, rowNum) -> new StoredNotification(new NotificationItemResponse(
                         "evt-" + rs.getObject("id", UUID.class), rs.getString("title"), rs.getString("body"),
                         rs.getString("code"), rs.getTimestamp("created_at").toInstant().toString(),
@@ -145,7 +151,7 @@ public class NotificationEventStore {
 
     public boolean markRead(UUID id, String recipient, boolean unread) {
         return jdbc.update("update notification_event n set unread = ? where n.id = ? and n.recipient = ? and "
-                + ACCESS + " and " + GRADE_SOURCE, unread, id, recipient) > 0;
+                + ACCESS + " and " + GRADE_SOURCE + " and " + MATERIAL_SOURCE, unread, id, recipient) > 0;
     }
 
     public Optional<PendingEmail> lockNextPendingEmail() {
@@ -168,7 +174,7 @@ public class NotificationEventStore {
     public boolean maySendEmail(UUID id) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 select exists (select 1 from notification_event n where n.id = ? and
-                """ + ACCESS + " and " + GRADE_SOURCE + """
+                """ + ACCESS + " and " + GRADE_SOURCE + " and " + MATERIAL_SOURCE + """
                   and (n.legacy_id is null or n.legacy_id not like 'att-%' or exists (
                     select 1 from attendance_sessions s
                     where n.legacy_id = 'att-' || s.id and s.class_id = n.class_id

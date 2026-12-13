@@ -587,10 +587,23 @@ V10_SCHEMA=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SEL
 pass "real V10 creates grade_drafts and original_filename with required app-role access"
 
 
-# 3k. Broken V11 migration fails in Wave 2 and leaves Postgres container untouched
-BROKEN_MIGRATIONS="$TMP_ROOT/migrations-v11-bad"
+# Verify additive V11 upgrade and retry against the V10 schema.
+cp "$MIGRATION_SOURCE"/V11__grade_draft_snapshot_and_notification_acceptance.sql "$PROBE_MIGRATIONS/"
+for attempt in 1 2; do
+  env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
+    BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+    MIGRATIONS_DIR="$PROBE_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
+done
+V11_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT count(*) FROM flyway_schema_history WHERE version = '11' AND success")
+[ "$V11_ROWS" = "1" ] || fail "expected exactly one successful V11 row"
+V11_SCHEMA=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND ((table_name='grade_drafts' AND column_name IN ('submission_id','submitted_at','snapshot_captured')) OR (table_name='submissions' AND column_name='grade_notification_pending'))")
+[ "$V11_SCHEMA" = "4" ] || fail "V11 schema incomplete"
+pass "V11 upgrade preserves V10 and is idempotent on retry"
+
+# 3k. Broken V12 migration fails in Wave 2 and leaves Postgres container untouched
+BROKEN_MIGRATIONS="$TMP_ROOT/migrations-v12-bad"
 cp -R "$PROBE_MIGRATIONS" "$BROKEN_MIGRATIONS"
-cat > "$BROKEN_MIGRATIONS/V11__broken_migration.sql" <<'SQL'
+cat > "$BROKEN_MIGRATIONS/V12__broken_migration.sql" <<'SQL'
 CREATE TABLE broken_syntax_here ( id INVALID_TYPE_XYZ );
 SQL
 
@@ -606,7 +619,7 @@ env \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   EXPECTED_POSTGRES_VOLUME="$PG_VOL" \
   "$CHECK_SCRIPT" verify-postgres-unchanged "$PG_CID_BEFORE" "$PG_STARTED_BEFORE" >/dev/null
-pass "broken V11 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
+pass "broken V12 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
 
 # 3l. preserve-rollback tags the exact running container Image ID and verifies resolution
 ROLLBACK_OUT=$(env \

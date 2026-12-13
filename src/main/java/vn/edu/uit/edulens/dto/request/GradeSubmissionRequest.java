@@ -18,7 +18,7 @@ public class GradeSubmissionRequest {
 
     private Boolean publishAll;
 
-    // SAVE_DRAFT, PUBLISH_ONE or PUBLISH_ALL. Null supports legacy clients.
+    // SAVE_DRAFT, PUBLISH_ONE or PUBLISH_ALL. Null always publishes one (legacy clients).
     private String action;
 
     public GradeSubmissionRequest(Double score, String feedback, Boolean publishAll) {

@@ -282,13 +282,11 @@ public class ClassService {
         int enrolledCount = members.size();
 
         List<ClassMemberItemResponse> warningStudents = new ArrayList<>();
-        Set<String> plan = plannedOccurrences(classId);
-        int plannedSessions = plan.size();
+        int plannedSessions = plannedSessionCount(classId);
         List<AttendanceSession> actualSessions = attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(classId);
         int completed = actualSessions == null ? 0 : (int) actualSessions.stream()
                 .filter(s -> s.getStatus() == SessionStatus.CLOSED)
-                .filter(s -> plan.isEmpty() || s.getOccurrenceKey() == null || plan.contains(s.getOccurrenceKey()))
-                .map(s -> s.getOccurrenceKey() == null ? s.getId().toString() : s.getOccurrenceKey()).distinct().count();
+                .count();
         int recorded = 0;
         int present = 0;
         List<Double> allScores = new ArrayList<>();
@@ -375,26 +373,33 @@ public class ClassService {
                 .build();
     }
 
-    int plannedSessionCount(UUID classId) { return plannedOccurrences(classId).size(); }
-
-    private Set<String> plannedOccurrences(UUID classId) {
+    // Count weekly occurrences arithmetically; never allocate one entry per week.
+    int plannedSessionCount(UUID classId) {
         List<ClassSchedule> schedules = classScheduleRepository == null ? List.of() : classScheduleRepository.findByCourseClassId(classId);
-        Set<String> occurrences = new java.util.HashSet<>();
+        Map<UUID, ClassSchedule> byId = new java.util.HashMap<>();
+        long count = 0;
         if (schedules != null) for (ClassSchedule schedule : schedules) {
-            if (schedule.getStartDate() == null || schedule.getEndDate() == null || schedule.getDayOfWeek() == null) continue;
-            java.time.LocalDate first = schedule.getStartDate().with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.of(schedule.getDayOfWeek())));
-            for (java.time.LocalDate d = first; !d.isAfter(schedule.getEndDate()); d = d.plusWeeks(1)) {
-                occurrences.add("schedule/" + schedule.getId() + "/" + d);
-            }
+            if (schedule.getStartDate() == null || schedule.getEndDate() == null || schedule.getDayOfWeek() == null
+                    || schedule.getDayOfWeek() < 1 || schedule.getDayOfWeek() > 7
+                    || schedule.getEndDate().isBefore(schedule.getStartDate())) continue;
+            if (byId.putIfAbsent(schedule.getId(), schedule) != null) continue;
+            long offset = Math.floorMod(schedule.getDayOfWeek() - schedule.getStartDate().getDayOfWeek().getValue(), 7);
+            long span = java.time.temporal.ChronoUnit.DAYS.between(schedule.getStartDate(), schedule.getEndDate());
+            if (offset <= span) count += 1 + (span - offset) / 7;
         }
+        Set<String> adjustments = new java.util.HashSet<>();
         if (scheduleExceptions != null) for (ScheduleException e : scheduleExceptions.findByCourseClassIdOrderByOriginalDateDesc(classId)) {
             if (e.getStatus() != vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus.PUBLISHED) continue;
-            if (e.getExceptionType() == vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.CANCELLED && e.getClassSchedule() != null)
-                occurrences.remove("schedule/" + e.getClassSchedule().getId() + "/" + e.getOriginalDate());
-            else if (e.getExceptionType() == vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.MAKEUP)
-                occurrences.add("makeup/" + e.getId());
+            if (e.getExceptionType() == vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.CANCELLED && e.getClassSchedule() != null) {
+                ClassSchedule schedule = byId.get(e.getClassSchedule().getId());
+                java.time.LocalDate date = e.getOriginalDate();
+                if (schedule != null && date != null && !date.isBefore(schedule.getStartDate()) && !date.isAfter(schedule.getEndDate())
+                        && date.getDayOfWeek().getValue() == schedule.getDayOfWeek()
+                        && adjustments.add("cancel/" + schedule.getId() + "/" + date)) count--;
+            } else if (e.getExceptionType() == vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.MAKEUP
+                    && adjustments.add("makeup/" + e.getId())) count++;
         }
-        return occurrences;
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(0, count));
     }
 
     @Transactional(readOnly = true)

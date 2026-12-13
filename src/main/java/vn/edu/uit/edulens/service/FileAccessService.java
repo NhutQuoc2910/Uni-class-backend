@@ -79,6 +79,23 @@ public class FileAccessService {
     }
 
     @Transactional(readOnly = true)
+    public java.util.Map<String, String> displayNamesForLinkedFiles(java.util.Collection<String> urls) {
+        java.util.Map<String, String> urlToKey = new java.util.HashMap<>();
+        for (String url : urls) {
+            StoragePath path = StoragePath.parse(url);
+            if (path != null) urlToKey.put(url, path.key());
+        }
+        if (urlToKey.isEmpty()) return java.util.Map.of();
+        java.util.Map<String, String> namesByKey = new java.util.HashMap<>();
+        for (StoredFile file : storedFiles.findAllById(new java.util.HashSet<>(urlToKey.values()))) {
+            if (file.getOriginalFilename() != null) namesByKey.put(file.getStorageKey(), file.getOriginalFilename());
+        }
+        java.util.Map<String, String> result = new java.util.HashMap<>();
+        urlToKey.forEach((url, key) -> { if (namesByKey.containsKey(key)) result.put(url, namesByKey.get(key)); });
+        return result;
+    }
+
+    @Transactional(readOnly = true)
     public Download requireDownload(String folder, String fileName, CustomUserDetails actor) {
         StoragePath path = new StoragePath(folder, fileName);
         StoredFile stored = storedFiles.findById(path.key())

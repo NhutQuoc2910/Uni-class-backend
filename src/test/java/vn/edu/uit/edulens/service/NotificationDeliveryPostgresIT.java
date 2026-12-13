@@ -87,6 +87,7 @@ class NotificationDeliveryPostgresIT {
     @Autowired private AcademicCodeIssuer academicCodes;
     @Autowired private AttendanceService attendance;
     @Autowired private AssignmentRepository assignments;
+    @Autowired private vn.edu.uit.edulens.repository.MaterialRepository materials;
     @Autowired private AssignmentService assignmentService;
     @Autowired private DeadlineReminderService reminders;
     @Autowired private AttendanceSessionRepository sessions;
@@ -166,7 +167,7 @@ class NotificationDeliveryPostgresIT {
         EmailService email = mock(EmailService.class);
         new NotificationOutboxWorker(events, transaction, email).dispatch();
 
-        verify(email).sendNotificationEmail(org.mockito.ArgumentMatchers.eq(student.getEmail()), org.mockito.ArgumentMatchers.eq("Notice"), org.mockito.ArgumentMatchers.contains("Thông báo đến"));
+        verify(email).sendNotificationEmail(student.getEmail());
         verifyNoMoreInteractions(email);
         assertThat(jdbc.queryForList("select email_status from notification_event where recipient = ? order by email_status",
                 String.class, student.getEmail())).containsExactly("CANCELLED", "SENT");
@@ -388,11 +389,92 @@ class NotificationDeliveryPostgresIT {
         intents.dispatch();
         jdbc.update("update notification_event set email_status = 'PENDING' where recipient = ?", student.getEmail());
         EmailService mail = mock(EmailService.class);
-        new NotificationOutboxWorker(events, transaction, mail).dispatch();
+        var worker = new NotificationOutboxWorker(events, transaction, mail);
+        org.springframework.test.util.ReflectionTestUtils.setField(worker, "detailedEmailEnabled", true);
+        worker.dispatch();
         var body = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(mail).sendNotificationEmail(eq(student.getEmail()), eq("Có điểm mới: Final assignment"), body.capture());
         assertThat(body.getValue()).contains(student.getFullName(), student.getStudentId(), course.getCode(),
                 course.getName(), assignment.getTitle()).doesNotContain("PRIVATE-FEEDBACK-DO-NOT-EMAIL", "Điểm: 8.5");
+    }
+
+    @Test
+    void identicalGradeRetriesOnlyUntilIntentIsAccepted() {
+        Assignment assignment = assignment();
+        doThrow(new DataAccessResourceFailureException("temporary queue outage")).doCallRealMethod()
+                .when(events).enqueue(anyList(), eq(course.getId()), anyString(), anyString(), eq("GRADE"),
+                        anyString(), any(Instant.class), anyBoolean());
+        grade(assignment, 8.0, "Same feedback");
+        assertThat(jdbc.queryForObject("select grade_notification_pending from submissions where assignment_id=?", Boolean.class, assignment.getId())).isTrue();
+        assertThat(jdbc.queryForObject("select count(*) from notification_intent where class_id=?", Integer.class, course.getId())).isZero();
+        grade(assignment, 8.0, "Same feedback");
+        assertThat(jdbc.queryForObject("select grade_notification_pending from submissions where assignment_id=?", Boolean.class, assignment.getId())).isFalse();
+        grade(assignment, 8.0, "Same feedback");
+        assertThat(jdbc.queryForObject("select count(*) from notification_intent where class_id=?", Integer.class, course.getId())).isEqualTo(1);
+    }
+
+    @Test
+    void legacyFlagsPublishOnlyRequestedStudentAndExplicitBulkConsumesCurrentDrafts() {
+        Assignment assignment = assignment();
+        User second = transaction.execute(status -> {
+            User u = account(Role.ROLE_STUDENT, "major-information-systems");
+            members.save(ClassMember.builder().courseClass(course).student(u).build());
+            return u;
+        });
+        assignmentService.gradeSubmission(assignment.getId(), second.getId(), lecturer.getId(),
+                GradeSubmissionRequest.builder().score(7.0).action("SAVE_DRAFT").build());
+        for (boolean legacyFlag : new boolean[]{false, true}) {
+            var result = assignmentService.gradeSubmission(assignment.getId(), student.getId(), lecturer.getId(),
+                    GradeSubmissionRequest.builder().score(8.0).publishAll(legacyFlag).build());
+            assertThat(result.getGradedCount()).isEqualTo(1);
+            assertThat(assignmentService.getAssignmentDetail(assignment.getId(), second.getId(), Role.ROLE_STUDENT).getScore()).isNull();
+        }
+        var result = assignmentService.gradeSubmission(assignment.getId(), student.getId(), lecturer.getId(),
+                GradeSubmissionRequest.builder().score(8.0).action("PUBLISH_ALL").build());
+        assertThat(result.getGradedCount()).isEqualTo(2);
+        assertThat(assignmentService.getAssignmentDetail(assignment.getId(), second.getId(), Role.ROLE_STUDENT).getScore()).isEqualTo(7.0);
+    }
+
+    @Test
+    void resubmissionRequiresReconfirmationBeforeDraftCanBePublished() {
+        Assignment assignment = assignment();
+        grade(assignment, 6.0, "Official");
+        assignmentService.gradeSubmission(assignment.getId(), student.getId(), lecturer.getId(),
+                GradeSubmissionRequest.builder().score(8.0).action("SAVE_DRAFT").build());
+        jdbc.update("update submissions set submitted_at=submitted_at + interval '1 minute', file_url='https://example.test/new.pdf' where assignment_id=?", assignment.getId());
+        org.junit.jupiter.api.Assertions.assertThrows(vn.edu.uit.edulens.exception.AppException.class,
+                () -> assignmentService.gradeSubmission(assignment.getId(), student.getId(), lecturer.getId(),
+                        GradeSubmissionRequest.builder().score(8.0).action("PUBLISH_ALL").build()));
+        assertThat(assignmentService.getAssignmentDetail(assignment.getId(), student.getId(), Role.ROLE_STUDENT).getScore()).isEqualTo(6.0);
+        assertThat(jdbc.queryForObject("select count(*) from grade_drafts where assignment_id=?", Integer.class, assignment.getId())).isEqualTo(1);
+        assignmentService.gradeSubmission(assignment.getId(), student.getId(), lecturer.getId(),
+                GradeSubmissionRequest.builder().score(9.0).action("SAVE_DRAFT").build());
+        assignmentService.gradeSubmission(assignment.getId(), student.getId(), lecturer.getId(),
+                GradeSubmissionRequest.builder().score(9.0).action("PUBLISH_ONE").build());
+        assertThat(assignmentService.getAssignmentDetail(assignment.getId(), student.getId(), Role.ROLE_STUDENT).getScore()).isEqualTo(9.0);
+    }
+
+    @Test
+    void removedMaterialIsNotListedOrSentAndPendingIntentIsDiscarded() {
+        var material = materials.save(vn.edu.uit.edulens.entity.Material.builder().courseClass(course)
+                .title("Withdrawn material").fileUrl("https://example.test/file.pdf").fileType("PDF").build());
+        var payload = Map.of("type", "MATERIAL", "materialId", material.getId().toString());
+        notifications.notifyUser(student.getEmail(), course.getId(), material.getTitle(), "New material", payload);
+        intents.dispatch();
+        var id = jdbc.queryForObject("select id from notification_event where recipient=?", UUID.class, student.getEmail());
+        assertThat(events.listFor(student.getEmail())).hasSize(1);
+        notifications.notifyUser(student.getEmail(), course.getId(), material.getTitle(), "New material", payload);
+        materials.delete(material);
+        assertThat(events.listFor(student.getEmail())).isEmpty();
+        assertThat(events.maySendEmail(id)).isFalse();
+        assertThat(events.markRead(id, student.getEmail(), false)).isFalse();
+        intents.dispatch();
+        assertThat(jdbc.queryForObject("select count(*) from notification_intent where class_id=?", Integer.class, course.getId())).isZero();
+        jdbc.update("update notification_event set email_status='PENDING' where id=?", id);
+        var mail = mock(EmailService.class);
+        new NotificationOutboxWorker(events, transaction, mail).dispatch();
+        verifyNoInteractions(mail);
+        assertThat(jdbc.queryForObject("select email_status from notification_event where id=?", String.class, id)).isEqualTo("CANCELLED");
     }
 
     private Assignment assignment() {

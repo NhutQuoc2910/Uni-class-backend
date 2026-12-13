@@ -44,3 +44,13 @@ SMTP retries are limited to ten attempts. Delivery can fail or produce duplicate
 - Bổ sung test thống kê chưa điểm danh, email điểm không lộ dữ liệu, test V2 về nháp/công bố và tên tệp. Không bỏ qua test cũ để đạt PASS.
 - CI/CD workflow của a0163c0 không thay đổi. Workflow main hiện đặt FLYWAY_DEPLOY_MODE=migrate, có thể tự áp dụng migration khi merge/push main. Chỉ tạo draft PR để chạy CI; không merge hoặc chạy CD Production khi chưa phê duyệt và có backup.
 - Kiểm tra cú pháp 248 Java file thành công; Maven wrapper bị lỗi DNS; deployment regression 10 ca đầu PASS, phần Docker bị chặn. Chưa xác nhận compile/test/IT runtime của V3; cần chạy Windows và CI. Không push hoặc deploy thật.
+
+## Bugfix V4 — CodeRabbit review of 0c33ac5
+
+- Preserve legacy one-student publication; require explicit action for drafts/bulk. Android merged bugfix already sends action.
+- Capture draft submission identity and submitted timestamp; reject stale/unknown snapshots before any explicit publication, then require review and resave.
+- Persist grade notification acceptance independently of grade value; retry identical publication if intent acceptance failed, suppress duplicates after acceptance.
+- Count planned weekly meetings arithmetically; use all CLOSED sessions for completed and eligible student-session counts. Historical sessions may exceed the current plan; Android caps its progress bar at 100%.
+- Remove misleading modified-date arrow; batch managed submission filename lookups; hide withdrawn materials in intent materialization, REST reads/mark-read, and email delivery.
+- Require separate NOTIFICATION_DETAILED_EMAIL_ENABLED=true opt-in for detailed academic email, including eligible queued backlog; generic by default.
+- Add V11 without rewriting V1–V10, and regression tests. Runtime Maven and PostgreSQL verification remain required.

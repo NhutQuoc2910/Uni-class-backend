@@ -35,8 +35,8 @@ public class NotificationService {
     }
 
     @Transactional
-    public void notifyGrade(String recipient, UUID classId, UUID submissionId) {
-        notifyUser(recipient, classId, null, null, Map.of("type", "GRADE", "submissionId", submissionId.toString()));
+    public boolean notifyGrade(String recipient, UUID classId, UUID submissionId) {
+        return notifyUser(recipient, classId, null, null, Map.of("type", "GRADE", "submissionId", submissionId.toString()));
     }
 
     @Transactional
