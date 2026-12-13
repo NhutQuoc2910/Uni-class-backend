@@ -219,7 +219,8 @@ public class NotificationEventStore {
     }
 
     public EmailDetails loadEmailDetails(UUID id) {
-        return jdbc.queryForObject("""
+        // Preserve the outbox and access locks so the caller can record backoff on a SQL failure.
+        return withSavepoint(() -> jdbc.queryForObject("""
                 select case when n.category = 'GRADE' and a.title is not null
                             then 'Có điểm mới: ' || a.title else n.title end as title,
                        case when n.category = 'GRADE' and a.title is not null
@@ -231,7 +232,7 @@ public class NotificationEventStore {
                 left join assignments a on a.id = s.assignment_id
                 where n.id = ?
                 """, (rs, row) -> new EmailDetails(rs.getString("title"), rs.getString("body"),
-                rs.getString("class_label"), rs.getString("full_name"), rs.getString("student_id")), id);
+                rs.getString("class_label"), rs.getString("full_name"), rs.getString("student_id")), id));
     }
 
     public boolean maySendEmail(UUID id) {

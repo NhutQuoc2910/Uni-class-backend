@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -209,7 +210,9 @@ class StorageAccessPostgresIT {
         var bytes = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", bytes);
         String avatar = upload(student, "avatars",
-                new MockMultipartFile("file", "picked.bin", "application/octet-stream", bytes.toByteArray()));
+                new MockMultipartFile("file", "profile-fixture.bin", "application/octet-stream", bytes.toByteArray()));
+        String avatarKey = avatar.substring(avatar.lastIndexOf('/') + 1);
+        assertThat(avatarKey).matches("[0-9a-f-]{36}[.]png");
 
         mvc.perform(get(avatar)).andExpect(status().isUnauthorized());
         download(avatar, student).andExpect(status().isOk());
@@ -218,6 +221,7 @@ class StorageAccessPostgresIT {
         updateAvatar(student, avatar).andExpect(status().isOk());
 
         mvc.perform(get(avatar)).andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"avatar.png\""))
                 .andExpect(content().contentType("image/png"))
                 .andExpect(content().bytes(bytes.toByteArray()))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"));

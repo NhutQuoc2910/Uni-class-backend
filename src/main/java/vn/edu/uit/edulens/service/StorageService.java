@@ -82,6 +82,7 @@ public class StorageService {
         }
 
         String cleanFolder = StoragePath.uploadFolder(folder);
+        boolean avatar = "avatars".equals(cleanFolder);
         String originalName = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
         originalName = originalName.replace('\\', '/');
         originalName = originalName.substring(originalName.lastIndexOf('/') + 1).replaceAll("[\\p{Cntrl}]", "");
@@ -92,7 +93,7 @@ public class StorageService {
         if (!inferExtension && !CONTENT_TYPES.containsKey(extension)) {
             throw new AppException(ErrorCode.INVALID_FILE_TYPE);
         }
-        if (inferExtension && !cleanFolder.equals("avatars")) {
+        if (inferExtension && !avatar) {
             extension = extensionFromContentType(file.getContentType());
         }
 
@@ -116,13 +117,16 @@ public class StorageService {
             if (size > MAX_FILE_SIZE) {
                 throw new AppException(ErrorCode.FILE_TOO_LARGE);
             }
-            if (cleanFolder.equals("avatars")) {
+            if (avatar) {
                 extension = detectAvatarExtension(temp);
             }
             String contentType = CONTENT_TYPES.get(extension);
-            String sanitized = baseName.replaceAll("[^A-Za-z0-9_-]", "_");
-            String displayName = sanitized.substring(0, Math.min(sanitized.length(), 50));
-            StoragePath path = new StoragePath(cleanFolder, UUID.randomUUID() + "-" + displayName + "." + extension);
+            String storageName = UUID.randomUUID().toString();
+            if (!avatar) {
+                String sanitized = baseName.replaceAll("[^A-Za-z0-9_-]", "_");
+                storageName += "-" + sanitized.substring(0, Math.min(sanitized.length(), 50));
+            }
+            StoragePath path = new StoragePath(cleanFolder, storageName + "." + extension);
             Path target = folderPath.resolve(path.fileName());
             Files.move(temp, target, ATOMIC_MOVE);
             written = target;

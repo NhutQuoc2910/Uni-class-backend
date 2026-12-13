@@ -60,3 +60,10 @@ Công bố hoặc tải lại | Nhóm khớp được công bố trong một gia
 - [ ] Rời lớp rồi ghi danh lại trước khi worker xử lý. Chỉ thông báo của lần ghi danh hiện tại xuất hiện và đủ điều kiện gửi.
 - [ ] Gỡ thành viên hoặc xóa tài liệu trước lúc worker có khóa làm email chi tiết bị hủy. Khi worker có khóa trước, hai thao tác phải được tuần tự hóa cho đến lúc SMTP trả về. Kiểm thử gửi mail dùng SMTP giả lập.
 - [ ] Chạy Maven với JDK 21, bộ PostgreSQL 16 IT và diễn tập Flyway từ các phiên bản đã phát hành.
+
+## 3. Tên tệp avatar công khai và lỗi đọc email
+
+> [!DECISION]
+> Avatar mới dùng UUID trong đường dẫn công khai. Header khi tải avatar công khai dùng tên trung tính theo định dạng ảnh, kể cả khi metadata còn tên gốc. URL đã lưu vẫn phục vụ ảnh đang gắn. Tệp riêng tiếp tục trả tên gốc.
+
+Đặt truy vấn đọc chi tiết email dưới savepoint hiện có. Nếu PostgreSQL hủy truy vấn, worker rollback về savepoint, giữ các khóa đã lấy trước đó, ghi số lần thử và hẹn lần thử sau. Email hợp lệ kế tiếp tiếp tục được xử lý trong cùng lượt chạy.

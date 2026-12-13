@@ -59,3 +59,10 @@ Xác minh | Chạy Maven, PostgreSQL 16 IT và diễn tập Flyway, rồi cập 
 - [x] Kiểm tra diff cuối, bảng migration và nhánh nguồn của PR trước khi cập nhật.
 
 Kết quả cục bộ: 197 ca Maven, 137 ca tích hợp trên PostgreSQL 16.16 và 39 ca diễn tập deploy/Flyway đều đạt. SHA và kết quả CI của lần cập nhật được ghi trên [PR #13](https://github.com/NhutQuoc2910/Uni-class-backend/pull/13).
+
+## Task 5 · Bảo vệ tên avatar và giữ hàng đợi email chạy tiếp
+
+- [x] Thêm kiểm thử cho avatar mới có URL chỉ chứa UUID và đuôi ảnh, cùng response avatar công khai cũ có tên trung tính trong header. Giữ các ca kiểm tra tên gốc Unicode của tệp riêng.
+- [x] Dùng PostgreSQL gây lỗi ngay tại truy vấn đọc email đầu hàng đợi. Kiểm tra email đó tăng số lần thử và được hoãn, còn email kế tiếp được gửi trong cùng lượt.
+- [x] Sửa cách đặt tên avatar tại upload và download. Bọc truy vấn email chi tiết bằng savepoint đã có. Chạy Maven, PostgreSQL 16 và xác minh báo cáo tích hợp.
+Kết quả cục bộ gồm 198 ca Maven và 138 ca tích hợp PostgreSQL 16.16. Theo dõi CI và review của commit mới trên [PR #13](https://github.com/NhutQuoc2910/Uni-class-backend/pull/13).

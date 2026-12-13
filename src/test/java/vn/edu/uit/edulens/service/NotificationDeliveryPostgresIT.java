@@ -16,6 +16,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.test.annotation.DirtiesContext;
@@ -853,6 +854,38 @@ class NotificationDeliveryPostgresIT {
         notifications.notifyUser(student.getEmail(), course.getId(), material.getTitle(), "",
                 Map.of("type", "MATERIAL", "materialId", material.getId().toString()));
         assertDetailedEmailCancelledAfter(() -> classService.deleteMaterial(course.getId(), material.getId(), lecturer.getId()));
+    }
+
+    @Test
+    void emailDetailQueryFailureDefersOneMessageAndContinuesDispatch() {
+        notifications.notifyUser(student.getEmail(), course.getId(), "First notice", "First body", Map.of());
+        notifications.notifyUser(student.getEmail(), course.getId(), "Next notice", "Next body", Map.of());
+        intents.dispatch();
+        UUID failedId = jdbc.queryForObject("""
+                update notification_event set email_status = 'PENDING', next_attempt = now() - interval '1 minute'
+                where recipient = ? and title = 'First notice' returning id
+                """, UUID.class, student.getEmail());
+        UUID nextId = jdbc.queryForObject("""
+                update notification_event set email_status = 'PENDING'
+                where recipient = ? and title = 'Next notice' returning id
+                """, UUID.class, student.getEmail());
+
+        // Fail the detail query inside the real worker transaction. PostgreSQL aborts the statement's transaction scope.
+        doAnswer(ignored -> jdbc.queryForObject("select 1 / 0", Integer.class))
+                .when(jdbc).queryForObject(argThat(sql -> sql != null && sql.contains("as class_label")),
+                        org.mockito.ArgumentMatchers.<RowMapper<NotificationEventStore.EmailDetails>>any(), eq(failedId));
+        EmailService mail = mock(EmailService.class);
+
+        detailedWorker(mail).dispatch();
+
+        assertThat(emailStatus(failedId)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("select attempts from notification_event where id = ?", Integer.class, failedId))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("select next_attempt > now() from notification_event where id = ?",
+                Boolean.class, failedId)).isTrue();
+        assertThat(emailStatus(nextId)).isEqualTo("SENT");
+        verify(mail).sendNotificationEmail(eq(student.getEmail()), eq("Next notice"), anyString());
+        verifyNoMoreInteractions(mail);
     }
 
     @Test

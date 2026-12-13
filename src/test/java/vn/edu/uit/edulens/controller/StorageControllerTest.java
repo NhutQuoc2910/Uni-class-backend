@@ -87,6 +87,25 @@ public class StorageControllerTest {
     }
 
     @Test
+    void publicAvatarUsesNeutralFilenameEvenForAnExistingUrl() throws Exception {
+        byte[] bytes = {1, 2, 3};
+        String storedName = "3f46da04-profile-fixture.png";
+        StoredFile stored = new StoredFile("avatars/" + storedName, UUID.randomUUID(),
+                "image/png", bytes.length, Instant.now(), Instant.now(), "Ảnh hồ sơ riêng.png");
+        when(fileAccess.requireDownload("avatars", storedName, null))
+                .thenReturn(new FileAccessService.Download(stored, true));
+        when(storageService.loadFileAsResource("avatars", storedName))
+                .thenReturn(new ByteArrayResource(bytes));
+
+        mockMvc.perform(get("/api/v1/storage/files/avatars/" + storedName))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"avatar.png\""))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(content().contentType("image/png"))
+                .andExpect(content().bytes(bytes));
+    }
+
+    @Test
     void privateFileUsesOriginalAsciiFilename() throws Exception {
         assertOriginalFilename("Lecture notes.pdf", false);
     }
