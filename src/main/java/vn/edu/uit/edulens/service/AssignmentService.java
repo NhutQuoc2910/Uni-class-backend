@@ -265,7 +265,7 @@ public class AssignmentService {
         }
 
         if (gradeJdbc != null) {
-            var drafts = loadDrafts(assignmentId, cc.getId());
+            var drafts = loadDrafts(assignmentId, cc.getId(), null);
             Map<UUID, DraftGrade> draftsByStudent = new LinkedHashMap<>();
             for (DraftGrade draft : drafts) draftsByStudent.put(draft.studentId(), draft);
             String currentDraftsVersion = currentDraftsVersion(drafts);
@@ -319,9 +319,9 @@ public class AssignmentService {
             throw new AppException(ErrorCode.INVALID_INPUT, "Thao tác chấm điểm không hợp lệ");
         }
         boolean publishAll = "PUBLISH_ALL".equals(action);
-        boolean publishOne = "PUBLISH_ONE".equals(action);
+        boolean saveDraft = "SAVE_DRAFT".equals(action);
         var existing = submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId);
-        if ((!publishAll && existing.isEmpty()) || "SAVE_DRAFT".equals(action)) {
+        if ((!publishAll && existing.isEmpty()) || saveDraft) {
             classAccess.requireCurrentStudent(course.getId(), studentId);
         }
 
@@ -334,7 +334,7 @@ public class AssignmentService {
         }
 
         if (!StringUtils.hasText(request.getSubmissionVersion())
-                || (publishOne && !StringUtils.hasText(request.getDraftVersion()))
+                || (!publishAll && !StringUtils.hasText(request.getDraftVersion()))
                 || (publishAll && !StringUtils.hasText(request.getDraftBatchVersion()))) {
             throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng tải lại danh sách để xác nhận phiên bản chấm điểm.");
         }
@@ -342,7 +342,14 @@ public class AssignmentService {
             throw new AppException(ErrorCode.GRADING_VERSION_CONFLICT);
         }
 
-        if ("SAVE_DRAFT".equals(action)) {
+        var drafts = loadDrafts(assignmentId, classId, publishAll ? null : studentId);
+        var selectedDraft = drafts.stream().filter(draft -> draft.studentId().equals(studentId))
+                .findFirst().orElse(null);
+        if (!publishAll && !request.getDraftVersion().equals(draftVersion(selectedDraft))) {
+            throw new AppException(ErrorCode.GRADING_VERSION_CONFLICT);
+        }
+
+        if (saveDraft) {
             gradeJdbc.update("""
                     insert into grade_drafts(assignment_id, student_id, score, feedback, submission_id, submitted_at, snapshot_captured, revision)
                     values (?, ?, ?, ?, ?, ?, true, ?)
@@ -354,12 +361,9 @@ public class AssignmentService {
             return getAssignmentSubmissions(assignmentId, lecturerId);
         }
 
-        var drafts = loadDrafts(assignmentId, classId);
         var applicableDrafts = drafts.stream()
-                .filter(draft -> draft.studentId().equals(studentId) || (publishAll && draft.currentStudent()))
+                .filter(draft -> draft.studentId().equals(studentId) || draft.currentStudent())
                 .toList();
-        var selectedDraft = applicableDrafts.stream().filter(draft -> draft.studentId().equals(studentId))
-                .findFirst().orElse(null);
         if (publishAll) {
             if (existing.isEmpty() && selectedDraft == null) {
                 classAccess.requireCurrentStudent(classId, studentId);
@@ -369,8 +373,6 @@ public class AssignmentService {
                     || (existing.isEmpty() && selectedDraft != null && !selectedDraft.currentStudent())) {
                 throw new AppException(ErrorCode.GRADING_VERSION_CONFLICT);
             }
-        } else if (!request.getDraftVersion().equals(draftVersion(selectedDraft))) {
-            throw new AppException(ErrorCode.GRADING_VERSION_CONFLICT);
         }
 
         // Check the drafts under the same class lock as resubmission before writing grades.
@@ -387,7 +389,7 @@ public class AssignmentService {
         return getAssignmentSubmissions(assignmentId, lecturerId);
     }
 
-    private List<DraftGrade> loadDrafts(UUID assignmentId, UUID classId) {
+    private List<DraftGrade> loadDrafts(UUID assignmentId, UUID classId, UUID studentId) {
         return gradeJdbc.query("""
                 select draft.student_id, draft.score, draft.feedback, draft.submission_id, draft.submitted_at,
                        draft.snapshot_captured, draft.revision,
@@ -395,13 +397,14 @@ public class AssignmentService {
                                where member.class_id = ? and member.student_id = draft.student_id) as current_student
                 from grade_drafts draft
                 where draft.assignment_id = ?
+                  and draft.student_id = coalesce(cast(? as uuid), draft.student_id)
                 order by draft.student_id
                 """, (rs, row) -> {
             var submittedAt = rs.getTimestamp("submitted_at");
             return new DraftGrade(rs.getObject("student_id", UUID.class), rs.getDouble("score"), rs.getString("feedback"),
                     rs.getObject("submission_id", UUID.class), submittedAt == null ? null : submittedAt.toInstant(),
                     rs.getBoolean("snapshot_captured"), rs.getObject("revision", UUID.class), rs.getBoolean("current_student"));
-        }, classId, assignmentId);
+        }, classId, assignmentId, studentId);
     }
 
     private void requireCurrentDraft(UUID assignmentId, DraftGrade draft) {

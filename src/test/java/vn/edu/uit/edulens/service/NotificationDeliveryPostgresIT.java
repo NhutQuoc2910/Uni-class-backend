@@ -410,6 +410,9 @@ class NotificationDeliveryPostgresIT {
                 .andExpect(status().isBadRequest());
         performGrade(assignment, student, Map.of("action", "PUBLISH_ONE", "score", 8))
                 .andExpect(status().isBadRequest());
+        var missingSaveVersion = gradingRequest(assignment, student, "SAVE_DRAFT", 8);
+        missingSaveVersion.remove("draftVersion");
+        performGrade(assignment, student, missingSaveVersion).andExpect(status().isBadRequest());
         var missingDraftVersion = gradingRequest(assignment, student, "PUBLISH_ONE", 8);
         missingDraftVersion.remove("draftVersion");
         performGrade(assignment, student, missingDraftVersion).andExpect(status().isBadRequest());
@@ -468,6 +471,35 @@ class NotificationDeliveryPostgresIT {
     }
 
     @Test
+    void savingFromAnOlderViewCannotOverwriteTheFirstDraft() throws Exception {
+        var assignment = assignment();
+        var first = gradingRequest(assignment, student, "SAVE_DRAFT", 7);
+        first.put("feedback", "First session");
+        var stale = gradingRequest(assignment, student, "SAVE_DRAFT", 9);
+        stale.put("feedback", "Second session");
+
+        performGrade(assignment, student, first).andExpect(status().isOk());
+        performGrade(assignment, student, stale).andExpect(status().isConflict());
+
+        var row = gradingRow(assignment, student);
+        assertThat(row.path("draftScore").asDouble()).isEqualTo(7.0);
+        assertThat(row.path("draftFeedback").asText()).isEqualTo("First session");
+    }
+
+    @Test
+    void savingFromAnOlderViewCannotReplaceAnUpdatedDraft() throws Exception {
+        var assignment = assignment();
+        performGrade(assignment, student, gradingRequest(assignment, student, "SAVE_DRAFT", 7))
+                .andExpect(status().isOk());
+        var stale = gradingRequest(assignment, student, "SAVE_DRAFT", 8);
+
+        performGrade(assignment, student, gradingRequest(assignment, student, "SAVE_DRAFT", 9))
+                .andExpect(status().isOk());
+        performGrade(assignment, student, stale).andExpect(status().isConflict());
+        assertThat(gradingRow(assignment, student).path("draftScore").asDouble()).isEqualTo(9.0);
+    }
+
+    @Test
     void publishingOneRejectsADraftSavedAfterTheRowWasReviewed() throws Exception {
         var assignment = assignment();
         grade(assignment, 6.0, "Official");
@@ -487,11 +519,12 @@ class NotificationDeliveryPostgresIT {
     @Test
     void publishingOneRejectsAnIdenticalDraftResaveAfterReview() throws Exception {
         var assignment = assignment();
-        var draft = gradingRequest(assignment, student, "SAVE_DRAFT", 7);
-        performGrade(assignment, student, draft).andExpect(status().isOk());
+        performGrade(assignment, student, gradingRequest(assignment, student, "SAVE_DRAFT", 7))
+                .andExpect(status().isOk());
         var approved = gradingRequest(assignment, student, "PUBLISH_ONE", 7);
 
-        performGrade(assignment, student, draft).andExpect(status().isOk());
+        performGrade(assignment, student, gradingRequest(assignment, student, "SAVE_DRAFT", 7))
+                .andExpect(status().isOk());
         performGrade(assignment, student, approved).andExpect(status().isConflict());
 
         var row = gradingRow(assignment, student);
@@ -524,11 +557,12 @@ class NotificationDeliveryPostgresIT {
     void savingIdenticalContentInvalidatesAnUnpublishedBatch() throws Exception {
         var assignment = assignment();
         var second = addGradingStudent();
-        var draft = gradingRequest(assignment, second, "SAVE_DRAFT", 7);
-        performGrade(assignment, second, draft).andExpect(status().isOk());
+        performGrade(assignment, second, gradingRequest(assignment, second, "SAVE_DRAFT", 7))
+                .andExpect(status().isOk());
         var approvedBatch = gradingRequest(assignment, student, "PUBLISH_ALL", 8);
 
-        performGrade(assignment, second, draft).andExpect(status().isOk());
+        performGrade(assignment, second, gradingRequest(assignment, second, "SAVE_DRAFT", 7))
+                .andExpect(status().isOk());
         performGrade(assignment, student, approvedBatch).andExpect(status().isConflict());
 
         assertThat(gradingRow(assignment, second).path("score").isNull()).isTrue();
@@ -916,7 +950,7 @@ class NotificationDeliveryPostgresIT {
                 "action", action, "score", score, "submissionVersion", row.path("submissionVersion").asText()));
         if (action.equals("PUBLISH_ALL")) {
             request.put("draftBatchVersion", row.path("draftBatchVersion").asText());
-        } else if (action.equals("PUBLISH_ONE")) {
+        } else {
             request.put("draftVersion", row.path("draftVersion").asText());
         }
         return request;
