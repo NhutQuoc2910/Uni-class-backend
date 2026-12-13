@@ -366,7 +366,7 @@ public class AssignmentService {
                 .submissionId(sub != null ? sub.getId() : null)
                 .studentId(student != null ? student.getId() : null)
                 .studentName(fullName)
-                .studentCode(ClassService.extractStudentCode(student))
+                .studentCode(student.getStudentId())
                 .avatarInitial(ClassService.extractLecturerInitial(fullName))
                 .submitted(submitted)
                 .late(late)

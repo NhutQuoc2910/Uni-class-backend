@@ -82,8 +82,8 @@ class SchemaBootstrapPostgresIT {
     private void insertCourse(Connection connection, UUID lecturer, UUID course) throws SQLException {
         try (var statement = connection.prepareStatement("""
                 INSERT INTO users (id, email, full_name, password_hash, role, status,
-                                   otp_failed_attempts, created_at, updated_at)
-                VALUES (?, ?, 'Test lecturer', 'unused', 'ROLE_LECTURER', 'ACTIVE', 0, now(), now())
+                                   otp_failed_attempts, created_at, updated_at, lecturer_id, academic_issue_year, academic_unit_key)
+                VALUES (?, ?, 'Test lecturer', 'unused', 'ROLE_LECTURER', 'ACTIVE', 0, now(), now(), 'GV9203001', 2092, 'faculty-information-systems')
                 """)) {
             statement.setObject(1, lecturer);
             statement.setString(2, lecturer + "@example.invalid");

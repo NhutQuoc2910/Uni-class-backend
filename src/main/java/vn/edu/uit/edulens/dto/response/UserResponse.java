@@ -23,6 +23,8 @@ public class UserResponse {
     private String avatarUrl;
     private String studentId;
     private String lecturerId;
+    private Integer academicIssueYear;
+    private String academicUnitName;
     private String faculty;
     private String cohort;
     private String educationProgram;
@@ -42,6 +44,8 @@ public class UserResponse {
                 .avatarUrl(user.getAvatarUrl())
                 .studentId(user.getStudentId())
                 .lecturerId(user.getLecturerId())
+                .academicIssueYear(user.getAcademicIssueYear())
+                .academicUnitName(user.getAcademicUnitName())
                 .faculty(user.getFaculty())
                 .cohort(user.getCohort())
                 .educationProgram(user.getEducationProgram())

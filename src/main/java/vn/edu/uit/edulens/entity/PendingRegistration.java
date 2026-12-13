@@ -44,6 +44,9 @@ public class PendingRegistration {
     @Column(nullable = false, length = 30)
     private Role role;
 
+    @Column(name = "academic_unit_key", length = 80)
+    private String academicUnitKey;
+
     // OTP đã được mã hóa, không lưu OTP gốc
     @Column(name = "otp_hash", nullable = false)
     private String otpHash;

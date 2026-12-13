@@ -29,8 +29,8 @@ class AdminSearchPostgresIT {
         UUID user = UUID.randomUUID();
         jdbc.update("""
                 insert into users(id, full_name, email, lecturer_id, role, status, password_hash,
-                                  created_at, updated_at, otp_failed_attempts)
-                values (?, 'Điện An', 'dien@example.test', '00118', 'ROLE_LECTURER', 'ACTIVE', 'test', now(), now(), 0)
+                                  created_at, updated_at, otp_failed_attempts, academic_issue_year, academic_unit_key)
+                values (?, 'Điện An', 'dien@example.test', 'GV9203118', 'ROLE_LECTURER', 'ACTIVE', 'test', now(), now(), 0, 2092, 'faculty-information-systems')
                 """, user);
         UUID course = UUID.randomUUID();
         String code = "SEARCH-" + course;
@@ -57,17 +57,17 @@ class AdminSearchPostgresIT {
         UUID student = UUID.randomUUID();
         jdbc.update("""
                 insert into users(id, full_name, email, student_id, role, status, password_hash,
-                                  created_at, updated_at, otp_failed_attempts)
-                values (?, 'Sinh viên', 'sv@example.test', '001234', 'ROLE_STUDENT', 'ACTIVE', 'test', now(), now(), 0)
+                                  created_at, updated_at, otp_failed_attempts, academic_issue_year, academic_unit_key)
+                values (?, 'Sinh viên', 'sv@example.test', 'SV9206234', 'ROLE_STUDENT', 'ACTIVE', 'test', now(), now(), 0, 2092, 'major-information-systems')
                 """, student);
-        assertThat(search.search("001234")).first().extracting(AdminSearchItem::id).isEqualTo(student);
+        assertThat(search.search("sv9206234")).first().extracting(AdminSearchItem::id).isEqualTo(student);
         jdbc.update("""
                 insert into classes(id,lecturer_id,name,code,semester,invite_code,status,created_at)
                 values (gen_random_uuid(),?,'Lớp học kỳ cũ',?,'HK1','SEARCHHK1','ARCHIVED',now())
                 """, user, code + ".1");
         assertThat(search.search(code)).extracting(AdminSearchItem::subtitle)
                 .contains(code + " · HK2", code + ".1 · HK1");
-        assertThat(search.search("00118")).first().extracting(AdminSearchItem::id).isEqualTo(user);
+        assertThat(search.search("gv9203118")).first().extracting(AdminSearchItem::id).isEqualTo(user);
         assertThat(search.search("DIEN@example.test")).first().extracting(AdminSearchItem::id).isEqualTo(user);
         assertThat(search.search("%_")).hasSize(2);
         assertThat(search.search("unique-body-marker")).isEmpty();

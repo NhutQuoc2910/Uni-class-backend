@@ -148,6 +148,7 @@ class LecturerFlowServiceTest {
     @Test
     @DisplayName("getClassMembers & removeClassMember: Liệt kê thành viên kèm chuyên cần/điểm TB và xóa sinh viên")
     void getClassMembersAndRemove_Success() {
+        student1.setStudentId("SV2606003");
         ClassMember cm1 = ClassMember.builder().id(UUID.randomUUID()).courseClass(activeClass).student(student1).build();
         ClassMember cm2 = ClassMember.builder().id(UUID.randomUUID()).courseClass(activeClass).student(student2).build();
 
@@ -190,14 +191,14 @@ class LecturerFlowServiceTest {
 
         assertEquals(2, members.size());
         ClassMemberItemResponse m1 = members.get(0);
-        assertEquals("22520001", m1.getStudentCode());
+        assertEquals("SV2606003", m1.getStudentCode());
         assertEquals(100, m1.getAttendanceRate());
         assertEquals(0, m1.getAbsentSessions());
         assertEquals(1, m1.getSubmittedAssignments());
         assertEquals(9.0, m1.getAverageScore());
 
         ClassMemberItemResponse m2 = members.get(1);
-        assertEquals("22520045", m2.getStudentCode());
+        assertNull(m2.getStudentCode());
         assertEquals(0, m2.getAttendanceRate());
         assertEquals(2, m2.getAbsentSessions());
         assertEquals(0, m2.getSubmittedAssignments());

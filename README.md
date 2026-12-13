@@ -67,12 +67,16 @@ Chạy Web Admin hoặc build Android trỏ về backend này theo README của 
 ## Phát triển
 
 - `./mvnw -B test` chạy test thông thường. Job PostgreSQL trong [workflow CI/CD](.github/workflows/ci-cd.yml) dùng thêm `compose.postgres-test.yml` và `./mvnw -B '-Dtest=*PostgresIT' test` trên database thử.
-- `./mvnw spring-boot:run` chạy trực tiếp bằng JDK 21, mặc định ở cổng 8081. Để giữ cùng hành vi schema với bản demo, dùng profile `self-hosted` và trỏ datasource vào PostgreSQL đã chạy Flyway.
+- `./mvnw spring-boot:run` chạy trực tiếp bằng JDK 21, mặc định ở cổng 8081. Dùng profile `self-hosted` và trỏ datasource vào PostgreSQL đã chạy Flyway. Migration V5 tạo danh mục ngành/khoa và bộ đếm dùng khi đăng ký.
 - Controller, service, repository và entity nằm dưới [src/main/java/vn/edu/uit/edulens](src/main/java/vn/edu/uit/edulens). Cấu hình ứng dụng nằm trong [src/main/resources](src/main/resources).
 
 ## Triển khai lên VPS
 
 CD dùng project `uni-class-backend` và tệp `$HOME/.config/uniclass/backend-self-hosted.env`. [Workflow CI/CD](.github/workflows/ci-cd.yml) xác minh cấu hình, volume, Flyway và HTTPS. CI bổ sung `compose.postgres-test.yml` để Maven truy cập PostgreSQL thử qua localhost.
+
+### Nâng cấp từ V4 lên V5 cho mã học vụ
+
+Trong cửa sổ bảo trì, xác nhận database V4 không còn tài khoản sinh viên hoặc giảng viên trước khi chạy V5. Migration này không bổ sung năm cấp và ngành/khoa cho dữ liệu cũ, kể cả khi tài khoản đã có mã đúng định dạng. Tài khoản admin được giữ nguyên. Dừng toàn bộ instance backend cũ trước khi chạy Flyway `migrate` và `validate`, sau đó khởi động backend tương thích V5 và xác nhận đúng commit trước khi mở lại lưu lượng. Triển khai backend cùng bản Android có bước chọn ngành/khoa. Với đăng ký đang chờ OTP từ bản cũ, người dùng mở lại đăng ký, chọn ngành/khoa và yêu cầu OTP. Workflow deploy dùng `validate-only` nên V5 phải được áp dụng trước khi workflow thay container.
 
 ### Chuyển từ QR sang điểm danh theo lịch
 
