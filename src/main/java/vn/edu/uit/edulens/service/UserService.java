@@ -59,9 +59,6 @@ public class UserService {
             user.setFaculty(request.getFaculty().trim());
         }
 
-        if (request.getEducationProgram() != null) {
-            user.setEducationProgram(request.getEducationProgram().trim());
-        }
 
         if (request.getAcademicDegree() != null) {
             user.setAcademicDegree(request.getAcademicDegree().trim());

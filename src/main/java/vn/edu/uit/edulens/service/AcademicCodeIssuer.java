@@ -20,20 +20,29 @@ import java.util.Locale;
 @RequiredArgsConstructor
 public class AcademicCodeIssuer {
     private final JdbcTemplate jdbc;
-    private static final String SELECT_UNIT = "SELECT unit_key, unit_number, name, faculty_name FROM academic_units ";
-    private static final RowMapper<AcademicUnitResponse> UNIT = (row, index) -> new AcademicUnitResponse(
-            row.getString("unit_key"), String.format(Locale.ROOT, "%02d", row.getInt("unit_number")),
-            row.getString("name"), row.getString("faculty_name"));
+    private static final String SELECT_UNIT =
+            "SELECT unit_key, unit_number, name, faculty_name, education_program FROM academic_units ";
+    private static final RowMapper<AcademicUnit> UNIT = (row, index) -> new AcademicUnit(
+            new AcademicUnitResponse(row.getString("unit_key"),
+                    String.format(Locale.ROOT, "%02d", row.getInt("unit_number")),
+                    row.getString("name"), row.getString("faculty_name")),
+            row.getString("education_program"));
+
+    private record AcademicUnit(AcademicUnitResponse response, String educationProgram) {}
 
     public List<AcademicUnitResponse> list(Role role) {
         if (role != Role.ROLE_STUDENT && role != Role.ROLE_LECTURER) {
             throw new AppException(ErrorCode.INVALID_INPUT);
         }
         return jdbc.query(SELECT_UNIT + "WHERE role = ? ORDER BY name COLLATE \"vi-x-icu\", unit_key COLLATE \"C\"",
-                UNIT, role.name());
+                UNIT, role.name()).stream().map(AcademicUnit::response).toList();
     }
 
     public AcademicUnitResponse requireUnit(Role role, String key) {
+        return loadUnit(role, key).response();
+    }
+
+    private AcademicUnit loadUnit(Role role, String key) {
         return jdbc.query(SELECT_UNIT + "WHERE role = ? AND unit_key = ?", UNIT, role.name(), key)
                 .stream().findFirst().orElseThrow(() -> new AppException(ErrorCode.INVALID_INPUT,
                         "Vui lòng chọn ngành hoặc đơn vị phù hợp với vai trò và gửi lại yêu cầu đăng ký"));
@@ -42,7 +51,8 @@ public class AcademicCodeIssuer {
     @Transactional(propagation = Propagation.MANDATORY)
     public void issue(User user, String unitKey, Instant issuedAt) {
         Role role = user.getRole();
-        AcademicUnitResponse unit = requireUnit(role, unitKey);
+        AcademicUnit academicUnit = loadUnit(role, unitKey);
+        AcademicUnitResponse unit = academicUnit.response();
         int year = issuedAt.atZone(ScheduleService.SCHOOL_ZONE).getYear();
         var ordinals = jdbc.queryForList("""
                 INSERT INTO academic_code_counters (role, issue_year, unit_key, last_ordinal)
@@ -60,6 +70,7 @@ public class AcademicCodeIssuer {
                 year % 100, unit.code(), ordinals.getFirst());
         if (student) {
             user.setStudentId(code);
+            user.setEducationProgram(academicUnit.educationProgram());
         } else {
             user.setLecturerId(code);
         }

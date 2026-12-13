@@ -3,6 +3,8 @@ package vn.edu.uit.edulens.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -16,6 +18,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.edu.uit.edulens.dto.request.SendOtpRequest;
 import vn.edu.uit.edulens.dto.request.VerifyOtpRequest;
+import vn.edu.uit.edulens.dto.response.admin.AdminUserDetailResponse;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.OtpPurpose;
@@ -64,6 +67,7 @@ class AcademicCodePostgresIT {
     @Autowired AuthService auth;
     @Autowired ObjectMapper mapper;
     @Autowired UserRepository users;
+    @Autowired UserService userService;
     @MockBean EmailService email;
     @MockBean Clock clock;
     @MockBean SimpMessagingTemplate messaging;
@@ -111,6 +115,23 @@ class AcademicCodePostgresIT {
         assertThat(concurrent(() -> verifyResult(FIRST), () -> verifyResult(FIRST)))
                 .containsExactlyInAnyOrder("ok", "REGISTRATION_DATA_NOT_FOUND");
         assertThat(users.findByEmail(FIRST).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06000"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "major-computer-science, Đại học chính quy",
+            "major-computer-science-talented, Đại học tài năng",
+            "major-computer-science-international, Đại học liên kết quốc tế",
+            "major-information-technology-english, Đại học chính quy",
+            "major-information-technology-vietnam-japan, Đại học chính quy"
+    })
+    void registrationAssignsEducationProgramFromSelectedUnit(String unit, String educationProgram) {
+        send(FIRST, STUDENT, unit);
+        assertThat(verifyResult(FIRST)).isEqualTo("ok");
+
+        User user = users.findByEmail(FIRST).orElseThrow();
+        assertThat(userService.getProfile(user.getId()).getEducationProgram()).isEqualTo(educationProgram);
+        assertThat(AdminUserDetailResponse.from(user, 0, 0).educationProgram()).isEqualTo(educationProgram);
     }
 
     @Test
@@ -177,6 +198,7 @@ class AcademicCodePostgresIT {
         assertThat(user.getLecturerId()).isEqualTo(code("GV", issueYear + 1, "03000"));
         assertThat(user.getStudentId()).isNull();
         assertThat(user.getFaculty()).isEqualTo("Hệ thống thông tin");
+        assertThat(user.getEducationProgram()).isNull();
     }
 
     @Test
