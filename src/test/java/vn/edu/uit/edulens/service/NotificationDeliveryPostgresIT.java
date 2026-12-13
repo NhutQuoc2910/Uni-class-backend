@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -34,8 +35,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = {"app.demo.seed-enabled=false", "spring.jpa.hibernate.ddl-auto=validate"})
+@SpringBootTest(properties = {
+        "app.demo.seed-enabled=false",
+        "app.lifecycle.scheduler-enabled=false",
+        "spring.jpa.hibernate.ddl-auto=validate"
+})
 @AutoConfigureMockMvc
+@DirtiesContext
 class NotificationDeliveryPostgresIT {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -62,8 +68,7 @@ class NotificationDeliveryPostgresIT {
             var lecturer = account(Role.ROLE_LECTURER, "faculty-information-systems");
             student = account(Role.ROLE_STUDENT, "major-information-systems");
             String code = "N-" + UUID.randomUUID().toString().substring(0, 8);
-            course = classes.save(CourseClass.builder().code(code).name("Notification class")
-                    .semester("Notifications").lecturer(lecturer).inviteCode(code).build());
+            course = createCourse(lecturer, code);
             membership = members.save(ClassMember.builder().courseClass(course).student(student).build());
         });
     }
@@ -132,6 +137,28 @@ class NotificationDeliveryPostgresIT {
         assertThat(jdbc.queryForObject("select room from classes where id=?", String.class, course.getId())).isEqualTo("A01");
         assertThat(jdbc.queryForObject("select count(*) from notification_event where recipient = ?", Integer.class,
                 student.getEmail())).isZero();
+    }
+
+    private CourseClass createCourse(User lecturer, String code) {
+        users.flush();
+        UUID id = UUID.randomUUID();
+        if (Boolean.TRUE.equals(jdbc.queryForObject("select to_regclass('public.semesters') is not null", Boolean.class))) {
+            UUID semesterId = UUID.randomUUID();
+            String semester = "Notifications " + code;
+            jdbc.update("insert into semesters(id, name, status, created_at, updated_at) values (?, ?, 'ACTIVE', now(), now())",
+                    semesterId, semester);
+            jdbc.update("""
+                    insert into classes(id, name, code, invite_code, semester, semester_id, lecturer_id, status, created_at)
+                    values (?, 'Notification class', ?, ?, ?, ?, ?, 'ACTIVE', now())
+                    """, id, code, code, semester, semesterId, lecturer.getId());
+        } else {
+            // The notification branch is also tested on its own against the pre-semester schema.
+            jdbc.update("""
+                    insert into classes(id, name, code, invite_code, semester, lecturer_id, status, created_at)
+                    values (?, 'Notification class', ?, ?, 'Notifications', ?, 'ACTIVE', now())
+                    """, id, code, code, lecturer.getId());
+        }
+        return classes.findById(id).orElseThrow();
     }
 
     private User account(Role role, String unit) {
