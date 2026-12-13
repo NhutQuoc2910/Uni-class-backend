@@ -437,6 +437,8 @@ public class RealtimeAndNotificationIntegrationTest {
         @Test
         @DisplayName("closeSession broadcasts CLOSED status via WebSocket")
         void testCloseSessionBroadcastsClosedStatus() {
+            when(attendanceSessionRepository.findClassIdBySessionId(sessionId)).thenReturn(Optional.of(classId));
+            when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(session.getCourseClass()));
             when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(session));
             when(attendanceSessionRepository.saveAndFlush(any(AttendanceSession.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -455,6 +457,8 @@ public class RealtimeAndNotificationIntegrationTest {
             Instant originalClosedAt = Instant.parse("2026-11-30T10:00:00Z");
             session.setStatus(SessionStatus.CLOSED);
             session.setClosedAt(originalClosedAt);
+            when(attendanceSessionRepository.findClassIdBySessionId(sessionId)).thenReturn(Optional.of(classId));
+            when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(session.getCourseClass()));
             when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(session));
 
             LiveAttendanceSessionResponse resp = attendanceService.closeSession(sessionId, lecturerId);

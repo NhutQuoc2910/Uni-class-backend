@@ -86,7 +86,7 @@ public class ClassEnrollmentService {
     public void leave(UUID studentId, UUID classId) {
         CourseClass course = roster.lockActiveClass(classId);
         requirePublic(course, clock.instant());
-        roster.remove(course, studentId);
+        roster.withdraw(course, studentId);
         requirePublic(course, clock.instant());
     }
 

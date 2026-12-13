@@ -246,17 +246,14 @@ public class ClassService {
 
     @Transactional
     public void deleteMaterial(UUID classId, UUID materialId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findById(classId)
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-
-        if (cc.getLecturer() != null && lecturerId != null && !cc.getLecturer().getId().equals(lecturerId)) {
-            throw new AppException(ErrorCode.FORBIDDEN);
-        }
+        classAccess.requireLecturer(cc, lecturerId);
 
         Material material = materialRepository.findById(materialId)
                 .orElseThrow(() -> new AppException(ErrorCode.INVALID_INPUT, "Không tìm thấy tài liệu"));
 
-        if (material.getCourseClass() != null && !material.getCourseClass().getId().equals(classId)) {
+        if (material.getCourseClass() == null || !material.getCourseClass().getId().equals(classId)) {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
 

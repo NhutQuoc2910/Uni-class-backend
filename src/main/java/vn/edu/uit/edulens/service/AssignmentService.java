@@ -274,10 +274,13 @@ public class AssignmentService {
             throw new AppException(ErrorCode.INVALID_INPUT, "Điểm số phải nằm trong khoảng từ 0.0 đến 10.0");
         }
 
+        UUID classId = assignmentRepository.findClassIdByAssignmentId(assignmentId)
+                .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
+        CourseClass course = courseClassRepository.findForUpdateById(classId)
+                .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
+        classAccess.requireLecturer(course, lecturerId);
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
-
-        classAccess.requireLecturer(assignment.getCourseClass(), lecturerId);
         Optional<Submission> existingOpt = submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId);
         Submission submission;
         if (existingOpt.isPresent()) {
@@ -288,7 +291,7 @@ public class AssignmentService {
             if (student.getRole() != Role.ROLE_STUDENT) {
                 throw new AppException(ErrorCode.FORBIDDEN);
             }
-            classAccess.requireCurrentStudent(assignment.getCourseClass().getId(), studentId);
+            classAccess.requireCurrentStudent(classId, studentId);
             submission = Submission.builder()
                     .id(UUID.randomUUID())
                     .assignment(assignment)

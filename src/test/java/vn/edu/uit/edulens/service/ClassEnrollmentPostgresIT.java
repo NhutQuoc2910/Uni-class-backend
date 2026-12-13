@@ -14,6 +14,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.support.TransactionTemplate;
+import vn.edu.uit.edulens.dto.request.AttendanceCheckInRequest;
+import vn.edu.uit.edulens.dto.request.AttendanceLocationRequest;
 import vn.edu.uit.edulens.entity.*;
 import vn.edu.uit.edulens.entity.enums.*;
 import vn.edu.uit.edulens.repository.*;
@@ -61,6 +63,8 @@ class ClassEnrollmentPostgresIT {
     @Autowired UserRepository users;
     @Autowired AssignmentRepository assignments;
     @Autowired SubmissionRepository submissions;
+    @Autowired MaterialRepository materials;
+    @Autowired AttendanceService attendance;
     @Autowired AttendanceRecordRepository records;
     @Autowired AttendanceSessionRepository sessions;
     @Autowired AcademicCodeIssuer academicCodes;
@@ -280,6 +284,117 @@ class ClassEnrollmentPostgresIT {
     }
 
     @Test
+    void gradingUsesTheOwnerAfterTheClassLockIsReleased() throws Exception {
+        var course = course("OWNER-GRADE", "Grade ownership", 2, VisibilityOverride.AUTO);
+        var replacement = account(Role.ROLE_LECTURER, "New lecturer");
+        var assignment = assignments.save(Assignment.builder().courseClass(course).title("Exam").deadline(CLOSE).build());
+        add(course, student, false).andExpect(status().isOk());
+        var submission = submissions.save(Submission.builder().assignment(assignment).student(student)
+                .fileUrl("https://example.test/answer.pdf").score(9.0).feedback("Initial grade").build());
+        var grade = put("/api/v1/assignments/{id}/submissions/{studentId}/grade", assignment.getId(), student.getId())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"score\":8,\"feedback\":\"Updated grade\"}");
+
+        whileRequestIsBlocked(() -> reassign(course, replacement), () -> asAccount(grade, lecturer), () -> {})
+                .andExpect(status().isForbidden());
+        assertThat(submissions.findById(submission.getId()).orElseThrow().getScore()).isEqualTo(9.0);
+        assertThat(submissions.findById(submission.getId()).orElseThrow().getFeedback()).isEqualTo("Initial grade");
+        asAccount(put("/api/v1/assignments/{id}/submissions/{studentId}/grade", assignment.getId(), student.getId())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"score\":8,\"feedback\":\"Updated grade\"}"), replacement)
+                .andExpect(status().isOk());
+        assertThat(submissions.findById(submission.getId()).orElseThrow().getScore()).isEqualTo(8.0);
+    }
+
+    @Test
+    void materialDeletionUsesTheOwnerAfterTheClassLockIsReleased() throws Exception {
+        var course = course("OWNER-MATERIAL", "Material ownership", 2, VisibilityOverride.AUTO);
+        var replacement = account(Role.ROLE_LECTURER, "New lecturer");
+        var material = materials.save(Material.builder().courseClass(course).title("Notice")
+                .fileType("ANNOUNCEMENT").fileUrl("").build());
+        String url = CLASSES + "/{id}/materials/{materialId}";
+
+        whileRequestIsBlocked(() -> reassign(course, replacement),
+                () -> asAccount(delete(url, course.getId(), material.getId()), lecturer), () -> {})
+                .andExpect(status().isForbidden());
+        assertThat(materials.existsById(material.getId())).isTrue();
+        asAccount(delete(url, course.getId(), material.getId()), replacement).andExpect(status().isOk());
+        assertThat(materials.existsById(material.getId())).isFalse();
+    }
+
+    @Test
+    void attendanceMarkAndCloseUseTheOwnerAfterTheClassLockIsReleased() throws Exception {
+        var course = course("OWNER-ATTENDANCE", "Attendance ownership", 2, VisibilityOverride.AUTO);
+        var replacement = account(Role.ROLE_LECTURER, "New lecturer");
+        add(course, student, false).andExpect(status().isOk());
+        var session = openSession(course);
+        String markUrl = "/api/v1/attendance-sessions/{id}/students/{studentId}";
+        String closeUrl = "/api/v1/attendance-sessions/{id}/close";
+
+        whileRequestIsBlocked(() -> reassign(course, replacement),
+                () -> asAccount(put(markUrl, session.getId(), student.getId()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"PRESENT\"}"), lecturer), () -> {})
+                .andExpect(status().isForbidden());
+        assertThat(records.findBySessionIdAndStudentId(session.getId(), student.getId())).isEmpty();
+        asAccount(put(markUrl, session.getId(), student.getId()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"PRESENT\"}"), replacement).andExpect(status().isOk());
+
+        whileRequestIsBlocked(() -> reassign(course, lecturer),
+                () -> asAccount(put(closeUrl, session.getId()), replacement), () -> {})
+                .andExpect(status().isForbidden());
+        assertThat(sessions.findById(session.getId()).orElseThrow().getStatus()).isEqualTo(SessionStatus.OPEN);
+        asAccount(put(closeUrl, session.getId()), lecturer).andExpect(status().isOk());
+        assertThat(records.findBySessionIdAndStudentId(session.getId(), student.getId()).orElseThrow().getStatus())
+                .isEqualTo(AttendanceStatus.PRESENT);
+    }
+
+    @Test
+    void withdrawalPreservesAttendanceEligibilityWhenTheOpenSessionCloses() throws Exception {
+        var course = course("OPEN-WITHDRAW", "Withdrawal during open attendance", 2, VisibilityOverride.AUTO);
+        var present = account(Role.ROLE_STUDENT, "Present student");
+        enroll(course, student).andExpect(status().isOk());
+        enroll(course, present).andExpect(status().isOk());
+        var session = openSession(course);
+        attendance.updateStudent(session.getId(), present.getId(), AttendanceStatus.PRESENT, lecturer.getId());
+
+        leave(course, student).andExpect(status().isOk());
+        leave(course, present).andExpect(status().isOk());
+        assertThat(members.countByCourseClassId(course.getId())).isZero();
+        assertThat(sessions.findById(session.getId()).orElseThrow().getStatus()).isEqualTo(SessionStatus.OPEN);
+
+        now.set(OPEN.plusSeconds(1));
+        var snapshot = attendance.closeSession(session.getId(), lecturer.getId());
+        assertThat(snapshot.getAbsentCount()).isEqualTo(1);
+        assertThat(snapshot.getPresentCount()).isEqualTo(1);
+        enroll(course, student).andExpect(status().isOk());
+        assertThat(sessions.countEligibleClosedSessions(course.getId(), student.getId())).isEqualTo(1);
+        assertThat(records.findBySessionIdAndStudentId(session.getId(), student.getId()).orElseThrow().getStatus())
+                .isEqualTo(AttendanceStatus.ABSENT);
+    }
+
+    @Test
+    void rejoiningBeforeAttendanceClosesAllowsCheckInAndRetainsManualMarks() throws Exception {
+        var course = course("OPEN-REJOIN", "Rejoin during open attendance", 2, VisibilityOverride.AUTO);
+        var manuallyAbsent = account(Role.ROLE_STUDENT, "Marked absent");
+        enroll(course, student).andExpect(status().isOk());
+        enroll(course, manuallyAbsent).andExpect(status().isOk());
+        var session = openSession(course);
+        attendance.updateStudent(session.getId(), manuallyAbsent.getId(), AttendanceStatus.ABSENT, lecturer.getId());
+
+        leave(course, student).andExpect(status().isOk());
+        leave(course, manuallyAbsent).andExpect(status().isOk());
+        enroll(course, student).andExpect(status().isOk());
+        enroll(course, manuallyAbsent).andExpect(status().isOk());
+
+        assertThat(attendance.getLiveSession(session.getId(), lecturer.getId()).getPendingCount()).isEqualTo(1);
+        attendance.checkIn(student.getId(), new AttendanceCheckInRequest(session.getId(), "rejoined-device",
+                new AttendanceLocationRequest(10.87, 106.80, 5.0, false, 0L)));
+        assertThat(records.findBySessionIdAndStudentId(session.getId(), manuallyAbsent.getId()).orElseThrow().getManuallyUpdatedBy())
+                .isEqualTo(lecturer.getId());
+        var snapshot = attendance.closeSession(session.getId(), lecturer.getId());
+        assertThat(snapshot.getPresentCount()).isEqualTo(1);
+        assertThat(snapshot.getAbsentCount()).isEqualTo(1);
+    }
+
+    @Test
     void leavingOrAdminRemovalPreservesGradesSubmissionsAndAttendanceAfterReenrollment() throws Exception {
         var course = course("HISTORY", "Learning history", 1, VisibilityOverride.AUTO);
         User second = account(Role.ROLE_STUDENT, "Extra seat");
@@ -380,6 +495,21 @@ class ClassEnrollmentPostgresIT {
         return classes.save(CourseClass.builder().academicSemester(term).semester(term.getName())
                 .code(code).name(name).lecturer(lecturer).inviteCode(UUID.randomUUID().toString().substring(0, 12))
                 .maxStudents(capacity).visibilityOverride(visibility).build());
+    }
+
+    private void reassign(CourseClass course, User replacement) throws Exception {
+        String updated = """
+                {"semesterId":"%s","lecturerId":"%s","code":"%s","name":"%s","maxStudents":%d}
+                """.formatted(semester.getId(), replacement.getId(), course.getCode(), course.getName(), course.getMaxStudents());
+        mvc.perform(put(ADMIN_CLASSES + "/{id}", course.getId()).with(user("admin").roles("ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON).content(updated))
+                .andExpect(status().isOk());
+    }
+
+    private AttendanceSession openSession(CourseClass course) {
+        return sessions.save(AttendanceSession.builder().courseClass(course).createdAt(OPEN)
+                .occurrenceKey("fixture/" + UUID.randomUUID()).scheduledEndAt(CLOSE)
+                .latitude(10.87).longitude(106.80).build());
     }
 
     private ResultActions catalog(User account, String query) throws Exception {

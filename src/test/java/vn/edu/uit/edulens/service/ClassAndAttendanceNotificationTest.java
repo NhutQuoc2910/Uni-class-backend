@@ -162,7 +162,7 @@ class ClassAndAttendanceNotificationTest {
                 .fileUrl("https://uit.edu.vn/slide1.pdf")
                 .build();
 
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
         when(materialRepository.findById(materialId)).thenReturn(Optional.of(material));
 
         classService.deleteMaterial(classId, materialId, lecturerId);
@@ -175,7 +175,7 @@ class ClassAndAttendanceNotificationTest {
     void deleteMaterial_ForbiddenWhenNotLecturer() {
         UUID materialId = UUID.randomUUID();
 
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
 
         AppException ex = assertThrows(AppException.class, () ->
                 classService.deleteMaterial(classId, materialId, otherLecturerId)
@@ -199,7 +199,7 @@ class ClassAndAttendanceNotificationTest {
                 .title("Tài liệu lớp khác")
                 .build();
 
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
         when(materialRepository.findById(materialId)).thenReturn(Optional.of(material));
 
         AppException ex = assertThrows(AppException.class, () ->

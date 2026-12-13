@@ -74,6 +74,9 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
     @Query("select s from AttendanceSession s where s.id = :id")
     Optional<AttendanceSession> findForUpdateById(@Param("id") UUID id);
 
+    @Query("select s.courseClass.id from AttendanceSession s where s.id = :sessionId")
+    Optional<UUID> findClassIdBySessionId(UUID sessionId);
+
     @EntityGraph(attributePaths = {"courseClass", "courseClass.lecturer"})
     Optional<AttendanceSession> findWithClassAndLecturerById(UUID id);
     @Query("""

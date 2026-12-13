@@ -34,6 +34,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -141,15 +142,13 @@ public class AttendanceService {
 
     @Transactional
     public LiveAttendanceSessionResponse getLiveSession(UUID sessionId, UUID lecturerId) {
-        AttendanceSession session = lockedSession(sessionId);
-        verifyClassOwner(session.getCourseClass(), lecturerId);
+        AttendanceSession session = lockedLecturerSession(sessionId, lecturerId);
         return snapshotOrCloseExpired(session);
     }
 
     @Transactional
     public LiveAttendanceSessionResponse closeSession(UUID sessionId, UUID lecturerId) {
-        AttendanceSession session = lockedSession(sessionId);
-        verifyClassOwner(session.getCourseClass(), lecturerId);
+        AttendanceSession session = lockedLecturerSession(sessionId, lecturerId);
         return closeLockedSession(session, clock.instant());
     }
 
@@ -167,24 +166,48 @@ public class AttendanceService {
     RosterChange lockSessionsForRosterChange(UUID classId) {
         List<AttendanceSession> sessions = attendanceSessionRepository.findOpenForRosterChange(classId);
         Instant effectiveAt = clock.instant();
+        List<AttendanceSession> openSessions = new ArrayList<>();
         for (AttendanceSession session : sessions) {
-            if (!session.isOpenAt(effectiveAt)) {
+            if (session.isOpenAt(effectiveAt)) {
+                openSessions.add(session);
+            } else {
                 closeLockedSession(session, effectiveAt);
             }
         }
-        return new RosterChange(effectiveAt, sessions);
+        return new RosterChange(effectiveAt, openSessions);
     }
 
     void publishRosterChange(RosterChange change) {
-        for (AttendanceSession session : change.sessions()) {
-            if (session.isOpenAt(change.effectiveAt())) {
-                session.setRevision(session.getRevision() + 1);
-                publishSnapshot(session);
+        for (AttendanceSession session : change.openSessions()) {
+            session.setRevision(session.getRevision() + 1);
+            publishSnapshot(session);
+        }
+    }
+
+    void preserveWithdrawalAttendance(RosterChange change, ClassMember membership) {
+        User student = membership.getStudent();
+        for (AttendanceSession session : change.openSessions()) {
+            if (session.getOccurrenceKey() != null && !membership.getJoinedAt().isAfter(change.effectiveAt())
+                    && !attendanceRecordRepository.existsBySessionIdAndStudentId(session.getId(), student.getId())) {
+                attendanceRecordRepository.save(AttendanceRecord.builder().session(session).student(student)
+                        .scannedAt(change.effectiveAt()).status(AttendanceStatus.ABSENT).build());
             }
         }
     }
 
-    record RosterChange(Instant effectiveAt, List<AttendanceSession> sessions) {}
+    void clearWithdrawalAbsencesForReenrollment(RosterChange change, UUID studentId) {
+        for (AttendanceSession session : change.openSessions()) {
+            if (session.getOccurrenceKey() != null) {
+                // Unmarked absences in an open occurrence only reserve eligibility for a withdrawn student.
+                attendanceRecordRepository.findBySessionIdAndStudentId(session.getId(), studentId)
+                        .filter(record -> record.getStatus() == AttendanceStatus.ABSENT
+                                && record.getManuallyUpdatedBy() == null && record.getDeviceId() == null)
+                        .ifPresent(attendanceRecordRepository::delete);
+            }
+        }
+    }
+
+    record RosterChange(Instant effectiveAt, List<AttendanceSession> openSessions) {}
 
     private LiveAttendanceSessionResponse snapshotOrCloseExpired(AttendanceSession session) {
         Instant now = clock.instant();
@@ -283,8 +306,7 @@ public class AttendanceService {
     @Transactional
     public LiveAttendanceSessionResponse updateStudent(UUID sessionId, UUID studentId,
                                                          AttendanceStatus status, UUID lecturerId) {
-        AttendanceSession session = lockedSession(sessionId);
-        verifyClassOwner(session.getCourseClass(), lecturerId);
+        AttendanceSession session = lockedLecturerSession(sessionId, lecturerId);
 
         Instant now = clock.instant();
         requireOpen(session, now);
@@ -312,6 +334,16 @@ public class AttendanceService {
     private AttendanceSession lockedSession(UUID id) {
         return attendanceSessionRepository.findForUpdateById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
+    }
+
+    private AttendanceSession lockedLecturerSession(UUID sessionId, UUID lecturerId) {
+        // Match the class-first order used by reassignment, attendance opening, and roster changes.
+        UUID classId = attendanceSessionRepository.findClassIdBySessionId(sessionId)
+                .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
+        CourseClass course = courseClassRepository.findForUpdateById(classId)
+                .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
+        verifyClassOwner(course, lecturerId);
+        return lockedSession(sessionId);
     }
 
     private User requireMember(AttendanceSession session, UUID studentId) {

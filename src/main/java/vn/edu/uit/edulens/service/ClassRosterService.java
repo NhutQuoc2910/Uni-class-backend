@@ -49,14 +49,26 @@ class ClassRosterService {
         var change = attendance.lockSessionsForRosterChange(classId);
         members.save(ClassMember.builder().courseClass(course).student(student)
                 .joinedAt(change.effectiveAt()).build());
+        attendance.clearWithdrawalAbsencesForReenrollment(change, student.getId());
         attendance.publishRosterChange(change);
     }
 
     void remove(CourseClass course, UUID studentId) {
+        remove(course, studentId, false);
+    }
+
+    void withdraw(CourseClass course, UUID studentId) {
+        remove(course, studentId, true);
+    }
+
+    private void remove(CourseClass course, UUID studentId, boolean withdrawing) {
         UUID classId = course.getId();
         ClassMember membership = members.findByCourseClassIdAndStudentId(classId, studentId)
                 .orElseThrow(() -> new AppException(ErrorCode.MEMBER_NOT_FOUND));
         var change = attendance.lockSessionsForRosterChange(classId);
+        if (withdrawing) {
+            attendance.preserveWithdrawalAttendance(change, membership);
+        }
         members.delete(membership);
         attendance.publishRosterChange(change);
     }

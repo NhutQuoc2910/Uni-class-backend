@@ -305,6 +305,8 @@ class LecturerFlowServiceTest {
 
         when(submissionRepository.findByAssignmentIdAndStudentId(assignmentId, student1Id)).thenReturn(Optional.of(onTimeSub));
         when(submissionRepository.save(any(Submission.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(assignmentRepository.findClassIdByAssignmentId(assignmentId)).thenReturn(Optional.of(classId));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
 
         GradeSubmissionRequest gradeReq = GradeSubmissionRequest.builder()
                 .score(9.5)
@@ -323,14 +325,8 @@ class LecturerFlowServiceTest {
     void attendanceSessionActionsRejectNonOwnerLecturer() {
         UUID otherLecturerId = UUID.randomUUID();
         UUID sessionId = UUID.randomUUID();
-        AttendanceSession sessionEntity = AttendanceSession.builder()
-                .id(sessionId)
-                .courseClass(activeClass)
-                .status(SessionStatus.OPEN)
-                .createdAt(Instant.now())
-                .build();
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
-        when(attendanceSessionRepository.findForUpdateById(sessionId)).thenReturn(Optional.of(sessionEntity));
+        when(attendanceSessionRepository.findClassIdBySessionId(sessionId)).thenReturn(Optional.of(classId));
 
         assertEquals(ErrorCode.FORBIDDEN, assertThrows(AppException.class,
                 () -> attendanceService.openSession(classId, null, otherLecturerId)).getErrorCode());

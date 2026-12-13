@@ -34,6 +34,9 @@ public interface AssignmentRepository extends JpaRepository<Assignment, UUID>, J
     @EntityGraph(attributePaths = {"courseClass", "courseClass.lecturer"})
     Optional<Assignment> findWithClassAndLecturerById(UUID id);
 
+    @Query("select a.courseClass.id from Assignment a where a.id = :assignmentId")
+    Optional<UUID> findClassIdByAssignmentId(UUID assignmentId);
+
     @Query("select a.id as id, a.courseClass.id as classId, a.deadline as deadline, a.createdAt as createdAt from Assignment a where a.courseClass.id in :classIds")
     List<AssignmentSummary> findSummariesByCourseClassIdIn(@Param("classIds") Collection<UUID> classIds);
 
