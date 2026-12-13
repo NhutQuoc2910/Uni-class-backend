@@ -3,16 +3,20 @@ package vn.edu.uit.edulens.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.edu.uit.edulens.dto.request.AttendanceCheckInRequest;
 import vn.edu.uit.edulens.dto.request.OpenAttendanceSessionRequest;
 import vn.edu.uit.edulens.dto.request.AttendanceLocationRequest;
+import vn.edu.uit.edulens.dto.request.admin.AdminSemesterRequest;
 import vn.edu.uit.edulens.dto.response.LiveAttendanceSessionResponse;
 import vn.edu.uit.edulens.entity.AttendanceRecord;
 import vn.edu.uit.edulens.entity.AttendanceSession;
@@ -33,7 +37,11 @@ import vn.edu.uit.edulens.repository.UserRepository;
 
 import vn.edu.uit.edulens.repository.SemesterRepository;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -52,12 +60,18 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
         "spring.jpa.hibernate.ddl-auto=validate",
 
         "app.demo.seed-enabled=false"
 })
+@AutoConfigureMockMvc
 class AdminAttendancePostgresIT {
 
     @DynamicPropertySource
@@ -71,7 +85,9 @@ class AdminAttendancePostgresIT {
         registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));
     }
 
+    @Autowired private MockMvc mvc;
     @Autowired private SemesterRepository semesters;
+    @Autowired private SemesterService semesterService;
     @Autowired private TransactionTemplate transactions;
     @Autowired private AdminAttendanceService adminAttendance;
     @Autowired private AdminClassArchiveService archive;
@@ -381,6 +397,80 @@ class AdminAttendancePostgresIT {
         assertThat(archive.archive(course.getId()).status()).isEqualTo(ClassStatus.ARCHIVED);
     }
 
+    @Test
+    @Transactional
+    void qrAttendanceReportsAndExportsUseSemesterIdBeforeAggregating() throws Exception {
+        String originalName = "Kỳ điểm danh cần lọc";
+        String otherName = "Kỳ điểm danh khác";
+        String newName = "Kỳ điểm danh đã đổi tên";
+        CourseClass selected = newCourse(originalName);
+        CourseClass other = newCourse(otherName);
+        Instant now = Instant.now();
+        for (CourseClass course : List.of(selected, other)) {
+            members.save(ClassMember.builder().courseClass(course).student(newUser(Role.ROLE_STUDENT))
+                    .joinedAt(now.minusSeconds(600)).build());
+            sessions.save(AttendanceSession.builder().courseClass(course).status(SessionStatus.CLOSED)
+                    .createdAt(now.minusSeconds(300)).closedAt(now.minusSeconds(60)).build());
+        }
+
+        sessions.save(AttendanceSession.builder().courseClass(other).status(SessionStatus.CLOSED)
+                .createdAt(now.minusSeconds(240)).closedAt(now.minusSeconds(30)).build());
+
+        UUID semesterId = selected.getAcademicSemester().getId();
+        assertFilteredAttendanceReports(selected, other, semesterId, originalName);
+
+        LocalDate today = LocalDate.now();
+        semesterService.update(semesterId, new AdminSemesterRequest(
+                newName, today, today.plusDays(30), now.minusSeconds(60), now.plusSeconds(60),
+                now.plus(31, ChronoUnit.DAYS)));
+
+        assertFilteredAttendanceReports(selected, other, semesterId, newName);
+        UUID missingId = UUID.randomUUID();
+        attendanceReport("/attendance/summary", missingId, newName)
+                .andExpect(jsonPath("$.data.closedSessionCount").value(0));
+        attendanceReport("/attendance/sessions", missingId, newName)
+                .andExpect(jsonPath("$.data.totalElements").value(0));
+        attendanceReport("/exports/attendance-sessions", missingId, newName)
+                .andExpect(header().string("X-Export-Row-Count", "0"));
+
+        mvc.perform(get("/api/v1/admin/attendance/sessions").with(user("admin").roles("ADMIN"))
+                        .param("semesterId", semesterId.toString()).param("classId", other.getId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(0));
+    }
+
+    private void assertFilteredAttendanceReports(CourseClass selected, CourseClass other, UUID semesterId,
+                                                 String displayName) throws Exception {
+        attendanceReport("/attendance/summary", semesterId, other.getSemester())
+                .andExpect(jsonPath("$.data.closedSessionCount").value(1))
+                .andExpect(jsonPath("$.data.lowAttendanceClassCount").value(1))
+                .andExpect(jsonPath("$.data.highAbsenceStudentCount").value(1));
+        for (String path : List.of("/attendance/sessions", "/attendance/alerts/classes", "/attendance/alerts/students")) {
+            attendanceReport(path, semesterId, other.getSemester())
+                    .andExpect(jsonPath("$.data.items[0].classId").value(selected.getId().toString()))
+                    .andExpect(jsonPath("$.data.totalElements").value(1));
+        }
+        for (String path : List.of("/exports/attendance-sessions", "/exports/attendance-alerts-classes",
+                "/exports/attendance-alerts-students")) {
+            var result = attendanceReport(path, semesterId, other.getSemester())
+                    .andExpect(header().string("X-Export-Row-Count", "1")).andReturn().getResponse();
+            var csv = assertThat(result.getContentAsString(StandardCharsets.UTF_8))
+                    .contains(selected.getCode())
+                    .doesNotContain(other.getCode());
+            if (!path.equals("/exports/attendance-alerts-classes")) {
+                csv.contains(displayName).doesNotContain(other.getSemester());
+            }
+        }
+        attendanceReport("/attendance/sessions", semesterId, other.getSemester())
+                .andExpect(jsonPath("$.data.items[0].semester").value(displayName));
+    }
+
+    private ResultActions attendanceReport(String path, UUID semesterId, String legacyName) throws Exception {
+        return mvc.perform(get("/api/v1/admin" + path).with(user("admin").roles("ADMIN"))
+                        .param("semesterId", semesterId.toString()).param("semester", legacyName).param("size", "1"))
+                .andExpect(status().isOk());
+    }
+
     private <T> T runLockedPair(Callable<?> firstInTx, Callable<T> secondConcurrent) throws Exception {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
@@ -411,12 +501,16 @@ class AdminAttendancePostgresIT {
     }
 
     private CourseClass newCourse() {
+        return newCourse("HK_QR");
+    }
+
+    private CourseClass newCourse(String semesterName) {
         String unique = UUID.randomUUID().toString();
         User lecturer = newUser(Role.ROLE_LECTURER);
         return classes.save(CourseClass.builder()
                 .name("Lớp QR Test")
                 .code("QR-" + unique.substring(0, 8))
-                .semester("HK_QR").academicSemester(SemesterTestFixtures.ensure(semesters, "HK_QR"))
+                .semester(semesterName).academicSemester(SemesterTestFixtures.ensure(semesters, semesterName))
                 .inviteCode(unique.substring(0, 12).toUpperCase(Locale.ROOT))
                 .lecturer(lecturer)
                 .status(ClassStatus.ACTIVE)

@@ -67,11 +67,12 @@ public class AdminClassController {
     public ApiResponse<AdminSemesterPageResponse<AdminClassResponse>> list(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(required = false) ClassStatus status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ApiResponse.success(classQueryService.listClasses(q, semester, status, page, size));
+        return ApiResponse.success(classQueryService.listClasses(q, semester, semesterId, status, page, size));
     }
 
     @PutMapping("/{id}/archive")

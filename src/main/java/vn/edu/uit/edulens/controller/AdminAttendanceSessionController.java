@@ -27,20 +27,24 @@ public class AdminAttendanceSessionController {
     private final AdminAttendanceService attendanceService;
 
     @GetMapping("/summary")
-    public ApiResponse<AdminAttendanceSummaryResponse> summary(@RequestParam(required = false) String semester) {
-        return ApiResponse.success(attendanceService.getSummary(semester));
+    public ApiResponse<AdminAttendanceSummaryResponse> summary(
+            @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId
+    ) {
+        return ApiResponse.success(attendanceService.getSummary(semester, semesterId));
     }
 
     @GetMapping("/sessions")
     public ApiResponse<AdminSemesterPageResponse<AdminAttendanceSessionItem>> sessions(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(required = false) UUID classId,
             @RequestParam(required = false) SessionStatus status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ApiResponse.success(attendanceService.listSessions(q, semester, classId, status, page, size));
+        return ApiResponse.success(attendanceService.listSessions(q, semester, semesterId, classId, status, page, size));
     }
 
     @GetMapping("/sessions/{id}")
@@ -56,20 +60,22 @@ public class AdminAttendanceSessionController {
     @GetMapping("/alerts/classes")
     public ApiResponse<AdminSemesterPageResponse<LowAttendanceClassSummary>> classAlerts(
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ApiResponse.success(attendanceService.listLowAttendanceClasses(semester, page, size));
+        return ApiResponse.success(attendanceService.listLowAttendanceClasses(semester, semesterId, page, size));
     }
 
     @GetMapping("/alerts/students")
     public ApiResponse<AdminSemesterPageResponse<AdminStudentAbsenceAlertItem>> studentAlerts(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(required = false) UUID classId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ApiResponse.success(attendanceService.listHighAbsenceStudents(q, semester, classId, page, size));
+        return ApiResponse.success(attendanceService.listHighAbsenceStudents(q, semester, semesterId, classId, page, size));
     }
 }

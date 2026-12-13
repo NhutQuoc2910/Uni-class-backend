@@ -28,15 +28,17 @@ public class AdminAcademicsController {
     @GetMapping("/summary")
     public ApiResponse<AdminAcademicsSummaryResponse> summary(
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(required = false) UUID classId
     ) {
-        return ApiResponse.success(academicsService.getSummary(semester, classId));
+        return ApiResponse.success(academicsService.getSummary(semester, semesterId, classId));
     }
 
     @GetMapping("/assignments")
     public ApiResponse<AdminSemesterPageResponse<AdminAssignmentItem>> assignments(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(required = false) UUID classId,
             @RequestParam(required = false) AdminAssignmentStatus status,
             @RequestParam(required = false) Boolean hasUngraded,
@@ -44,7 +46,7 @@ public class AdminAcademicsController {
             @RequestParam(defaultValue = "20") int size
     ) {
         return ApiResponse.success(
-                academicsService.listAssignments(q, semester, classId, status, hasUngraded, page, size)
+                academicsService.listAssignments(q, semester, semesterId, classId, status, hasUngraded, page, size)
         );
     }
 
@@ -62,13 +64,14 @@ public class AdminAcademicsController {
     public ApiResponse<AdminSemesterPageResponse<AdminMaterialItem>> materials(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(required = false) UUID classId,
             @RequestParam(required = false) AdminMaterialCategory category,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         return ApiResponse.success(
-                academicsService.listMaterials(q, semester, classId, category, page, size)
+                academicsService.listMaterials(q, semester, semesterId, classId, category, page, size)
         );
     }
 }

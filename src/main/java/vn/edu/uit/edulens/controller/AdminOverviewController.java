@@ -9,6 +9,8 @@ import vn.edu.uit.edulens.dto.response.ApiResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminOverviewResponse;
 import vn.edu.uit.edulens.service.AdminOverviewService;
 
+import java.util.UUID;
+
 @RestController
 @RequestMapping("/api/v1/admin/overview")
 @RequiredArgsConstructor
@@ -17,7 +19,10 @@ public class AdminOverviewController {
     private final AdminOverviewService overviewService;
 
     @GetMapping
-    public ApiResponse<AdminOverviewResponse> overview(@RequestParam(required = false) String semester) {
-        return ApiResponse.success(overviewService.getOverview(semester));
+    public ApiResponse<AdminOverviewResponse> overview(
+            @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId
+    ) {
+        return ApiResponse.success(overviewService.getOverview(semester, semesterId));
     }
 }

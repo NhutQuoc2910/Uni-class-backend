@@ -156,8 +156,13 @@ public class AdminExportService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ExportCsvPayload exportClasses(String q, String semester, ClassStatus status) {
+        return exportClasses(q, semester, null, status);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ExportCsvPayload exportClasses(String q, String semester, UUID semesterId, ClassStatus status) {
         Instant now = clock.instant();
-        Specification<CourseClass> spec = classQueryService.buildClassSpec(q, semester, status);
+        Specification<CourseClass> spec = classQueryService.buildClassSpec(q, semester, semesterId, status);
         List<CourseClass> list = collectInBatches(DEFAULT_BATCH_SIZE, maxExportRows, null,
                 page -> classes.findAll(spec, PageRequest.of(page, DEFAULT_BATCH_SIZE, AdminClassQueryService.CLASS_SORT)));
 
@@ -194,8 +199,15 @@ public class AdminExportService {
     public ExportCsvPayload exportAttendanceSessions(
             String q, String semester, UUID classId, SessionStatus status
     ) {
+        return exportAttendanceSessions(q, semester, null, classId, status);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ExportCsvPayload exportAttendanceSessions(
+            String q, String semester, UUID semesterId, UUID classId, SessionStatus status
+    ) {
         Instant now = clock.instant();
-        Specification<AttendanceSession> spec = attendanceService.buildSessionSpec(q, semester, classId, status);
+        Specification<AttendanceSession> spec = attendanceService.buildSessionSpec(q, semester, semesterId, classId, status);
         List<AttendanceSession> raw = collectInBatches(DEFAULT_BATCH_SIZE, maxExportRows, null,
                 page -> sessions.findAll(spec, PageRequest.of(page, DEFAULT_BATCH_SIZE)));
 
@@ -234,8 +246,13 @@ public class AdminExportService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ExportCsvPayload exportLowAttendanceClasses(String semester) {
+        return exportLowAttendanceClasses(semester, null);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ExportCsvPayload exportLowAttendanceClasses(String semester, UUID semesterId) {
         Instant now = clock.instant();
-        List<CourseClass> activeClasses = attendanceService.resolveScopedClasses(semester).stream()
+        List<CourseClass> activeClasses = AdminQuery.findScopedClasses(classes, semester, semesterId).stream()
                 .filter(c -> c.getStatus() == ClassStatus.ACTIVE)
                 .toList();
         List<LowAttendanceClassSummary> alerts;
@@ -278,21 +295,26 @@ public class AdminExportService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ExportCsvPayload exportHighAbsenceStudents(String q, String semester, UUID classId) {
-        return exportHighAbsenceStudentsInternal(q, semester, classId, DEFAULT_BATCH_SIZE, maxExportRows);
+        return exportHighAbsenceStudents(q, semester, null, classId);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ExportCsvPayload exportHighAbsenceStudents(String q, String semester, UUID semesterId, UUID classId) {
+        return exportHighAbsenceStudentsInternal(q, semester, semesterId, classId, DEFAULT_BATCH_SIZE, maxExportRows);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     ExportCsvPayload exportHighAbsenceStudentsWithOptions(
             String q, String semester, UUID classId, int batchSize, int maxRows
     ) {
-        return exportHighAbsenceStudentsInternal(q, semester, classId, batchSize, maxRows);
+        return exportHighAbsenceStudentsInternal(q, semester, null, classId, batchSize, maxRows);
     }
 
     private ExportCsvPayload exportHighAbsenceStudentsInternal(
-            String q, String semester, UUID classId, int batchSize, int maxRows
+            String q, String semester, UUID semesterId, UUID classId, int batchSize, int maxRows
     ) {
         Instant now = clock.instant();
-        List<UUID> activeClassIds = attendanceService.resolveScopedClasses(semester).stream()
+        List<UUID> activeClassIds = AdminQuery.findScopedClasses(classes, semester, semesterId).stream()
                 .filter(c -> c.getStatus() == ClassStatus.ACTIVE)
                 .filter(c -> classId == null || classId.equals(c.getId()))
                 .map(CourseClass::getId)
@@ -340,8 +362,16 @@ public class AdminExportService {
     public ExportCsvPayload exportAssignments(
             String q, String semester, UUID classId, AdminAssignmentStatus status, Boolean hasUngraded
     ) {
+        return exportAssignments(q, semester, null, classId, status, hasUngraded);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ExportCsvPayload exportAssignments(
+            String q, String semester, UUID semesterId, UUID classId, AdminAssignmentStatus status, Boolean hasUngraded
+    ) {
         Instant now = clock.instant();
-        Specification<Assignment> spec = academicsService.buildAssignmentSpec(q, semester, classId, status, hasUngraded, now);
+        Specification<Assignment> spec =
+                academicsService.buildAssignmentSpec(q, semester, semesterId, classId, status, hasUngraded, now);
         List<Assignment> raw = collectInBatches(DEFAULT_BATCH_SIZE, maxExportRows, null,
                 page -> assignments.findAll(spec, PageRequest.of(page, DEFAULT_BATCH_SIZE, AdminAcademicsService.ASSIGNMENT_SORT)));
 
@@ -389,8 +419,15 @@ public class AdminExportService {
     public ExportCsvPayload exportMaterials(
             String q, String semester, UUID classId, AdminMaterialCategory category
     ) {
+        return exportMaterials(q, semester, null, classId, category);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ExportCsvPayload exportMaterials(
+            String q, String semester, UUID semesterId, UUID classId, AdminMaterialCategory category
+    ) {
         Instant now = clock.instant();
-        Specification<Material> spec = academicsService.buildMaterialSpec(q, semester, classId, category);
+        Specification<Material> spec = academicsService.buildMaterialSpec(q, semester, semesterId, classId, category);
         List<Material> raw = collectInBatches(DEFAULT_BATCH_SIZE, maxExportRows, null,
                 page -> materials.findAll(spec, PageRequest.of(page, DEFAULT_BATCH_SIZE, AdminAcademicsService.MATERIAL_SORT)));
         List<AdminMaterialItem> items = raw.stream().map(academicsService::toMaterialItem).toList();

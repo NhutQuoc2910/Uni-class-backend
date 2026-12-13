@@ -10,6 +10,8 @@ import vn.edu.uit.edulens.dto.response.admin.AdminAttendanceResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminSemesterPageResponse;
 import vn.edu.uit.edulens.service.AdminClassQueryService;
 
+import java.util.UUID;
+
 @RestController
 @RequestMapping("/api/v1/admin/attendance-by-class")
 @RequiredArgsConstructor
@@ -20,9 +22,10 @@ public class AdminAttendanceController {
     @GetMapping
     public ApiResponse<AdminSemesterPageResponse<AdminAttendanceResponse>> list(
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ApiResponse.success(classQueryService.listAttendance(semester, page, size));
+        return ApiResponse.success(classQueryService.listAttendance(semester, semesterId, page, size));
     }
 }

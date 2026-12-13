@@ -43,54 +43,62 @@ public class AdminExportController {
     public ResponseEntity<byte[]> exportClasses(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(required = false) ClassStatus status
     ) {
-        return csvResponse(exportService.exportClasses(q, semester, status));
+        return csvResponse(exportService.exportClasses(q, semester, semesterId, status));
     }
 
     @GetMapping("/attendance-sessions")
     public ResponseEntity<byte[]> exportAttendanceSessions(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(required = false) UUID classId,
             @RequestParam(required = false) SessionStatus status
     ) {
-        return csvResponse(exportService.exportAttendanceSessions(q, semester, classId, status));
+        return csvResponse(exportService.exportAttendanceSessions(q, semester, semesterId, classId, status));
     }
 
     @GetMapping("/attendance-alerts-classes")
-    public ResponseEntity<byte[]> exportLowAttendanceClasses(@RequestParam(required = false) String semester) {
-        return csvResponse(exportService.exportLowAttendanceClasses(semester));
+    public ResponseEntity<byte[]> exportLowAttendanceClasses(
+            @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId
+    ) {
+        return csvResponse(exportService.exportLowAttendanceClasses(semester, semesterId));
     }
 
     @GetMapping("/attendance-alerts-students")
     public ResponseEntity<byte[]> exportHighAbsenceStudents(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(required = false) UUID classId
     ) {
-        return csvResponse(exportService.exportHighAbsenceStudents(q, semester, classId));
+        return csvResponse(exportService.exportHighAbsenceStudents(q, semester, semesterId, classId));
     }
 
     @GetMapping("/assignments")
     public ResponseEntity<byte[]> exportAssignments(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(required = false) UUID classId,
             @RequestParam(required = false) AdminAssignmentStatus status,
             @RequestParam(required = false) Boolean hasUngraded
     ) {
-        return csvResponse(exportService.exportAssignments(q, semester, classId, status, hasUngraded));
+        return csvResponse(exportService.exportAssignments(q, semester, semesterId, classId, status, hasUngraded));
     }
 
     @GetMapping("/materials")
     public ResponseEntity<byte[]> exportMaterials(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String semester,
+            @RequestParam(required = false) UUID semesterId,
             @RequestParam(required = false) UUID classId,
             @RequestParam(required = false) AdminMaterialCategory category
     ) {
-        return csvResponse(exportService.exportMaterials(q, semester, classId, category));
+        return csvResponse(exportService.exportMaterials(q, semester, semesterId, classId, category));
     }
 
     private static ResponseEntity<byte[]> csvResponse(AdminExportService.ExportCsvPayload payload) {

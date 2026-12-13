@@ -80,4 +80,8 @@ public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>,
     @EntityGraph(attributePaths = "lecturer")
     @Query("select c from CourseClass c where c.semester = :semester")
     List<CourseClass> findWithLecturerBySemester(@Param("semester") String semester);
+
+    @EntityGraph(attributePaths = "lecturer")
+    @Query("select c from CourseClass c where c.academicSemester.id = :semesterId")
+    List<CourseClass> findWithLecturerBySemesterId(UUID semesterId);
 }

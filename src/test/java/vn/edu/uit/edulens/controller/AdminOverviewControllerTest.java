@@ -34,6 +34,13 @@ class AdminOverviewControllerTest {
     @MockBean private AdminOverviewService service;
 
     @Test
+    void rejectsMalformedSemesterId() throws Exception {
+        mvc.perform(get(URL).with(user("admin").roles("ADMIN")).param("semesterId", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40000));
+    }
+
+    @Test
     void overviewRequiresAdminAndPassesOptionalSemester() throws Exception {
         AdminOverviewResponse sample = new AdminOverviewResponse(
                 2, 3, 4, 1,
@@ -46,8 +53,8 @@ class AdminOverviewControllerTest {
                 1, 0, 1, 100.0,
                 List.of(), 0, List.of()
         );
-        when(service.getOverview(null)).thenReturn(sample);
-        when(service.getOverview("HK1")).thenReturn(sample);
+        when(service.getOverview(null, null)).thenReturn(sample);
+        when(service.getOverview("HK1", null)).thenReturn(sample);
 
         mvc.perform(get(URL)).andExpect(status().isUnauthorized());
         mvc.perform(get(URL).with(user("student").roles("STUDENT"))).andExpect(status().isForbidden());
@@ -60,6 +67,6 @@ class AdminOverviewControllerTest {
 
         mvc.perform(get(URL).with(user("admin").roles("ADMIN")).param("semester", "HK1"))
                 .andExpect(status().isOk());
-        verify(service).getOverview("HK1");
+        verify(service).getOverview("HK1", null);
     }
 }

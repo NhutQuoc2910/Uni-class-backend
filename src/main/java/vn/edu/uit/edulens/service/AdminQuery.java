@@ -1,12 +1,19 @@
 package vn.edu.uit.edulens.service;
 
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Path;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
+import vn.edu.uit.edulens.repository.CourseClassRepository;
 
+import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 final class AdminQuery {
 
@@ -18,6 +25,25 @@ final class AdminQuery {
             throw new AppException(ErrorCode.INVALID_INPUT, "Thông tin phân trang không hợp lệ");
         }
         return PageRequest.of(page, size, Sort.by(sortField, "id"));
+    }
+
+    static List<CourseClass> findScopedClasses(CourseClassRepository classes, String semester, UUID semesterId) {
+        if (semesterId != null) {
+            return classes.findWithLecturerBySemesterId(semesterId);
+        }
+        return semester == null || semester.isBlank()
+                ? classes.findAllWithLecturer()
+                : classes.findWithLecturerBySemester(semester.strip());
+    }
+
+    static void addSemesterFilter(
+            List<Predicate> predicates, Path<CourseClass> course, CriteriaBuilder cb, String semester, UUID semesterId
+    ) {
+        if (semesterId != null) {
+            predicates.add(cb.equal(course.get("academicSemester").get("id"), semesterId));
+        } else if (semester != null && !semester.isBlank()) {
+            predicates.add(cb.equal(course.get("semester"), semester.strip()));
+        }
     }
 
     static String likePattern(String q) {
