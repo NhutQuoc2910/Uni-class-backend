@@ -259,7 +259,7 @@ class ClassServiceTest {
     }
 
     @Test
-    @DisplayName("getNotifications: Tổng hợp thông báo Điểm, Sắp hết hạn và Tài liệu mới")
+    @DisplayName("getNotifications: Tổng hợp thông báo bỏ nhắc hạn cho bài đã nộp")
     void getNotifications_AggregatesCategories() {
         ClassMember member = ClassMember.builder()
                 .id(UUID.randomUUID())
@@ -301,7 +301,8 @@ class ClassServiceTest {
 
         assertEquals(3, notifications.size());
         assertTrue(notifications.stream().anyMatch(n -> "GRADE".equals(n.getCategory())));
-        assertTrue(notifications.stream().anyMatch(n -> "URGENT".equals(n.getCategory())));
+        assertTrue(notifications.stream().anyMatch(n -> "ASSIGNMENT".equals(n.getCategory())));
+        assertFalse(notifications.stream().anyMatch(n -> "URGENT".equals(n.getCategory())));
         assertTrue(notifications.stream().anyMatch(n -> "GENERAL".equals(n.getCategory())));
     }
 }

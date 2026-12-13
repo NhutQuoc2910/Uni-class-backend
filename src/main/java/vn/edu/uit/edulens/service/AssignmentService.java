@@ -289,7 +289,6 @@ public class AssignmentService {
             }
             classAccess.requireCurrentStudent(assignment.getCourseClass().getId(), studentId);
             submission = Submission.builder()
-                    .id(UUID.randomUUID())
                     .assignment(assignment)
                     .student(student)
                     .fileUrl("graded-by-lecturer")
@@ -302,6 +301,10 @@ public class AssignmentService {
         submission.setFeedback(request.getFeedback() != null ? request.getFeedback().trim() : null);
 
         submissionRepository.save(submission);
+        if (notificationService != null && submission.getStudent() != null) {
+            notificationService.notifyGrade(submission.getStudent().getEmail(), assignment.getCourseClass().getId(),
+                    submission.getId());
+        }
         return getAssignmentSubmissions(assignmentId, lecturerId);
     }
 
@@ -347,6 +350,10 @@ public class AssignmentService {
         Submission saved = submissionRepository.save(submission);
         Submission effective = saved != null ? saved : submission;
 
+        if (notificationService != null && course.getLecturer() != null)
+            notificationService.notifyUser(course.getLecturer().getEmail(), course.getId(),
+                "Bài nộp mới: " + assignment.getTitle(), student.getFullName() + " đã nộp bài.",
+                Map.of("type", "SUBMISSION", "assignmentId", assignmentId.toString()));
         return buildAssignmentDetailResponse(assignment, Optional.of(effective));
     }
 

@@ -66,9 +66,6 @@ public class AttendanceService {
     @Autowired(required = false)
     private SimpMessagingTemplate messagingTemplate;
 
-    @Autowired(required = false)
-    private NotificationService notificationService;
-
     @Transactional
     public LiveAttendanceSessionResponse openSession(UUID classId, OpenAttendanceSessionRequest request, UUID lecturerId) {
         CourseClass course = courseClassRepository.findForUpdateById(classId)
@@ -105,12 +102,7 @@ public class AttendanceService {
                 .createdAt(openedAt)
                 .build());
 
-        if (notificationService != null) {
-            notificationService.notifyClassStudents(classId, "Điểm danh: " + course.getName(),
-                    "Phiên đã mở. Hãy mở Uni-Class để điểm danh.",
-                    Map.of("type", "ATTENDANCE_SESSION_OPEN", "classId", classId.toString(),
-                            "sessionId", session.getId().toString(), "occurrenceKey", session.getOccurrenceKey()));
-        }
+        refreshStudentNotificationsAfterCommit(classId);
         return toLiveSessionResponse(session);
     }
 
@@ -397,6 +389,22 @@ public class AttendanceService {
                     messagingTemplate.convertAndSend("/topic/attendance-sessions/" + sessionId + "/live", response);
                 } catch (Exception error) {
                     log.warn("Failed to broadcast attendance session {}", sessionId, error);
+                }
+            });
+        }
+    }
+
+    private void refreshStudentNotificationsAfterCommit(UUID classId) {
+        if (messagingTemplate != null) {
+            afterCommit(() -> {
+                try {
+                    for (String recipient : classMemberRepository.findStudentEmailsByCourseClassId(classId)) {
+                        messagingTemplate.convertAndSendToUser(recipient, NotificationService.USER_DESTINATION,
+                                NotificationService.REFRESH_SIGNAL);
+                    }
+                } catch (RuntimeException error) {
+                    log.warn("Failed to signal student notification refresh for class {}: {}", classId,
+                            error.getClass().getSimpleName());
                 }
             });
         }

@@ -2,70 +2,82 @@ package vn.edu.uit.edulens.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
+import vn.edu.uit.edulens.repository.NotificationEventStore;
 
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Self-hosted notification delivery over the existing Spring STOMP broker. */
-@Slf4j
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class NotificationService {
     public static final String USER_DESTINATION = "/queue/notifications";
+    static final String DEADLINE_PREFIX = "urgent-";
+    static final Map<String, String> REFRESH_SIGNAL = Map.of("type", "NOTIFICATIONS_UPDATED");
 
-    private final SimpMessagingTemplate messagingTemplate;
-    private final ClassMemberRepository classMemberRepository;
+    private final ClassMemberRepository classMembers;
+    private final NotificationEventStore events;
 
-    /**
-     * Sends one private STOMP MESSAGE to each student in the class. If called
-     * inside a transaction, delivery is deferred until the transaction commits.
-     */
+    @Value("${app.notifications.email-enabled:false}")
+    private boolean emailEnabled;
+
+    @Transactional
     public void notifyClassStudents(UUID classId, String title, String body, Map<String, String> data) {
         if (classId == null) return;
-        Runnable delivery = () -> deliverToClass(classId, title, body, data);
-        if (TransactionSynchronizationManager.isSynchronizationActive()
-                && TransactionSynchronizationManager.isActualTransactionActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override public void afterCommit() { delivery.run(); }
-            });
-        } else {
-            delivery.run();
+        enqueue(classId, title, body, data, classMembers.findStudentEmailsByCourseClassId(classId));
+    }
+
+    @Transactional
+    public void notifyGrade(String recipient, UUID classId, UUID submissionId) {
+        notifyUser(recipient, classId, null, null, Map.of("type", "GRADE", "submissionId", submissionId.toString()));
+    }
+
+    @Transactional
+    public boolean notifyUser(String recipient, UUID classId, String title, String body, Map<String, String> data) {
+        if (classId == null || recipient == null || recipient.isBlank()) return false;
+        return enqueue(classId, title, body, data, List.of(recipient));
+    }
+
+    private boolean enqueue(UUID classId, String title, String body, Map<String, String> data, List<String> recipients) {
+        if (recipients.isEmpty()) return true;
+        Map<String, String> payload = data == null ? Map.of() : data;
+        String type = payload.getOrDefault("type", "GENERAL");
+        String category = switch (type) {
+            case "NEW_ASSIGNMENT" -> "ASSIGNMENT";
+            case "GRADE" -> "GRADE";
+            case "URGENT_ANNOUNCEMENT", "ATTENDANCE_SESSION_OPEN", "DEADLINE_REMINDER" -> "URGENT";
+            default -> "GENERAL";
+        };
+        String legacyId = switch (type) {
+            case "NEW_ASSIGNMENT" -> reference("assign-", payload.get("assignmentId"));
+            case "DEADLINE_REMINDER" -> reference(DEADLINE_PREFIX, payload.get("assignmentId"));
+            case "ANNOUNCEMENT", "URGENT_ANNOUNCEMENT" -> reference("mat-", payload.get("materialId"));
+            case "ATTENDANCE_SESSION_OPEN" -> reference("att-", payload.get("sessionId"));
+            case "GRADE" -> reference("grade-", payload.get("submissionId"));
+            default -> null;
+        };
+        if ("GRADE".equals(type)) {
+            title = "Có điểm mới";
+            body = "Mở UniClass để xem điểm.";
+        }
+        try {
+            events.enqueue(recipients, classId, title == null ? "UniClass" : title, body == null ? "" : body,
+                    category, legacyId, Instant.now(), emailEnabled);
+            return true;
+        } catch (DataAccessException error) {
+            log.warn("Could not queue {} notification for class {}: {}", category, classId, error.getClass().getSimpleName());
+            return false;
         }
     }
 
-    private void deliverToClass(UUID classId, String title, String body, Map<String, String> data) {
-        try {
-            List<String> recipients = classMemberRepository.findStudentEmailsByCourseClassId(classId);
-            if (recipients == null || recipients.isEmpty()) {
-                log.debug("No student recipients for class {}", classId);
-                return;
-            }
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("id", UUID.randomUUID().toString());
-            payload.put("classId", classId.toString());
-            payload.put("title", title == null ? "UniClass" : title);
-            payload.put("body", body == null ? "" : body);
-            payload.put("createdAt", Instant.now().toString());
-            payload.put("data", data == null ? Map.of() : data);
-
-            int sent = 0;
-            for (String email : recipients) {
-                if (email == null || email.isBlank()) continue;
-                messagingTemplate.convertAndSendToUser(email, USER_DESTINATION, payload);
-                sent++;
-            }
-            log.info("Published UniClass notification for class {} to {} user destinations", classId, sent);
-        } catch (Exception ex) {
-            // Notification failure must not undo the already-committed business event.
-            log.error("Failed to publish STOMP notification for class {}: {}", classId, ex.getMessage(), ex);
-        }
+    private static String reference(String prefix, String id) {
+        return id == null ? null : prefix + id;
     }
 }

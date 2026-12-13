@@ -38,9 +38,13 @@ spring:
     properties:
       mail:
         smtp:
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
           auth: true
           starttls:
             enable: true
+            required: true
 
 server:
   port: ${PORT:8081}
@@ -66,6 +70,8 @@ app:
     seed-enabled: ${SEED_DEMO_DATA:false}
     admin-password: ${DEMO_ADMIN_PASSWORD:}
     account-password: ${DEMO_ACCOUNT_PASSWORD:}
+  notifications:
+    email-enabled: ${NOTIFICATION_EMAIL_ENABLED:false}
 
 # Swagger UI / OpenAPI configuration
 springdoc:
