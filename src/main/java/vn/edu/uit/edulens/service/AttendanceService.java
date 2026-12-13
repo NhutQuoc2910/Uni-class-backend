@@ -164,7 +164,7 @@ public class AttendanceService {
     }
 
     // The caller holds the class lock, so no session can open between this check and the membership write.
-    Instant lockSessionsForRosterChange(UUID classId) {
+    RosterChange lockSessionsForRosterChange(UUID classId) {
         List<AttendanceSession> sessions = attendanceSessionRepository.findOpenForRosterChange(classId);
         Instant effectiveAt = clock.instant();
         for (AttendanceSession session : sessions) {
@@ -172,8 +172,19 @@ public class AttendanceService {
                 closeLockedSession(session, effectiveAt);
             }
         }
-        return effectiveAt;
+        return new RosterChange(effectiveAt, sessions);
     }
+
+    void publishRosterChange(RosterChange change) {
+        for (AttendanceSession session : change.sessions()) {
+            if (session.isOpenAt(change.effectiveAt())) {
+                session.setRevision(session.getRevision() + 1);
+                publishSnapshot(session);
+            }
+        }
+    }
+
+    record RosterChange(Instant effectiveAt, List<AttendanceSession> sessions) {}
 
     private LiveAttendanceSessionResponse snapshotOrCloseExpired(AttendanceSession session) {
         Instant now = clock.instant();

@@ -46,15 +46,18 @@ class ClassRosterService {
         if (!allowOverCapacity && members.countByCourseClassId(classId) >= course.getMaxStudents()) {
             throw new AppException(ErrorCode.CLASS_FULL);
         }
+        var change = attendance.lockSessionsForRosterChange(classId);
         members.save(ClassMember.builder().courseClass(course).student(student)
-                .joinedAt(attendance.lockSessionsForRosterChange(classId)).build());
+                .joinedAt(change.effectiveAt()).build());
+        attendance.publishRosterChange(change);
     }
 
     void remove(CourseClass course, UUID studentId) {
         UUID classId = course.getId();
         ClassMember membership = members.findByCourseClassIdAndStudentId(classId, studentId)
                 .orElseThrow(() -> new AppException(ErrorCode.MEMBER_NOT_FOUND));
-        attendance.lockSessionsForRosterChange(classId);
+        var change = attendance.lockSessionsForRosterChange(classId);
         members.delete(membership);
+        attendance.publishRosterChange(change);
     }
 }

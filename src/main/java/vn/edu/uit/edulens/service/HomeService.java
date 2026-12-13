@@ -78,6 +78,7 @@ public class HomeService {
                     boolean submitted = submissionRepository.existsByAssignmentIdAndStudentId(a.getId(), userId);
                     allActiveAssignments.add(new AssignmentItem(
                             a.getId(),
+                            cc.getId(),
                             a.getTitle(),
                             cc.getName(),
                             a.getDeadline() != null ? a.getDeadline().toString() : "",
@@ -122,6 +123,7 @@ public class HomeService {
                     if (needsGrading) {
                         allActiveAssignments.add(new AssignmentItem(
                                 a.getId(),
+                                cc.getId(),
                                 a.getTitle(),
                                 cc.getName(),
                                 a.getDeadline() != null ? a.getDeadline().toString() : "",
@@ -180,6 +182,7 @@ public class HomeService {
                 if (needsGrading) {
                     allActiveAssignments.add(new AssignmentItem(
                             a.getId(),
+                            cc.getId(),
                             a.getTitle(),
                             cc.getName(),
                             a.getDeadline() != null ? a.getDeadline().toString() : "",
@@ -219,6 +222,7 @@ public class HomeService {
                 boolean submitted = submissionRepository.existsByAssignmentIdAndStudentId(a.getId(), studentId);
                 allUpcomingAssignments.add(new AssignmentItem(
                         a.getId(),
+                        cc.getId(),
                         a.getTitle(),
                         cc.getName(),
                         a.getDeadline() != null ? a.getDeadline().toString() : "",

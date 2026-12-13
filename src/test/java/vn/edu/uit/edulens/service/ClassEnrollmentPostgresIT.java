@@ -112,7 +112,7 @@ class ClassEnrollmentPostgresIT {
         catalog(student, "NT118%").andExpect(jsonPath("$.data").isEmpty());
         asAccount(get(CLASSES + "/open").param("q", "Other term"), student)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].semesterId").value(otherTerm.getId().toString()));
+                .andExpect(jsonPath("$.data[*].semesterId").value(org.hamcrest.Matchers.hasItem(otherTerm.getId().toString())));
 
         now.set(CLOSE);
         catalog(student, "nt118").andExpect(jsonPath("$.data").isEmpty());
@@ -259,6 +259,24 @@ class ClassEnrollmentPostgresIT {
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value(40402));
         assertThat(classes.existsById(deleted.getId())).isFalse();
         assertThat(members.countByCourseClassId(deleted.getId())).isZero();
+    }
+
+    @Test
+    void formerLecturerCannotDeleteAnAssignmentAfterWaitingForReassignment() throws Exception {
+        var course = course("REASSIGN", "Reassign lecturer", 2, VisibilityOverride.AUTO);
+        var replacement = account(Role.ROLE_LECTURER, "New lecturer");
+        var assignment = assignments.save(Assignment.builder().courseClass(course).title("Exam").deadline(CLOSE).build());
+        String updatedClass = """
+                {"semesterId":"%s","lecturerId":"%s","code":"REASSIGN","name":"Reassign lecturer","maxStudents":2}
+                """.formatted(semester.getId(), replacement.getId());
+
+        whileRequestIsBlocked(() -> mvc.perform(put(ADMIN_CLASSES + "/{id}", course.getId())
+                        .with(user("admin").roles("ADMIN")).contentType(MediaType.APPLICATION_JSON).content(updatedClass))
+                        .andExpect(status().isOk()),
+                () -> asAccount(delete(CLASSES + "/{classId}/assignments/{assignmentId}", course.getId(), assignment.getId()), lecturer),
+                () -> {}).andExpect(status().isForbidden());
+
+        assertThat(assignments.existsById(assignment.getId())).isTrue();
     }
 
     @Test

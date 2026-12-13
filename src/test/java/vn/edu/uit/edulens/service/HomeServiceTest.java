@@ -97,6 +97,7 @@ class HomeServiceTest {
         assertEquals(100, response.getAttendanceRate());
         assertEquals(100, response.getCourses().get(0).getProgress());
         assertEquals(1, response.getDueSoonAssignments().size());
+        assertEquals(sampleClass.getId(), response.getDueSoonAssignments().get(0).getClassId());
         assertFalse(response.getDueSoonAssignments().get(0).isSubmitted());
     }
 
@@ -127,6 +128,7 @@ class HomeServiceTest {
         assertEquals(80, response.getAttendanceRate());
         assertEquals(80, response.getCourses().get(0).getProgress());
         assertEquals(1, response.getDueSoonAssignments().size());
+        assertEquals(sampleClass.getId(), response.getDueSoonAssignments().get(0).getClassId());
     }
 
     @Test

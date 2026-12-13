@@ -73,6 +73,7 @@ class AdminClassArchivePostgresIT {
         if (url == null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/uniclass_admin_test")) {
             throw new IllegalStateException("Use the disposable localhost database uniclass_admin_test");
         }
+        registry.add("app.lifecycle.scheduler-enabled", () -> false);
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", () -> System.getenv("ADMIN_TEST_DB_USERNAME"));
         registry.add("spring.datasource.password", () -> System.getenv("ADMIN_TEST_DB_PASSWORD"));

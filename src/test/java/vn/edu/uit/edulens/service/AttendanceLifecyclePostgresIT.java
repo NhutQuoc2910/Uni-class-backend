@@ -15,6 +15,7 @@ import vn.edu.uit.edulens.entity.*;
 import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
+import vn.edu.uit.edulens.entity.enums.UserStatus;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.*;
@@ -68,6 +69,47 @@ class AttendanceLifecyclePostgresIT {
         String code = UUID.randomUUID().toString().substring(0, 8);
         course = courses.save(CourseClass.builder().code(code).name("Lớp " + code)
                 .inviteCode(code).semester("HK1").academicSemester(SemesterTestFixtures.ensure(semesters, "HK1")).lecturer(lecturer).build());
+    }
+
+    @Test
+    void rosterChangesAdvanceRevisionAndReflectMembershipInAnOpenSession() {
+        User student = user(Role.ROLE_STUDENT);
+        AttendanceSession open = sessionEndingAt(Instant.now().plusSeconds(60));
+
+        adminMembers.add(course.getId(), student.getId(), false);
+
+        var added = attendance.getLiveSession(open.getId(), lecturer.getId());
+        assertThat(added.getRevision()).isEqualTo(1);
+        assertThat(added.getPendingCount()).isEqualTo(1);
+        assertThat(added.getAttendees()).extracting(item -> item.getStudentId()).containsExactly(student.getId());
+
+        adminMembers.remove(course.getId(), student.getId());
+
+        var removed = attendance.getLiveSession(open.getId(), lecturer.getId());
+        assertThat(removed.getRevision()).isEqualTo(2);
+        assertThat(removed.getAttendees()).isEmpty();
+    }
+
+    @Test
+    void attendanceDeliveryUsesTheCurrentLecturerAndAccountStatus() {
+        User replacement = user(Role.ROLE_LECTURER);
+        User admin = user(Role.ROLE_ADMIN);
+        UUID sessionId = sessionEndingAt(Instant.now().plusSeconds(60)).getId();
+
+        assertThat(sessions.canReceiveLiveAttendance(sessionId, lecturer.getId())).isTrue();
+        assertThat(sessions.canReceiveLiveAttendance(sessionId, replacement.getId())).isFalse();
+        assertThat(sessions.canReceiveLiveAttendance(sessionId, admin.getId())).isTrue();
+
+        transactions.executeWithoutResult(status -> courses.findForUpdateById(course.getId())
+                .orElseThrow().setLecturer(replacement));
+
+        assertThat(sessions.canReceiveLiveAttendance(sessionId, lecturer.getId())).isFalse();
+        assertThat(sessions.canReceiveLiveAttendance(sessionId, replacement.getId())).isTrue();
+        assertThat(sessions.canReceiveLiveAttendance(sessionId, admin.getId())).isTrue();
+
+        replacement.setStatus(UserStatus.LOCKED);
+        users.save(replacement);
+        assertThat(sessions.canReceiveLiveAttendance(sessionId, replacement.getId())).isFalse();
     }
 
     @Test

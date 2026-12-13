@@ -63,6 +63,13 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
     boolean existsByCourseClassIdAndStatus(UUID classId, SessionStatus status);
     boolean existsByIdAndCourseClassLecturerId(UUID id, UUID lecturerId);
 
+    @Query("""
+            select count(s.id) > 0 from AttendanceSession s, User u
+            where s.id = :sessionId and u.id = :userId and u.status = ACTIVE
+              and (u.role = ROLE_ADMIN or (u.role = ROLE_LECTURER and s.courseClass.lecturer.id = u.id))
+            """)
+    boolean canReceiveLiveAttendance(UUID sessionId, UUID userId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from AttendanceSession s where s.id = :id")
     Optional<AttendanceSession> findForUpdateById(@Param("id") UUID id);

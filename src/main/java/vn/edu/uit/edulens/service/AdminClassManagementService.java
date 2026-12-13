@@ -1,6 +1,8 @@
 package vn.edu.uit.edulens.service;
 
 import lombok.RequiredArgsConstructor;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.dto.request.admin.AdminClassUpsertRequest;
@@ -35,6 +37,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AdminClassManagementService {
     private static final String INVITE_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final String INVITE_CODE_CONSTRAINT = "classes_invite_code_key";
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final CourseClassRepository classes;
@@ -64,7 +67,15 @@ public class AdminClassManagementService {
                 .enrollmentOpenAt(request.enrollmentOpenAt()).enrollmentCloseAt(request.enrollmentCloseAt())
                 .visibilityOverride(request.visibilityOverride() == null ? VisibilityOverride.AUTO : request.visibilityOverride())
                 .inviteCode(generateUniqueInviteCode()).createdAt(now).build();
-        return AdminClassResponse.from(classes.save(course), 0, now);
+        try {
+            return AdminClassResponse.from(classes.saveAndFlush(course), 0, now);
+        } catch (DataIntegrityViolationException ex) {
+            if (ex.getCause() instanceof ConstraintViolationException violation
+                    && INVITE_CODE_CONSTRAINT.equals(violation.getConstraintName())) {
+                throw new AppException(ErrorCode.CLASS_INVITE_CODE_CONFLICT);
+            }
+            throw ex;
+        }
     }
 
     @Transactional

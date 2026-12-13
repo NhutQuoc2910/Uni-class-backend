@@ -145,17 +145,18 @@ public class AssignmentService {
 
     @Transactional
     public void deleteAssignment(UUID classId, UUID assignmentId, UUID lecturerId) {
-        CourseClass cc = courseClassRepository.findById(classId)
+        CourseClass cc = courseClassRepository.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
 
-        if (cc.getLecturer() != null && lecturerId != null && !cc.getLecturer().getId().equals(lecturerId)) {
-            throw new AppException(ErrorCode.FORBIDDEN);
+        classAccess.requireLecturer(cc, lecturerId);
+        if (cc.getStatus() == ClassStatus.ARCHIVED) {
+            throw new AppException(ErrorCode.CLASS_ARCHIVED);
         }
 
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
 
-        if (assignment.getCourseClass() != null && !assignment.getCourseClass().getId().equals(classId)) {
+        if (assignment.getCourseClass() == null || !assignment.getCourseClass().getId().equals(classId)) {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
 

@@ -226,12 +226,13 @@ class ClassAndAttendanceNotificationTest {
         Submission sub2 = Submission.builder().id(UUID.randomUUID()).assignment(assignment).build();
         List<Submission> subs = List.of(sub1, sub2);
 
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
         when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(assignment));
         when(submissionRepository.findByAssignmentId(assignmentId)).thenReturn(subs);
 
         assignmentService.deleteAssignment(classId, assignmentId, lecturerId);
 
+        verify(courseClassRepository).findForUpdateById(classId);
         verify(submissionRepository, times(1)).deleteAll(subs);
         verify(assignmentRepository, times(1)).delete(assignment);
     }
@@ -241,7 +242,7 @@ class ClassAndAttendanceNotificationTest {
     void deleteAssignment_ForbiddenWhenNotLecturer() {
         UUID assignmentId = UUID.randomUUID();
 
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
 
         AppException ex = assertThrows(AppException.class, () ->
                 assignmentService.deleteAssignment(classId, assignmentId, otherLecturerId)
@@ -255,7 +256,7 @@ class ClassAndAttendanceNotificationTest {
     void deleteAssignment_NotFound() {
         UUID assignmentId = UUID.randomUUID();
 
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(courseClass));
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
         when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.empty());
 
         AppException ex = assertThrows(AppException.class, () ->

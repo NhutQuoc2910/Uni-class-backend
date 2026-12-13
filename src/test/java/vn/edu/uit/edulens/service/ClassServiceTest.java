@@ -48,6 +48,8 @@ class ClassServiceTest {
     private AttendanceSessionRepository attendanceSessionRepository;
     @Mock
     private AttendanceRecordRepository attendanceRecordRepository;
+    @Mock
+    private AttendanceService attendance;
 
     private ClassService classService;
     private ClassEnrollmentService enrollment;
@@ -67,7 +69,6 @@ class ClassServiceTest {
         classService = new ClassService(courseClassRepository, classMemberRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
                 attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
-        var attendance = mock(AttendanceService.class);
         enrollment = new ClassEnrollmentService(courseClassRepository, classMemberRepository, null, userRepository,
                 new ClassRosterService(courseClassRepository, classMemberRepository, attendance), classService,
                 Clock.fixed(ClassEnrollmentPolicyTest.OPEN, java.time.ZoneOffset.UTC));
@@ -158,6 +159,8 @@ class ClassServiceTest {
         when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
         when(classMemberRepository.countByCourseClassId(classId)).thenReturn(10L);
         when(attendanceSessionRepository.countEligibleClosedSessions(classId, studentId)).thenReturn(0L);
+        when(attendance.lockSessionsForRosterChange(classId))
+                .thenReturn(new AttendanceService.RosterChange(ClassEnrollmentPolicyTest.OPEN, List.of()));
 
         CourseClassItem joined = enrollment.enroll(studentId, classId);
 
