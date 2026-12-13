@@ -15,10 +15,17 @@ Base: Uni-class-backend-latest.zip; donor: Uni-class-backend-notification-backup
 - entity/NotificationEvent.java, entity/NotificationDeadlineClaim.java: schema mappings.
 - service/NotificationOutboxWorker.java: row-lock dispatch, 10 attempts, exponential backoff, failure logging.
 - service/DeadlineReminderService.java: 72-hour reminder, transactional claim, active classes/students only.
-- src/main/resources/db/migration/V8__notification_deadline_claims.sql and V9__notification_event.sql: follow the semester migration V7 and grant the runtime role access.
+- src/main/resources/db/migration/V7__notification_deadline_claims.sql and V8__notification_event.sql: retain production migration identities and grant the runtime role access.
 
 ## Reviewed / retained
 AttendanceService, AttendanceExpiryJob (already enables scheduling), ClassMemberRepository (active recipient query), WebSocketAuthChannelInterceptor, NotificationItemResponse, ScheduleException, migrations V1–V6, Docker/CI, academic code and education program logic, existing tests. No Android changes.
 
 ## Validation and limitations
 SMTP delivery is at-least-once. Email contains only a generic notice. The client reads class details in the app after signing in. Stored notifications require current class access. STOMP delivery requires an active connection.
+
+## Production reconciliation
+- Compared local b47428b, remote cb09fd2 and academic-semesters snapshots. Retained remote notification implementation and regression tests rather than duplicating local notification policy and mail scheduler.
+- Restored V7/V8 migration names with unchanged SQL; semester migration must become V9 on its own branch before integration.
+- Added explicit business taskScheduler so default scheduled jobs do not select the mail scheduler.
+- Email remains opt-in via NOTIFICATION_EMAIL_ENABLED; generic email body retained to avoid exposing academic data.
+- No semester Java code merged in this notification-only patch. Build and database integration tests remain required.
