@@ -39,7 +39,13 @@ public class AssignmentSubmissionListResponse {
         private boolean late;
         private String submittedAt;
         private String fileUrl;
+        private String fileName;
         private Double score;
         private String feedback;
+        private Double draftScore;
+        private String draftFeedback;
+        private String submissionVersion;
+        private String draftVersion;
+        private String draftBatchVersion;
     }
 }

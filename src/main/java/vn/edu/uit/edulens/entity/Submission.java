@@ -41,6 +41,9 @@ public class Submission {
 
     private Double score;
 
+    @Column(name = "grade_notification_pending", nullable = false)
+    private boolean gradeNotificationPending;
+
     @Column(columnDefinition = "TEXT")
     private String feedback;
 }

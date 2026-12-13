@@ -75,6 +75,7 @@ app:
     account-password: ${DEMO_ACCOUNT_PASSWORD:}
   notifications:
     email-enabled: ${NOTIFICATION_EMAIL_ENABLED:false}
+    detailed-email-enabled: ${NOTIFICATION_DETAILED_EMAIL_ENABLED:false}
 
 # Swagger UI / OpenAPI configuration
 springdoc:

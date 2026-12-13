@@ -47,6 +47,7 @@ public class ScheduleService {
                 ? e.getOccurrenceDate() : e.getOriginalDate();
         String body = "Ngày: " + affectedDate
                 + (e.getStartTime() == null ? "" : " – " + e.getStartTime())
+                + (e.getEndTime() == null ? "" : " đến " + e.getEndTime())
                 + (e.getRoom() == null ? "" : " – Phòng " + e.getRoom());
         notificationService.notifyClassStudents(classId, title, body, java.util.Map.of("type", "SCHEDULE", "exceptionId", e.getId().toString()));
     }

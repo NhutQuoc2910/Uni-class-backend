@@ -37,6 +37,13 @@ public class StoredFile {
     @Column(name = "first_attached_at")
     private Instant firstAttachedAt;
 
+    @Column(name = "original_filename", columnDefinition = "text")
+    private String originalFilename;
+
+    public StoredFile(String storageKey, UUID uploadedBy, String contentType, long sizeBytes, Instant createdAt, Instant firstAttachedAt) {
+        this(storageKey, uploadedBy, contentType, sizeBytes, createdAt, firstAttachedAt, null);
+    }
+
     public void markAttached(Instant attachedAt) {
         if (firstAttachedAt == null) {
             firstAttachedAt = attachedAt;

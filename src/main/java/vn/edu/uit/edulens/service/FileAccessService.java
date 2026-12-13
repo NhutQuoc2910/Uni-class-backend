@@ -71,6 +71,30 @@ public class FileAccessService {
         return path.url();
     }
 
+    // Only used by callers after they have authorized access to the linked assignment.
+    @Transactional(readOnly = true)
+    public String displayNameForLinkedFile(String url) {
+        StoragePath path = StoragePath.parse(url);
+        return path == null ? null : storedFiles.findById(path.key()).map(StoredFile::getOriginalFilename).orElse(null);
+    }
+
+    @Transactional(readOnly = true)
+    public java.util.Map<String, String> displayNamesForLinkedFiles(java.util.Collection<String> urls) {
+        java.util.Map<String, String> urlToKey = new java.util.HashMap<>();
+        for (String url : urls) {
+            StoragePath path = StoragePath.parse(url);
+            if (path != null) urlToKey.put(url, path.key());
+        }
+        if (urlToKey.isEmpty()) return java.util.Map.of();
+        java.util.Map<String, String> namesByKey = new java.util.HashMap<>();
+        for (StoredFile file : storedFiles.findAllById(new java.util.HashSet<>(urlToKey.values()))) {
+            if (file.getOriginalFilename() != null) namesByKey.put(file.getStorageKey(), file.getOriginalFilename());
+        }
+        java.util.Map<String, String> result = new java.util.HashMap<>();
+        urlToKey.forEach((url, key) -> { if (namesByKey.containsKey(key)) result.put(url, namesByKey.get(key)); });
+        return result;
+    }
+
     @Transactional(readOnly = true)
     public Download requireDownload(String folder, String fileName, CustomUserDetails actor) {
         StoragePath path = new StoragePath(folder, fileName);

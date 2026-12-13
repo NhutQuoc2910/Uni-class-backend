@@ -510,7 +510,8 @@ cp "$MIGRATION_SOURCE"/V7__notification_deadline_claims.sql "$MIGRATION_SOURCE"/
 env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
   BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
   MIGRATIONS_DIR="$SEMESTER_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
-cp "$MIGRATION_SOURCE"/V8_1__notification_intent.sql "$MIGRATION_SOURCE"/V9__semesters_and_public_enrollment.sql \
+cp "$MIGRATION_SOURCE"/V8_1__notification_intent.sql "$MIGRATION_SOURCE"/V8_2__redact_grade_notification_payloads.sql \
+  "$MIGRATION_SOURCE"/V9__semesters_and_public_enrollment.sql \
   "$MIGRATION_SOURCE"/V9_1__admin_class_write_requests.sql "$MIGRATION_SOURCE"/V9_2__share_class_write_requests.sql "$SEMESTER_MIGRATIONS/"
 
 for attempt in 1 2; do
@@ -545,13 +546,7 @@ pass "V9 backfills legacy semester names while retaining class state and invite 
 # 3j. Pending V10 blocks Wave 1 (validate-only), applies cleanly in Wave 2 (migrate), and is idempotent on retry
 PROBE_MIGRATIONS="$TMP_ROOT/migrations-v10"
 cp -R "$SEMESTER_MIGRATIONS" "$PROBE_MIGRATIONS"
-cat > "$PROBE_MIGRATIONS/V10__rehearsal_probe.sql" <<'SQL'
-CREATE TABLE rehearsal_flyway_probe (
-    id integer PRIMARY KEY,
-    created_at timestamptz NOT NULL DEFAULT now()
-);
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE rehearsal_flyway_probe TO uniclass_app;
-SQL
+cp "$MIGRATION_SOURCE"/V10__grade_drafts_and_original_filenames.sql "$PROBE_MIGRATIONS/"
 
 expect_nonzero env \
   BACKEND_REPO_DIR="$CLEAN_REPO" \
@@ -561,7 +556,7 @@ expect_nonzero env \
   MIGRATIONS_DIR="$PROBE_MIGRATIONS" \
   "$CHECK_SCRIPT" flyway --mode validate-only
 
-PROBE_EXISTS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT to_regclass('public.rehearsal_flyway_probe') IS NOT NULL;")
+PROBE_EXISTS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT to_regclass('public.grade_drafts') IS NOT NULL;")
 [ "$PROBE_EXISTS" = "f" ] || fail "validate-only must not apply V10"
 pass "flyway --mode validate-only blocks pending V10 without modifying schema"
 
@@ -586,11 +581,73 @@ PROBE_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc \
   "SELECT count(*) FROM flyway_schema_history WHERE version = '10' AND success = true;")
 [ "$PROBE_ROWS" = "1" ] || fail "expected exactly 1 successful V10 row, got $PROBE_ROWS"
 pass "flyway --mode migrate applies pending V10 and is idempotent on retry"
+# Verify the real V10 schema and app-role grants without writing to production.
+V10_SCHEMA=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT to_regclass('public.grade_drafts') IS NOT NULL AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='stored_files' AND column_name='original_filename') AND has_table_privilege('uniclass_app','public.grade_drafts','SELECT') AND has_table_privilege('uniclass_app','public.grade_drafts','INSERT') AND has_table_privilege('uniclass_app','public.grade_drafts','UPDATE') AND has_table_privilege('uniclass_app','public.grade_drafts','DELETE');")
+[ "$V10_SCHEMA" = "t" ] || fail "V10 schema or app-role grants are missing"
+pass "real V10 creates grade_drafts and original_filename with required app-role access"
 
-# 3k. Broken V11 migration fails in Wave 2 and leaves Postgres container untouched
-BROKEN_MIGRATIONS="$TMP_ROOT/migrations-v11-bad"
+
+# Verify additive V11 upgrade and retry against the V10 schema.
+cp "$MIGRATION_SOURCE"/V11__grade_draft_snapshot_and_notification_acceptance.sql "$PROBE_MIGRATIONS/"
+for attempt in 1 2; do
+  env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
+    BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+    MIGRATIONS_DIR="$PROBE_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
+done
+V11_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT count(*) FROM flyway_schema_history WHERE version = '11' AND success")
+[ "$V11_ROWS" = "1" ] || fail "expected exactly one successful V11 row"
+V11_SCHEMA=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND ((table_name='grade_drafts' AND column_name IN ('submission_id','submitted_at','snapshot_captured')) OR (table_name='submissions' AND column_name='grade_notification_pending'))")
+[ "$V11_SCHEMA" = "4" ] || fail "V11 schema incomplete"
+pass "V11 upgrade preserves V10 and is idempotent on retry"
+
+# Upgrade a V11 draft without treating it as reviewed by the new API.
+docker exec -i "$PG_CID_BEFORE" psql -U postgres -d uniclass -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+INSERT INTO users (id, student_id, academic_unit_key, academic_issue_year, email, full_name, password_hash,
+                   role, status, otp_failed_attempts, created_at, updated_at, education_program)
+SELECT '70000000-0000-0000-0000-000000000002', 'SV26' || lpad(unit_number::text, 2, '0') || '999',
+       unit_key, 2026, 'draft-legacy-student@example.test', 'Test student', 'unused',
+       role, 'ACTIVE', 0, now(), now(), education_program
+FROM academic_units WHERE unit_key = 'major-information-systems';
+
+INSERT INTO assignments (id, class_id, title, created_at, deadline)
+SELECT '70000000-0000-0000-0000-000000000003', id, 'Existing assignment', now(), now() + interval '1 day'
+FROM classes WHERE code = 'SEM-LEGACY-1';
+
+INSERT INTO grade_drafts (assignment_id, student_id, score, snapshot_captured)
+VALUES ('70000000-0000-0000-0000-000000000003', '70000000-0000-0000-0000-000000000002', 7.5, true);
+SQL
+
+cp "$MIGRATION_SOURCE"/V12__grade_draft_revision.sql "$PROBE_MIGRATIONS/"
+for attempt in 1 2; do
+  env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
+    BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+    MIGRATIONS_DIR="$PROBE_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
+done
+
+V12_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc \
+  "SELECT count(*) FROM flyway_schema_history WHERE version = '12' AND success")
+[ "$V12_ROWS" = "1" ] || fail "expected exactly one successful V12 row"
+
+docker exec -i "$PG_CID_BEFORE" psql -U postgres -d uniclass -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+SET ROLE uniclass_app;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM grade_drafts
+        WHERE assignment_id = '70000000-0000-0000-0000-000000000003'
+          AND student_id = '70000000-0000-0000-0000-000000000002'
+          AND score = 7.5 AND revision IS NULL
+    ) THEN
+        RAISE EXCEPTION 'V12 must retain the existing draft and require a new revision';
+    END IF;
+END $$;
+SQL
+pass "V12 retains the V11 draft without a revision and is idempotent on retry"
+
+# 3k. Broken V13 migration fails in Wave 2 and leaves Postgres container untouched
+BROKEN_MIGRATIONS="$TMP_ROOT/migrations-v13-bad"
 cp -R "$PROBE_MIGRATIONS" "$BROKEN_MIGRATIONS"
-cat > "$BROKEN_MIGRATIONS/V11__broken_migration.sql" <<'SQL'
+cat > "$BROKEN_MIGRATIONS/V13__broken_migration.sql" <<'SQL'
 CREATE TABLE broken_syntax_here ( id INVALID_TYPE_XYZ );
 SQL
 
@@ -606,7 +663,7 @@ env \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   EXPECTED_POSTGRES_VOLUME="$PG_VOL" \
   "$CHECK_SCRIPT" verify-postgres-unchanged "$PG_CID_BEFORE" "$PG_STARTED_BEFORE" >/dev/null
-pass "broken V11 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
+pass "broken V13 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
 
 # 3l. preserve-rollback tags the exact running container Image ID and verifies resolution
 ROLLBACK_OUT=$(env \

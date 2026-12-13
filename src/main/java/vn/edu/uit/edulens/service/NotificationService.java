@@ -6,7 +6,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.NotificationEventStore;
 
 import java.time.Instant;
@@ -20,9 +19,9 @@ import java.util.UUID;
 public class NotificationService {
     public static final String USER_DESTINATION = "/queue/notifications";
     static final String DEADLINE_PREFIX = "urgent-";
+    static final String ENROLLMENT_PREFIX = "join-";
     static final Map<String, String> REFRESH_SIGNAL = Map.of("type", "NOTIFICATIONS_UPDATED");
 
-    private final ClassMemberRepository classMembers;
     private final NotificationEventStore events;
 
     @Value("${app.notifications.email-enabled:false}")
@@ -31,22 +30,21 @@ public class NotificationService {
     @Transactional
     public void notifyClassStudents(UUID classId, String title, String body, Map<String, String> data) {
         if (classId == null) return;
-        enqueue(classId, title, body, data, classMembers.findStudentEmailsByCourseClassId(classId));
+        enqueue(classId, title, body, data, null);
     }
 
     @Transactional
-    public void notifyGrade(String recipient, UUID classId, UUID submissionId) {
-        notifyUser(recipient, classId, null, null, Map.of("type", "GRADE", "submissionId", submissionId.toString()));
+    public boolean notifyGrade(String recipient, UUID classId, UUID submissionId) {
+        return notifyUser(recipient, classId, null, null, Map.of("type", "GRADE", "submissionId", submissionId.toString()));
     }
 
     @Transactional
     public boolean notifyUser(String recipient, UUID classId, String title, String body, Map<String, String> data) {
         if (classId == null || recipient == null || recipient.isBlank()) return false;
-        return enqueue(classId, title, body, data, List.of(recipient));
+        return enqueue(classId, title, body, data, recipient);
     }
 
-    private boolean enqueue(UUID classId, String title, String body, Map<String, String> data, List<String> recipients) {
-        if (recipients.isEmpty()) return true;
+    private boolean enqueue(UUID classId, String title, String body, Map<String, String> data, String recipient) {
         Map<String, String> payload = data == null ? Map.of() : data;
         String type = payload.getOrDefault("type", "GENERAL");
         String category = switch (type) {
@@ -58,18 +56,26 @@ public class NotificationService {
         String legacyId = switch (type) {
             case "NEW_ASSIGNMENT" -> reference("assign-", payload.get("assignmentId"));
             case "DEADLINE_REMINDER" -> reference(DEADLINE_PREFIX, payload.get("assignmentId"));
-            case "ANNOUNCEMENT", "URGENT_ANNOUNCEMENT" -> reference("mat-", payload.get("materialId"));
+            case "MATERIAL", "ANNOUNCEMENT", "URGENT_ANNOUNCEMENT" -> reference("mat-", payload.get("materialId"));
             case "ATTENDANCE_SESSION_OPEN" -> reference("att-", payload.get("sessionId"));
             case "GRADE" -> reference("grade-", payload.get("submissionId"));
+            case "CLASS_JOINED" -> reference(ENROLLMENT_PREFIX, payload.get("membershipId"));
             default -> null;
         };
+
         if ("GRADE".equals(type)) {
             title = "Có điểm mới";
             body = "Mở UniClass để xem điểm.";
         }
         try {
-            events.enqueue(recipients, classId, title == null ? "UniClass" : title, body == null ? "" : body,
-                    category, legacyId, Instant.now(), emailEnabled);
+            String messageTitle = title == null ? "UniClass" : title;
+            String messageBody = body == null ? "" : body;
+            Instant createdAt = Instant.now();
+            if (recipient == null) {
+                events.enqueueClassStudents(classId, messageTitle, messageBody, category, legacyId, createdAt, emailEnabled);
+            } else {
+                events.enqueue(List.of(recipient), classId, messageTitle, messageBody, category, legacyId, createdAt, emailEnabled);
+            }
             return true;
         } catch (DataAccessException error) {
             log.warn("Could not queue {} notification for class {}: {}", category, classId, error.getClass().getSimpleName());

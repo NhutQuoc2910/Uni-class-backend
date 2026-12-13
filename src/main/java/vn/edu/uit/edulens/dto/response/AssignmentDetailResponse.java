@@ -23,6 +23,8 @@ public class AssignmentDetailResponse {
     private String description;
     private String deadline;
     private String attachmentUrl;
+    private String attachmentFileName;
+    private String submittedFileName;
     private boolean submitted;
     private String submittedFileUrl;
     private String submittedAt;

@@ -28,7 +28,7 @@ public class DeadlineReminderService {
             int claimed=jdbc.update("insert into notification_deadline_claims(assignment_id,student_id) values (?,?) on conflict do nothing",assignment,student);
             if (claimed == 0) return;
             boolean queued = notifications.notifyUser(rs.getString("email"), rs.getObject("class_id", UUID.class),
-                    "Sắp hết hạn: " + rs.getString("title"), "Hạn nộp: " + rs.getTimestamp("deadline").toInstant(),
+                    "Sắp hết hạn: " + rs.getString("title"), "Hạn nộp: " + rs.getTimestamp("deadline").toInstant().atZone(ScheduleService.SCHOOL_ZONE).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")) + " (giờ Việt Nam)",
                     Map.of("type", "DEADLINE_REMINDER", "assignmentId", assignment.toString()));
             if (!queued) {
                 jdbc.update("delete from notification_deadline_claims where assignment_id = ? and student_id = ?",

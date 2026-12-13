@@ -9,6 +9,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import vn.edu.uit.edulens.dto.response.ApiResponse;
@@ -17,6 +18,7 @@ import vn.edu.uit.edulens.security.CustomUserDetails;
 import vn.edu.uit.edulens.service.FileAccessService;
 import vn.edu.uit.edulens.service.StorageService;
 
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 @Tag(name = "Storage", description = "Các API lưu trữ, tải lên và truy xuất tệp tài liệu, bài tập")
@@ -50,11 +52,30 @@ public class StorageController {
         FileAccessService.Download download = fileAccess.requireDownload(folder, fileName, userDetails);
         Resource resource = storageService.loadFileAsResource(folder, fileName);
 
+        MediaType contentType = MediaType.parseMediaType(download.file().getContentType());
+        String downloadFilename = fileName;
+        if (download.publicAvatar()) {
+            downloadFilename = switch (contentType.getSubtype()) {
+                case "jpeg" -> "avatar.jpg";
+                case "png" -> "avatar.png";
+                case "gif" -> "avatar.gif";
+                default -> "avatar";
+            };
+        } else if (StringUtils.hasText(download.file().getOriginalFilename())) {
+            downloadFilename = download.file().getOriginalFilename();
+        }
+        ContentDisposition.Builder disposition = ContentDisposition.inline();
+        if (StandardCharsets.US_ASCII.newEncoder().canEncode(downloadFilename)) {
+            disposition.filename(downloadFilename);
+        } else {
+            disposition.filename(downloadFilename, StandardCharsets.UTF_8);
+        }
+
         return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(download.file().getContentType()))
+                .contentType(contentType)
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, download.publicAvatar() ? "no-store" : "private, no-store")
-                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename(fileName).build().toString())
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.build().toString())
                 .body(resource);
     }
 }

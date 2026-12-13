@@ -68,6 +68,9 @@ public class AttendanceService {
     @Autowired(required = false)
     private SimpMessagingTemplate messagingTemplate;
 
+    @Autowired(required = false)
+    private NotificationService notificationService;
+
     @Transactional
     public LiveAttendanceSessionResponse openSession(UUID classId, OpenAttendanceSessionRequest request, UUID lecturerId) {
         CourseClass course = courseClassRepository.findForUpdateById(classId)
@@ -106,6 +109,10 @@ public class AttendanceService {
                 .createdAt(openedAt)
                 .build());
 
+        if (notificationService != null) notificationService.notifyClassStudents(classId,
+                "Điểm danh đang mở: " + course.getName(),
+                "Phiên điểm danh lớp " + course.getCode() + " đang mở đến " + deadline.atZone(ScheduleService.SCHOOL_ZONE).toLocalTime() + ".",
+                Map.of("type", "ATTENDANCE_SESSION_OPEN", "sessionId", session.getId().toString()));
         refreshStudentNotificationsAfterCommit(classId);
         return toLiveSessionResponse(session);
     }
