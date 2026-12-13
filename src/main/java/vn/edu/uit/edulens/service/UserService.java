@@ -9,7 +9,6 @@ import vn.edu.uit.edulens.dto.request.ChangePasswordRequest;
 import vn.edu.uit.edulens.dto.request.UpdateProfileRequest;
 import vn.edu.uit.edulens.dto.response.UserResponse;
 import vn.edu.uit.edulens.entity.User;
-import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.UserRepository;
@@ -52,11 +51,6 @@ public class UserService {
 
         if (request.getAvatarUrl() != null) {
             user.setAvatarUrl(fileAccess.attachManagedFile(request.getAvatarUrl(), userId, Set.of("avatars"), user.getAvatarUrl()));
-        }
-
-
-        if (request.getFaculty() != null && user.getRole() == Role.ROLE_LECTURER) {
-            user.setFaculty(request.getFaculty().trim());
         }
 
 
