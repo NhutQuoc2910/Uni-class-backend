@@ -600,10 +600,54 @@ V11_SCHEMA=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc "SEL
 [ "$V11_SCHEMA" = "4" ] || fail "V11 schema incomplete"
 pass "V11 upgrade preserves V10 and is idempotent on retry"
 
-# 3k. Broken V12 migration fails in Wave 2 and leaves Postgres container untouched
-BROKEN_MIGRATIONS="$TMP_ROOT/migrations-v12-bad"
+# Upgrade a V11 draft without treating it as reviewed by the new API.
+docker exec -i "$PG_CID_BEFORE" psql -U postgres -d uniclass -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+INSERT INTO users (id, student_id, academic_unit_key, academic_issue_year, email, full_name, password_hash,
+                   role, status, otp_failed_attempts, created_at, updated_at, education_program)
+SELECT '70000000-0000-0000-0000-000000000002', 'SV26' || lpad(unit_number::text, 2, '0') || '999',
+       unit_key, 2026, 'draft-legacy-student@example.test', 'Test student', 'unused',
+       role, 'ACTIVE', 0, now(), now(), education_program
+FROM academic_units WHERE unit_key = 'major-information-systems';
+
+INSERT INTO assignments (id, class_id, title, created_at, deadline)
+SELECT '70000000-0000-0000-0000-000000000003', id, 'Existing assignment', now(), now() + interval '1 day'
+FROM classes WHERE code = 'SEM-LEGACY-1';
+
+INSERT INTO grade_drafts (assignment_id, student_id, score, snapshot_captured)
+VALUES ('70000000-0000-0000-0000-000000000003', '70000000-0000-0000-0000-000000000002', 7.5, true);
+SQL
+
+cp "$MIGRATION_SOURCE"/V12__grade_draft_revision.sql "$PROBE_MIGRATIONS/"
+for attempt in 1 2; do
+  env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
+    BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+    MIGRATIONS_DIR="$PROBE_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
+done
+
+V12_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc \
+  "SELECT count(*) FROM flyway_schema_history WHERE version = '12' AND success")
+[ "$V12_ROWS" = "1" ] || fail "expected exactly one successful V12 row"
+
+docker exec -i "$PG_CID_BEFORE" psql -U postgres -d uniclass -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+SET ROLE uniclass_app;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM grade_drafts
+        WHERE assignment_id = '70000000-0000-0000-0000-000000000003'
+          AND student_id = '70000000-0000-0000-0000-000000000002'
+          AND score = 7.5 AND revision IS NULL
+    ) THEN
+        RAISE EXCEPTION 'V12 must retain the existing draft and require a new revision';
+    END IF;
+END $$;
+SQL
+pass "V12 retains the V11 draft without a revision and is idempotent on retry"
+
+# 3k. Broken V13 migration fails in Wave 2 and leaves Postgres container untouched
+BROKEN_MIGRATIONS="$TMP_ROOT/migrations-v13-bad"
 cp -R "$PROBE_MIGRATIONS" "$BROKEN_MIGRATIONS"
-cat > "$BROKEN_MIGRATIONS/V12__broken_migration.sql" <<'SQL'
+cat > "$BROKEN_MIGRATIONS/V13__broken_migration.sql" <<'SQL'
 CREATE TABLE broken_syntax_here ( id INVALID_TYPE_XYZ );
 SQL
 
@@ -619,7 +663,7 @@ env \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   EXPECTED_POSTGRES_VOLUME="$PG_VOL" \
   "$CHECK_SCRIPT" verify-postgres-unchanged "$PG_CID_BEFORE" "$PG_STARTED_BEFORE" >/dev/null
-pass "broken V12 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
+pass "broken V13 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
 
 # 3l. preserve-rollback tags the exact running container Image ID and verifies resolution
 ROLLBACK_OUT=$(env \

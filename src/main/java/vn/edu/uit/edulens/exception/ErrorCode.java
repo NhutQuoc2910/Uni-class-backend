@@ -47,6 +47,7 @@ public enum ErrorCode {
     CLASS_INVITE_CODE_CONFLICT(40906, "Không thể cấp mã nội bộ cho lớp. Vui lòng thử lại", HttpStatus.CONFLICT),
     CLASS_WRITE_REQUEST_SETTLED(40908, "Yêu cầu thay đổi lớp học đã được thực hiện hoặc đã hủy", HttpStatus.CONFLICT),
     SEMESTER_IN_USE(40903, "Học kỳ vẫn còn lớp học", HttpStatus.CONFLICT),
+    GRADING_VERSION_CONFLICT(40909, "Bài nộp hoặc bản nháp đã thay đổi. Vui lòng tải lại danh sách.", HttpStatus.CONFLICT),
     FORBIDDEN(40300, "Bạn không có quyền thực hiện thao tác này", HttpStatus.FORBIDDEN),
     INVALID_INPUT(40000, "Dữ liệu gửi lên không hợp lệ", HttpStatus.BAD_REQUEST),
     INTERNAL_SERVER_ERROR(50000, "Hệ thống gặp sự cố, vui lòng thử lại sau", HttpStatus.INTERNAL_SERVER_ERROR),

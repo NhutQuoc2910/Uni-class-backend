@@ -356,6 +356,31 @@ class LecturerFlowServiceTest {
     }
 
     @Test
+    void absenceWarningUsesPlannedSessionsAndRequiresMoreThanTwentyPercent() {
+        var start = java.time.LocalDate.of(2026, 1, 5);
+        var schedule = ClassSchedule.builder().id(UUID.randomUUID()).dayOfWeek(1)
+                .startDate(start).endDate(start.plusWeeks(14)).build();
+        var closed = java.util.stream.IntStream.range(0, 4)
+                .mapToObj(index -> AttendanceSession.builder().id(UUID.randomUUID()).status(SessionStatus.CLOSED).build())
+                .toList();
+
+        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
+        when(classScheduleRepository.findByCourseClassId(classId)).thenReturn(List.of(schedule), List.of());
+        when(classMemberRepository.findByCourseClassId(classId)).thenReturn(List.of(
+                ClassMember.builder().student(student1).build(),
+                ClassMember.builder().student(student2).build()));
+        when(attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(classId)).thenReturn(closed);
+        when(attendanceRecordRepository.findBySessionIdAndStudentId(closed.get(0).getId(), student1Id))
+                .thenReturn(Optional.of(AttendanceRecord.builder().status(AttendanceStatus.PRESENT).build()));
+
+        var stats = classService.getClassStatistics(classId, lecturerId);
+        assertEquals(15, stats.getPlannedSessions());
+        assertEquals(List.of(student2Id), stats.getWarningStudents().stream()
+                .map(ClassMemberItemResponse::getStudentId).toList());
+        assertEquals(0, classService.getClassStatistics(classId, lecturerId).getWarningAbsentCount());
+    }
+
+    @Test
     void longScheduleCountsWeeksWithoutMaterializingOccurrences() {
         var start = java.time.LocalDate.of(2000, 1, 3);
         var end = start.plusWeeks(10_000_000);

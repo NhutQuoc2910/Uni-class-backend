@@ -50,7 +50,7 @@ class ClassRosterService {
             throw new AppException(ErrorCode.CLASS_FULL);
         }
         var change = attendance.lockSessionsForRosterChange(classId);
-        members.save(ClassMember.builder().courseClass(course).student(student)
+        ClassMember membership = members.save(ClassMember.builder().courseClass(course).student(student)
                 .joinedAt(change.effectiveAt()).build());
         attendance.clearWithdrawalAbsencesForReenrollment(change, student.getId());
         attendance.publishRosterChange(change);
@@ -58,7 +58,7 @@ class ClassRosterService {
             notificationService.notifyUser(student.getEmail(), classId,
                     "Bạn được thêm vào lớp: " + course.getName(),
                     "Bạn đã được ghi danh vào lớp " + course.getCode() + ".",
-                    java.util.Map.of("type", "CLASS_JOINED"));
+                    java.util.Map.of("type", "CLASS_JOINED", "membershipId", membership.getId().toString()));
         }
     }
 

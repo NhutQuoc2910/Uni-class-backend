@@ -44,5 +44,7 @@ public class AssignmentSubmissionListResponse {
         private String feedback;
         private Double draftScore;
         private String draftFeedback;
+        private String submissionVersion;
+        private String draftBatchVersion;
     }
 }

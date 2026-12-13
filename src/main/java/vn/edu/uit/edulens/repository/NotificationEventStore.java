@@ -1,18 +1,23 @@
 package vn.edu.uit.edulens.repository;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Repository;
 import vn.edu.uit.edulens.dto.response.NotificationItemResponse;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Repository
 @RequiredArgsConstructor
@@ -46,6 +51,15 @@ public class NotificationEventStore {
             ))
             """;
 
+    private static final String ENROLLMENT_SOURCE = """
+            (n.legacy_id is null or n.legacy_id not like 'join-%' or exists (
+                select 1 from class_members m join users u on u.id = m.student_id
+                where n.legacy_id = 'join-' || m.id and m.class_id = n.class_id and u.email = n.recipient
+            ))
+            """;
+    private static final String ELIGIBLE = ACCESS + " and " + GRADE_SOURCE + " and "
+            + MATERIAL_SOURCE + " and " + ENROLLMENT_SOURCE;
+
     private final JdbcTemplate jdbc;
 
     public record StoredNotification(NotificationItemResponse item, String legacyId) {}
@@ -53,28 +67,45 @@ public class NotificationEventStore {
     public record PendingIntent(UUID id, String recipient, UUID classId, String title, String body,
                                 String category, String legacyId, Instant createdAt, boolean queueEmail) {}
 
-    public record PendingEmail(UUID id, String recipient, int attempts, String title, String body, String classLabel, String fullName, String studentCode) {}
+    public record PendingEmail(UUID id, UUID classId, String recipient, int attempts) {}
+
+    public record EmailDetails(String title, String body, String classLabel, String fullName, String studentCode) {}
 
     public void enqueue(List<String> recipients, UUID classId, String title, String body, String category,
                         String legacyId, Instant createdAt, boolean queueEmail) {
-        jdbc.execute((ConnectionCallback<Void>) connection -> {
-            // Keep the intent atomic with successful business writes, but undo a queue-only SQL error.
+        withSavepoint(() -> jdbc.update("""
+                insert into notification_intent
+                    (id, recipient, class_id, title, body, category, legacy_id, created_at, queue_email)
+                select gen_random_uuid(), recipient, ?, ?, ?, ?, ?, ?, ?
+                from unnest(?::text[]) as audience(recipient)
+                """, classId, title, body, category, legacyId, Timestamp.from(createdAt), queueEmail,
+                new SqlArrayValue("text", recipients.toArray())));
+    }
+
+    public void enqueueClassStudents(UUID classId, String title, String body, String category,
+                                     String legacyId, Instant createdAt, boolean queueEmail) {
+        withSavepoint(() -> jdbc.update("""
+                insert into notification_intent
+                    (id, recipient, class_id, title, body, category, legacy_id, created_at, queue_email)
+                select gen_random_uuid(), u.email, m.class_id, ?, ?, ?, ?, ?, ?
+                from class_members m join users u on u.id = m.student_id
+                join classes c on c.id = m.class_id
+                where m.class_id = ? and c.status = 'ACTIVE'
+                  and u.role = 'ROLE_STUDENT' and u.status = 'ACTIVE'
+                """, title, body, category, legacyId, Timestamp.from(createdAt), queueEmail, classId));
+    }
+
+    private <T> T withSavepoint(Supplier<T> operation) {
+        return jdbc.execute((ConnectionCallback<T>) connection -> {
             var savepoint = connection.setSavepoint();
             try {
-                jdbc.update("""
-                        insert into notification_intent
-                            (id, recipient, class_id, title, body, category, legacy_id, created_at, queue_email)
-                        select gen_random_uuid(), recipient, ?, ?, ?, ?, ?, ?, ?
-                        from unnest(?::text[]) as audience(recipient)
-                        """, classId, title, body, category, legacyId, Timestamp.from(createdAt), queueEmail,
-                        new SqlArrayValue("text", recipients.toArray()));
+                return operation.get();
             } catch (DataAccessException error) {
                 connection.rollback(savepoint);
-                connection.releaseSavepoint(savepoint);
                 throw error;
+            } finally {
+                connection.releaseSavepoint(savepoint);
             }
-            connection.releaseSavepoint(savepoint);
-            return null;
         });
     }
 
@@ -118,10 +149,18 @@ public class NotificationEventStore {
                 Boolean.class, classId, recipient));
     }
 
+    public boolean lockEnrollmentForMaterialization(PendingIntent intent) {
+        return jdbc.query("""
+                select 1 from class_members m join users u on u.id = m.student_id
+                where m.class_id = ? and u.email = ? and 'join-' || m.id = ?
+                for share of m nowait
+                """, (ResultSetExtractor<Boolean>) ResultSet::next, intent.classId(), intent.recipient(), intent.legacyId());
+    }
+
     public boolean mayMaterialize(UUID id) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
                 "select exists (select 1 from notification_intent n where n.id = ? and "
-                        + ACCESS + " and " + GRADE_SOURCE + " and " + MATERIAL_SOURCE + ")", Boolean.class, id));
+                        + ELIGIBLE + ")", Boolean.class, id));
     }
 
     public void insert(UUID id, String recipient, UUID classId, String title, String body, String category,
@@ -141,7 +180,7 @@ public class NotificationEventStore {
                 select n.id, n.title, n.body, c.code, n.created_at, n.category, n.unread, n.legacy_id
                 from notification_event n join classes c on c.id = n.class_id
                 where n.recipient = ? and
-                """ + ACCESS + " and " + GRADE_SOURCE + " and " + MATERIAL_SOURCE + " order by n.created_at desc, n.id desc",
+                """ + ELIGIBLE + " order by n.created_at desc, n.id desc",
                 (rs, rowNum) -> new StoredNotification(new NotificationItemResponse(
                         "evt-" + rs.getObject("id", UUID.class), rs.getString("title"), rs.getString("body"),
                         rs.getString("code"), rs.getTimestamp("created_at").toInstant().toString(),
@@ -151,30 +190,54 @@ public class NotificationEventStore {
 
     public boolean markRead(UUID id, String recipient, boolean unread) {
         return jdbc.update("update notification_event n set unread = ? where n.id = ? and n.recipient = ? and "
-                + ACCESS + " and " + GRADE_SOURCE + " and " + MATERIAL_SOURCE, unread, id, recipient) > 0;
+                + ELIGIBLE, unread, id, recipient) > 0;
     }
 
     public Optional<PendingEmail> lockNextPendingEmail() {
         return jdbc.query("""
-                select n.id, n.recipient, n.attempts,
-                       case when n.category='GRADE' and a.title is not null then 'Có điểm mới: ' || a.title else n.title end as title,
-                       case when n.category='GRADE' and a.title is not null then 'Giảng viên vừa công bố điểm bài tập: ' || a.title || '.' else n.body end as body,
+                select id, class_id, recipient, attempts
+                from notification_event
+                where email_status = 'PENDING' and next_attempt <= now()
+                order by next_attempt, id limit 1 for update skip locked
+                """, (rs, row) -> new PendingEmail(rs.getObject("id", UUID.class), rs.getObject("class_id", UUID.class),
+                rs.getString("recipient"), rs.getInt("attempts"))).stream().findFirst();
+    }
+
+    public boolean lockDetailedEmailAccess(PendingEmail pending) {
+        // Roster and material changes take the class write lock. The user lock covers account changes.
+        try {
+            return withSavepoint(() -> jdbc.query("""
+                    select 1 from classes c cross join users u
+                    where c.id = ? and u.email = ? for share of c, u nowait
+                    """, (ResultSetExtractor<Boolean>) ResultSet::next, pending.classId(), pending.recipient()));
+        } catch (DataAccessException error) {
+            if (error.getMostSpecificCause() instanceof SQLException sql && "55P03".equals(sql.getSQLState())) {
+                throw new CannotAcquireLockException("Detailed notification email access is being updated", error);
+            }
+            throw error;
+        }
+    }
+
+    public EmailDetails loadEmailDetails(UUID id) {
+        return jdbc.queryForObject("""
+                select case when n.category = 'GRADE' and a.title is not null
+                            then 'Có điểm mới: ' || a.title else n.title end as title,
+                       case when n.category = 'GRADE' and a.title is not null
+                            then 'Giảng viên vừa công bố điểm bài tập: ' || a.title || '.' else n.body end as body,
                        c.code || ' - ' || c.name as class_label, u.full_name, u.student_id
-                from notification_event n join classes c on c.id=n.class_id
-                left join users u on u.email=n.recipient
-                left join submissions s on n.category='GRADE' and n.legacy_id='grade-' || s.id
-                left join assignments a on a.id=s.assignment_id
-                where n.email_status = 'PENDING' and n.next_attempt <= now()
-                order by n.next_attempt, n.id limit 1 for update of n skip locked
-                """, (rs, rowNum) -> new PendingEmail(rs.getObject("id", UUID.class),
-                rs.getString("recipient"), rs.getInt("attempts"), rs.getString("title"), rs.getString("body"),
-                rs.getString("class_label"), rs.getString("full_name"), rs.getString("student_id"))).stream().findFirst();
+                from notification_event n join classes c on c.id = n.class_id
+                join users u on u.email = n.recipient
+                left join submissions s on n.category = 'GRADE' and n.legacy_id = 'grade-' || s.id
+                left join assignments a on a.id = s.assignment_id
+                where n.id = ?
+                """, (rs, row) -> new EmailDetails(rs.getString("title"), rs.getString("body"),
+                rs.getString("class_label"), rs.getString("full_name"), rs.getString("student_id")), id);
     }
 
     public boolean maySendEmail(UUID id) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 select exists (select 1 from notification_event n where n.id = ? and
-                """ + ACCESS + " and " + GRADE_SOURCE + " and " + MATERIAL_SOURCE + """
+                """ + ELIGIBLE + """
                   and (n.legacy_id is null or n.legacy_id not like 'att-%' or exists (
                     select 1 from attendance_sessions s
                     where n.legacy_id = 'att-' || s.id and s.class_id = n.class_id

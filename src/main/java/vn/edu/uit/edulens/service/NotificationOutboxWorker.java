@@ -3,6 +3,7 @@ package vn.edu.uit.edulens.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -33,6 +34,17 @@ public class NotificationOutboxWorker {
     }
 
     private boolean dispatchPending(PendingEmail pending) {
+        if (detailedEmailEnabled) {
+            try {
+                if (!events.lockDetailedEmailAccess(pending)) {
+                    events.updateEmail(pending.id(), "CANCELLED", pending.attempts(), 0);
+                    return true;
+                }
+            } catch (CannotAcquireLockException contention) {
+                events.updateEmail(pending.id(), "PENDING", pending.attempts(), 2);
+                return true;
+            }
+        }
         if (!events.maySendEmail(pending.id())) {
             events.updateEmail(pending.id(), "CANCELLED", pending.attempts(), 0);
             return true;
@@ -43,10 +55,11 @@ public class NotificationOutboxWorker {
             if (!detailedEmailEnabled) {
                 email.sendNotificationEmail(pending.recipient());
             } else {
-                String greeting = "Thông báo đến " + pending.fullName()
-                        + (pending.studentCode() == null || pending.studentCode().isBlank() ? "" : ", MSSV: " + pending.studentCode());
-                email.sendNotificationEmail(pending.recipient(), pending.title(), greeting + "\nLớp: " + pending.classLabel()
-                        + "\n\n" + pending.body() + "\n\nVui lòng đăng nhập UniClass để xem chi tiết.");
+                var details = events.loadEmailDetails(pending.id());
+                String greeting = "Thông báo đến " + details.fullName()
+                        + (details.studentCode() == null || details.studentCode().isBlank() ? "" : ", MSSV: " + details.studentCode());
+                email.sendNotificationEmail(pending.recipient(), details.title(), greeting + "\nLớp: " + details.classLabel()
+                        + "\n\n" + details.body() + "\n\nVui lòng đăng nhập UniClass để xem chi tiết.");
             }
         } catch (RuntimeException error) {
             log.warn("Notification email attempt {} failed for event {}: {}", attempts, pending.id(),

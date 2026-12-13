@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.dto.request.CreateAssignmentRequest;
 import vn.edu.uit.edulens.dto.request.GradeSubmissionRequest;
@@ -26,6 +27,9 @@ import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.SubmissionRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -35,12 +39,15 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -64,7 +71,11 @@ public class AssignmentService {
     private org.springframework.jdbc.core.JdbcTemplate gradeJdbc;
 
     private record DraftGrade(UUID studentId, double score, String feedback, UUID submissionId,
-                              Instant submittedAt, boolean snapshotCaptured) {}
+                              Instant submittedAt, boolean snapshotCaptured, UUID revision, boolean currentStudent) {
+        String versionKey() {
+            return studentId + ":" + revision;
+        }
+    }
 
     public void setNotificationService(NotificationService notificationService) {
         this.notificationService = notificationService;
@@ -174,7 +185,7 @@ public class AssignmentService {
         assignmentRepository.delete(assignment);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AssignmentSubmissionListResponse getAssignmentSubmissions(UUID assignmentId, UUID lecturerId) {
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
@@ -253,11 +264,17 @@ public class AssignmentService {
         }
 
         if (gradeJdbc != null) {
-            Map<UUID, DraftGrade> drafts = new LinkedHashMap<>();
-            for (DraftGrade draft : loadDrafts(assignmentId)) drafts.put(draft.studentId(), draft);
+            var drafts = loadDrafts(assignmentId, cc.getId());
+            Map<UUID, DraftGrade> draftsByStudent = new LinkedHashMap<>();
+            for (DraftGrade draft : drafts) draftsByStudent.put(draft.studentId(), draft);
+            String currentDraftsVersion = currentDraftsVersion(drafts);
             for (var item : items) {
-                DraftGrade draft = drafts.get(item.getStudentId());
-                if (draft != null) { item.setDraftScore(draft.score()); item.setDraftFeedback(draft.feedback()); }
+                DraftGrade draft = draftsByStudent.get(item.getStudentId());
+                if (draft != null) {
+                    item.setDraftScore(draft.score());
+                    item.setDraftFeedback(draft.feedback());
+                }
+                item.setDraftBatchVersion(draftBatchVersion(assignmentId, item.getStudentId(), currentDraftsVersion, draft));
             }
         }
         return AssignmentSubmissionListResponse.builder()
@@ -296,61 +313,125 @@ public class AssignmentService {
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
         if (course.getStatus() == ClassStatus.ARCHIVED) throw new AppException(ErrorCode.CLASS_ARCHIVED);
         String action = request.getAction();
-        // Legacy clients always published just the requested student. Bulk and draft writes are explicit opt-ins.
-        if (action == null) action = "PUBLISH_ONE";
-        if (!Set.of("SAVE_DRAFT", "PUBLISH_ONE", "PUBLISH_ALL").contains(action)) {
+        if (action != null && !Set.of("SAVE_DRAFT", "PUBLISH_ONE", "PUBLISH_ALL").contains(action)) {
             throw new AppException(ErrorCode.INVALID_INPUT, "Thao tác chấm điểm không hợp lệ");
         }
+        boolean publishAll = "PUBLISH_ALL".equals(action);
         var existing = submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId);
-        if (existing.isEmpty() || "SAVE_DRAFT".equals(action)) classAccess.requireCurrentStudent(course.getId(), studentId);
+        if ((!publishAll && existing.isEmpty()) || "SAVE_DRAFT".equals(action)) {
+            classAccess.requireCurrentStudent(course.getId(), studentId);
+        }
+
         double score = Math.round(request.getScore() * 10.0) / 10.0;
         String feedback = request.getFeedback() == null ? null : request.getFeedback().trim();
+        if (action == null) {
+            // Legacy requests publish one student's grade without consuming drafts.
+            publishGrade(assignment, studentId, score, feedback);
+            return getAssignmentSubmissions(assignmentId, lecturerId);
+        }
+
+        if (request.getSubmissionVersion() == null || request.getSubmissionVersion().isBlank()
+                || (publishAll && (request.getDraftBatchVersion() == null || request.getDraftBatchVersion().isBlank()))) {
+            throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng tải lại danh sách để xác nhận phiên bản chấm điểm.");
+        }
+        if (!request.getSubmissionVersion().equals(submissionVersion(assignmentId, studentId, existing.orElse(null)))) {
+            throw new AppException(ErrorCode.GRADING_VERSION_CONFLICT);
+        }
+
         if ("SAVE_DRAFT".equals(action)) {
             gradeJdbc.update("""
-                    insert into grade_drafts(assignment_id, student_id, score, feedback, submission_id, submitted_at, snapshot_captured)
-                    values (?, ?, ?, ?, ?, ?, true)
+                    insert into grade_drafts(assignment_id, student_id, score, feedback, submission_id, submitted_at, snapshot_captured, revision)
+                    values (?, ?, ?, ?, ?, ?, true, ?)
                     on conflict (assignment_id, student_id) do update set score=excluded.score,
                     feedback=excluded.feedback, updated_at=now(), submission_id=excluded.submission_id,
-                    submitted_at=excluded.submitted_at, snapshot_captured=true
+                    submitted_at=excluded.submitted_at, snapshot_captured=true, revision=excluded.revision
                     """, assignmentId, studentId, score, feedback, existing.map(Submission::getId).orElse(null),
-                    existing.map(Submission::getSubmittedAt).map(java.sql.Timestamp::from).orElse(null));
-        } else {
-            List<DraftGrade> drafts = gradeJdbc == null || request.getAction() == null ? List.of() : loadDrafts(assignmentId);
-            // Validate every affected draft before publishing anything, under the same class lock as resubmission.
-            for (DraftGrade draft : drafts) {
-                if (draft.studentId().equals(studentId) || ("PUBLISH_ALL".equals(action)
-                        && classAccess.isCurrentStudent(course.getId(), draft.studentId()))) {
-                    requireCurrentDraft(assignmentId, draft);
-                }
+                    existing.map(Submission::getSubmittedAt).map(java.sql.Timestamp::from).orElse(null), UUID.randomUUID());
+            return getAssignmentSubmissions(assignmentId, lecturerId);
+        }
+
+        var drafts = loadDrafts(assignmentId, classId);
+        var applicableDrafts = drafts.stream()
+                .filter(draft -> draft.studentId().equals(studentId) || (publishAll && draft.currentStudent()))
+                .toList();
+        if (publishAll) {
+            var selectedDraft = applicableDrafts.stream().filter(draft -> draft.studentId().equals(studentId))
+                    .findFirst().orElse(null);
+            if (existing.isEmpty() && selectedDraft == null) {
+                classAccess.requireCurrentStudent(classId, studentId);
             }
-            publishGrade(assignment, studentId, score, feedback);
-            if (gradeJdbc != null) {
-                gradeJdbc.update("delete from grade_drafts where assignment_id=? and student_id=?", assignmentId, studentId);
-                if ("PUBLISH_ALL".equals(action)) {
-                    for (DraftGrade draft : drafts) {
-                        if (draft.studentId().equals(studentId) || !classAccess.isCurrentStudent(course.getId(), draft.studentId())) continue;
-                        publishGrade(assignment, draft.studentId(), draft.score(), draft.feedback());
-                        gradeJdbc.update("delete from grade_drafts where assignment_id=? and student_id=?", assignmentId, draft.studentId());
-                    }
-                }
+            String expectedBatchVersion = draftBatchVersion(assignmentId, studentId, currentDraftsVersion(drafts), selectedDraft);
+            if (applicableDrafts.isEmpty() || !request.getDraftBatchVersion().equals(expectedBatchVersion)
+                    || (existing.isEmpty() && selectedDraft != null && !selectedDraft.currentStudent())) {
+                throw new AppException(ErrorCode.GRADING_VERSION_CONFLICT);
             }
+        }
+
+        // Validate the entire batch under the same class lock as resubmission before writing grades.
+        for (DraftGrade draft : applicableDrafts) {
+            requireCurrentDraft(assignmentId, draft);
+        }
+        publishGrade(assignment, studentId, score, feedback);
+        for (DraftGrade draft : applicableDrafts) {
+            if (!draft.studentId().equals(studentId)) {
+                publishGrade(assignment, draft.studentId(), draft.score(), draft.feedback());
+            }
+            gradeJdbc.update("delete from grade_drafts where assignment_id=? and student_id=?", assignmentId, draft.studentId());
         }
         return getAssignmentSubmissions(assignmentId, lecturerId);
     }
 
-    private List<DraftGrade> loadDrafts(UUID assignmentId) {
-        return gradeJdbc.query("select student_id, score, feedback, submission_id, submitted_at, snapshot_captured from grade_drafts where assignment_id=?",
-                (rs, row) -> new DraftGrade(rs.getObject("student_id", UUID.class), rs.getDouble("score"), rs.getString("feedback"),
-                        rs.getObject("submission_id", UUID.class), rs.getTimestamp("submitted_at") == null ? null : rs.getTimestamp("submitted_at").toInstant(),
-                        rs.getBoolean("snapshot_captured")), assignmentId);
+    private List<DraftGrade> loadDrafts(UUID assignmentId, UUID classId) {
+        return gradeJdbc.query("""
+                select draft.student_id, draft.score, draft.feedback, draft.submission_id, draft.submitted_at,
+                       draft.snapshot_captured, draft.revision,
+                       exists (select 1 from class_members member
+                               where member.class_id = ? and member.student_id = draft.student_id) as current_student
+                from grade_drafts draft
+                where draft.assignment_id = ?
+                order by draft.student_id
+                """, (rs, row) -> {
+            var submittedAt = rs.getTimestamp("submitted_at");
+            return new DraftGrade(rs.getObject("student_id", UUID.class), rs.getDouble("score"), rs.getString("feedback"),
+                    rs.getObject("submission_id", UUID.class), submittedAt == null ? null : submittedAt.toInstant(),
+                    rs.getBoolean("snapshot_captured"), rs.getObject("revision", UUID.class), rs.getBoolean("current_student"));
+        }, classId, assignmentId);
     }
 
     private void requireCurrentDraft(UUID assignmentId, DraftGrade draft) {
         var current = submissionRepository.findByAssignmentIdAndStudentId(assignmentId, draft.studentId());
-        if (!draft.snapshotCaptured() || !java.util.Objects.equals(draft.submissionId(), current.map(Submission::getId).orElse(null))
-                || !java.util.Objects.equals(draft.submittedAt(), current.map(Submission::getSubmittedAt).orElse(null))) {
-            throw new AppException(ErrorCode.INVALID_INPUT,
+        if (draft.revision() == null || !draft.snapshotCaptured()
+                || !Objects.equals(draft.submissionId(), current.map(Submission::getId).orElse(null))
+                || !Objects.equals(draft.submittedAt(), current.map(Submission::getSubmittedAt).orElse(null))) {
+            throw new AppException(ErrorCode.GRADING_VERSION_CONFLICT,
                     "Bài nộp đã thay đổi hoặc bản nháp chưa được xác nhận. Vui lòng xem lại bài và lưu nháp mới trước khi công bố.");
+        }
+    }
+
+    private static String submissionVersion(UUID assignmentId, UUID studentId, Submission submission) {
+        String revision = submission == null ? "not-submitted"
+                : submission.getId() + "\n" + submission.getSubmittedAt() + "\n" + submission.getFileUrl();
+        return hashVersion(assignmentId + "\n" + studentId + "\n" + revision);
+    }
+
+    private static String currentDraftsVersion(List<DraftGrade> drafts) {
+        return hashVersion(drafts.stream()
+                .filter(DraftGrade::currentStudent)
+                .map(DraftGrade::versionKey)
+                .collect(Collectors.joining("\n")));
+    }
+
+    private static String draftBatchVersion(UUID assignmentId, UUID studentId, String currentDraftsVersion, DraftGrade selectedDraft) {
+        // Include the selected student's draft even when the student has left the class.
+        String extraDraft = selectedDraft != null && !selectedDraft.currentStudent() ? selectedDraft.versionKey() : "";
+        return hashVersion(assignmentId + "\n" + studentId + "\n" + currentDraftsVersion + "\n" + extraDraft);
+    }
+
+    private static String hashVersion(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is unavailable", e);
         }
     }
 
@@ -361,10 +442,10 @@ public class AssignmentService {
                     if (student.getRole() != Role.ROLE_STUDENT) throw new AppException(ErrorCode.FORBIDDEN);
                     classAccess.requireCurrentStudent(assignment.getCourseClass().getId(), studentId);
                     return Submission.builder().assignment(assignment).student(student)
-                            .fileUrl("graded-by-lecturer").submittedAt(Instant.now()).build();
+                            .fileUrl("graded-by-lecturer").submittedAt(Instant.now().truncatedTo(ChronoUnit.MICROS)).build();
                 });
-        boolean changed = !java.util.Objects.equals(submission.getScore(), score)
-                || !java.util.Objects.equals(submission.getFeedback(), feedback);
+        boolean changed = !Objects.equals(submission.getScore(), score)
+                || !Objects.equals(submission.getFeedback(), feedback);
         if (changed) submission.setGradeNotificationPending(true);
         submission.setScore(score);
         submission.setFeedback(feedback);
@@ -399,8 +480,12 @@ public class AssignmentService {
             throw new AppException(ErrorCode.CLASS_ARCHIVED);
         }
 
-        Instant now = Instant.now();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         Optional<Submission> existingOpt = submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId);
+        Instant previous = existingOpt.map(Submission::getSubmittedAt).orElse(null);
+        if (previous != null && !now.isAfter(previous)) {
+            now = previous.plus(1, ChronoUnit.MICROS);
+        }
         String fileUrl = fileAccess.attachManagedFile(request.getFileUrl(), studentId, Set.of("assignments", "submissions"),
                 existingOpt.map(Submission::getFileUrl).orElse(null));
         Submission submission;
@@ -444,6 +529,7 @@ public class AssignmentService {
         return AssignmentSubmissionListResponse.SubmissionItem.builder()
                 .submissionId(sub != null ? sub.getId() : null)
                 .studentId(student != null ? student.getId() : null)
+                .submissionVersion(submissionVersion(assignment.getId(), student.getId(), sub))
                 .studentName(fullName)
                 .studentCode(student.getStudentId())
                 .avatarInitial(ClassService.extractLecturerInitial(fullName))
