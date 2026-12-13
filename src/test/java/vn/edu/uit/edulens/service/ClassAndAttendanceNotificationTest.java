@@ -465,6 +465,11 @@ class ClassAndAttendanceNotificationTest {
         assertTrue(topNotif.isUnread());
         assertTrue(topNotif.getTitle().contains("Điểm danh đang mở"));
         assertTrue(topNotif.getBody().contains("mở Uni-Class"));
+        com.fasterxml.jackson.databind.JsonNode target =
+                new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(topNotif);
+        assertEquals("ATTENDANCE", target.path("target").path("type").asText());
+        assertEquals(classId.toString(), target.path("target").path("classId").asText());
+        assertEquals(openSession.getId().toString(), target.path("target").path("itemId").asText());
     }
 
     @Test

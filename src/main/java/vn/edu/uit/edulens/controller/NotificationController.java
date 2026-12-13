@@ -15,10 +15,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.uit.edulens.dto.response.ApiResponse;
 import vn.edu.uit.edulens.dto.response.NotificationItemResponse;
+import vn.edu.uit.edulens.dto.response.NotificationTarget;
 import vn.edu.uit.edulens.repository.NotificationEventStore;
 import vn.edu.uit.edulens.repository.NotificationEventStore.StoredNotification;
 import vn.edu.uit.edulens.security.CustomUserDetails;
 import vn.edu.uit.edulens.service.ClassService;
+import vn.edu.uit.edulens.service.NotificationService;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -62,9 +64,10 @@ public class NotificationController {
                 if (live == null || (grade && !"GRADE".equals(live.getCategory())) || !matched.add(legacyId)) continue;
                 result.add(new NotificationItemResponse(saved.getId(), live.getTitle(), live.getBody(),
                         live.getCourseCode(), grade ? saved.getCreatedAt() : live.getCreatedAt(), live.getCategory(),
-                        saved.isUnread() && live.isUnread()));
+                        saved.isUnread() && live.isUnread(), live.getTarget()));
             } else {
                 if (legacyId != null) matched.add(legacyId);
+                saved.setTarget(savedTarget(saved.getTarget(), legacyId, byId));
                 result.add(saved);
             }
         }
@@ -72,6 +75,33 @@ public class NotificationController {
         result.sort(Comparator.comparing(NotificationController::createdAt,
                 Comparator.nullsFirst(Comparator.naturalOrder())).reversed());
         return ApiResponse.success(result);
+    }
+
+    private static NotificationTarget savedTarget(NotificationTarget fallback, String legacyId,
+                                                   Map<String, NotificationItemResponse> current) {
+        if (legacyId == null || fallback == null) return fallback;
+
+        if (legacyId.startsWith(NotificationService.SCHEDULE_REFERENCE)) {
+            try {
+                UUID exceptionId = UUID.fromString(legacyId.substring(NotificationService.SCHEDULE_REFERENCE.length()));
+                return new NotificationTarget(NotificationTarget.Type.SCHEDULE, fallback.classId(), exceptionId);
+            } catch (IllegalArgumentException ignored) {
+                return fallback;
+            }
+        }
+
+        boolean submission = legacyId.startsWith(NotificationService.SUBMISSION_REFERENCE);
+        String key = submission ? "assign-" + legacyId.substring(NotificationService.SUBMISSION_REFERENCE.length()) : legacyId;
+        NotificationItemResponse live = current.get(key);
+        if (live == null && key.startsWith("assign-")) {
+            live = current.get("urgent-" + key.substring("assign-".length()));
+        }
+        NotificationTarget target = live == null ? null : live.getTarget();
+        if (target == null || !fallback.classId().equals(target.classId())) return fallback;
+        if (submission) {
+            return new NotificationTarget(NotificationTarget.Type.SUBMISSION, target.classId(), target.itemId());
+        }
+        return target;
     }
 
     private static Instant createdAt(NotificationItemResponse item) {

@@ -669,7 +669,8 @@ public class ClassService {
                                 cc.getCode(),
                                 s.getCreatedAt() != null ? s.getCreatedAt().toString() : "",
                                 "URGENT",
-                                !isPresent
+                                !isPresent,
+                                new NotificationTarget(NotificationTarget.Type.ATTENDANCE, cc.getId(), s.getId())
                         ));
                     }
                 }
@@ -694,7 +695,8 @@ public class ClassService {
                             cc.getCode(),
                             sub.getSubmittedAt() != null ? sub.getSubmittedAt().toString() : "",
                             "GRADE",
-                            true
+                            true,
+                            new NotificationTarget(NotificationTarget.Type.ASSIGNMENT, cc.getId(), a.getId())
                     ));
                 }
 
@@ -710,7 +712,8 @@ public class ClassService {
                             cc.getCode(),
                             a.getCreatedAt() != null ? a.getCreatedAt().toString() : a.getDeadline().toString(),
                             "URGENT",
-                            !submitted
+                            !submitted,
+                            new NotificationTarget(NotificationTarget.Type.ASSIGNMENT, cc.getId(), a.getId())
                     ));
                 } else {
                     String body = a.getDescription() != null && !a.getDescription().isBlank()
@@ -723,7 +726,8 @@ public class ClassService {
                             cc.getCode(),
                             a.getCreatedAt() != null ? a.getCreatedAt().toString() : "",
                             "ASSIGNMENT",
-                            !submitted
+                            !submitted,
+                            new NotificationTarget(NotificationTarget.Type.ASSIGNMENT, cc.getId(), a.getId())
                     ));
                 }
             }
@@ -747,7 +751,8 @@ public class ClassService {
                             cc.getCode(),
                             m.getCreatedAt() != null ? m.getCreatedAt().toString() : "",
                             isUrgentAnn ? "URGENT" : "GENERAL",
-                            isRecent
+                            isRecent,
+                            new NotificationTarget(NotificationTarget.Type.ANNOUNCEMENT, cc.getId(), m.getId())
                     ));
                 } else {
                     notifications.add(new NotificationItemResponse(
@@ -757,7 +762,8 @@ public class ClassService {
                             cc.getCode(),
                             m.getCreatedAt() != null ? m.getCreatedAt().toString() : "",
                             "GENERAL",
-                            false
+                            false,
+                            new NotificationTarget(NotificationTarget.Type.MATERIAL, cc.getId(), m.getId())
                     ));
                 }
             }
