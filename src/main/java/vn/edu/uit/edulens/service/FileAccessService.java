@@ -71,6 +71,13 @@ public class FileAccessService {
         return path.url();
     }
 
+    // Only used by callers after they have authorized access to the linked assignment.
+    @Transactional(readOnly = true)
+    public String displayNameForLinkedFile(String url) {
+        StoragePath path = StoragePath.parse(url);
+        return path == null ? null : storedFiles.findById(path.key()).map(StoredFile::getOriginalFilename).orElse(null);
+    }
+
     @Transactional(readOnly = true)
     public Download requireDownload(String folder, String fileName, CustomUserDetails actor) {
         StoragePath path = new StoragePath(folder, fileName);

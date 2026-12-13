@@ -166,7 +166,7 @@ class NotificationDeliveryPostgresIT {
         EmailService email = mock(EmailService.class);
         new NotificationOutboxWorker(events, transaction, email).dispatch();
 
-        verify(email).sendNotificationEmail(student.getEmail());
+        verify(email).sendNotificationEmail(org.mockito.ArgumentMatchers.eq(student.getEmail()), org.mockito.ArgumentMatchers.eq("Notice"), org.mockito.ArgumentMatchers.contains("Thông báo đến"));
         verifyNoMoreInteractions(email);
         assertThat(jdbc.queryForList("select email_status from notification_event where recipient = ? order by email_status",
                 String.class, student.getEmail())).containsExactly("CANCELLED", "SENT");
@@ -360,6 +360,39 @@ class NotificationDeliveryPostgresIT {
         String deadlineScheduler = DeadlineReminderService.class.getMethod("remind").getAnnotation(Scheduled.class).scheduler();
         String attendanceScheduler = AttendanceExpiryJob.class.getMethod("closeDueSessions").getAnnotation(Scheduled.class).scheduler();
         assertThat(deadlineScheduler).isNotBlank().isNotEqualTo(attendanceScheduler);
+    }
+
+    @Test
+    void draftRemainsPrivateAndPublishCommitsOfficialScore() {
+        Assignment assignment = assignment();
+        var draft = assignmentService.gradeSubmission(assignment.getId(), student.getId(), lecturer.getId(),
+                GradeSubmissionRequest.builder().score(7.5).feedback("Draft only").action("SAVE_DRAFT").build());
+        assertThat(draft.getGradedCount()).isZero();
+        assertThat(draft.getSubmissions().get(0).getDraftScore()).isEqualTo(7.5);
+        assertThat(draft.getSubmissions().get(0).getScore()).isNull();
+        assertThat(assignmentService.getAssignmentDetail(assignment.getId(), student.getId(), Role.ROLE_STUDENT).getScore()).isNull();
+        assertThat(jdbc.queryForObject("select count(*) from notification_intent where recipient=?", Integer.class, student.getEmail())).isZero();
+        grade(assignment, 8.0, "Official");
+        assertThat(assignmentService.getAssignmentDetail(assignment.getId(), student.getId(), Role.ROLE_STUDENT).getScore()).isEqualTo(8.0);
+        var revised = assignmentService.gradeSubmission(assignment.getId(), student.getId(), lecturer.getId(),
+                GradeSubmissionRequest.builder().score(9.0).action("SAVE_DRAFT").build());
+        assertThat(revised.getSubmissions().get(0).getDraftScore()).isEqualTo(9.0);
+        assertThat(revised.getSubmissions().get(0).getScore()).isEqualTo(8.0);
+        assertThat(assignmentService.getAssignmentDetail(assignment.getId(), student.getId(), Role.ROLE_STUDENT).getScore()).isEqualTo(8.0);
+    }
+
+    @Test
+    void gradeEmailNamesStudentClassAndAssignmentWithoutScoreOrFeedback() {
+        Assignment assignment = assignment();
+        grade(assignment, 8.5, "PRIVATE-FEEDBACK-DO-NOT-EMAIL");
+        intents.dispatch();
+        jdbc.update("update notification_event set email_status = 'PENDING' where recipient = ?", student.getEmail());
+        EmailService mail = mock(EmailService.class);
+        new NotificationOutboxWorker(events, transaction, mail).dispatch();
+        var body = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(mail).sendNotificationEmail(eq(student.getEmail()), eq("Có điểm mới: Final assignment"), body.capture());
+        assertThat(body.getValue()).contains(student.getFullName(), student.getStudentId(), course.getCode(),
+                course.getName(), assignment.getTitle()).doesNotContain("PRIVATE-FEEDBACK-DO-NOT-EMAIL", "Điểm: 8.5");
     }
 
     private Assignment assignment() {

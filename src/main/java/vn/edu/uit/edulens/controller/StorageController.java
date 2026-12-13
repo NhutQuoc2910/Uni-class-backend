@@ -17,6 +17,7 @@ import vn.edu.uit.edulens.security.CustomUserDetails;
 import vn.edu.uit.edulens.service.FileAccessService;
 import vn.edu.uit.edulens.service.StorageService;
 
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 @Tag(name = "Storage", description = "Các API lưu trữ, tải lên và truy xuất tệp tài liệu, bài tập")
@@ -50,11 +51,21 @@ public class StorageController {
         FileAccessService.Download download = fileAccess.requireDownload(folder, fileName, userDetails);
         Resource resource = storageService.loadFileAsResource(folder, fileName);
 
+        String originalFilename = download.file().getOriginalFilename();
+        String downloadFilename = originalFilename == null || originalFilename.isBlank()
+                ? fileName : originalFilename;
+        ContentDisposition.Builder disposition = ContentDisposition.inline();
+        if (StandardCharsets.US_ASCII.newEncoder().canEncode(downloadFilename)) {
+            disposition.filename(downloadFilename);
+        } else {
+            disposition.filename(downloadFilename, StandardCharsets.UTF_8);
+        }
+
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(download.file().getContentType()))
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, download.publicAvatar() ? "no-store" : "private, no-store")
-                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename(fileName).build().toString())
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.build().toString())
                 .body(resource);
     }
 }

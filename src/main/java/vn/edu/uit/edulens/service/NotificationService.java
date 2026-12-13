@@ -58,11 +58,12 @@ public class NotificationService {
         String legacyId = switch (type) {
             case "NEW_ASSIGNMENT" -> reference("assign-", payload.get("assignmentId"));
             case "DEADLINE_REMINDER" -> reference(DEADLINE_PREFIX, payload.get("assignmentId"));
-            case "ANNOUNCEMENT", "URGENT_ANNOUNCEMENT" -> reference("mat-", payload.get("materialId"));
+            case "MATERIAL", "ANNOUNCEMENT", "URGENT_ANNOUNCEMENT" -> reference("mat-", payload.get("materialId"));
             case "ATTENDANCE_SESSION_OPEN" -> reference("att-", payload.get("sessionId"));
             case "GRADE" -> reference("grade-", payload.get("submissionId"));
             default -> null;
         };
+
         if ("GRADE".equals(type)) {
             title = "Có điểm mới";
             body = "Mở UniClass để xem điểm.";

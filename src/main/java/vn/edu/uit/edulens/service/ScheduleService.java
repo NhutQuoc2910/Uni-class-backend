@@ -46,7 +46,10 @@ public class ScheduleService {
         LocalDate affectedDate = e.getExceptionType() == ScheduleExceptionType.MAKEUP
                 ? e.getOccurrenceDate() : e.getOriginalDate();
         String body = "Ngày: " + affectedDate
+                + (e.getExceptionType() == ScheduleExceptionType.MODIFIED && e.getOccurrenceDate() != null
+                    && !e.getOccurrenceDate().equals(affectedDate) ? " → " + e.getOccurrenceDate() : "")
                 + (e.getStartTime() == null ? "" : " – " + e.getStartTime())
+                + (e.getEndTime() == null ? "" : " đến " + e.getEndTime())
                 + (e.getRoom() == null ? "" : " – Phòng " + e.getRoom());
         notificationService.notifyClassStudents(classId, title, body, java.util.Map.of("type", "SCHEDULE", "exceptionId", e.getId().toString()));
     }

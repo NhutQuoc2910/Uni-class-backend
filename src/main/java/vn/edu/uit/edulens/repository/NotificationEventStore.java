@@ -47,7 +47,7 @@ public class NotificationEventStore {
     public record PendingIntent(UUID id, String recipient, UUID classId, String title, String body,
                                 String category, String legacyId, Instant createdAt, boolean queueEmail) {}
 
-    public record PendingEmail(UUID id, String recipient, int attempts) {}
+    public record PendingEmail(UUID id, String recipient, int attempts, String title, String body, String classLabel, String fullName, String studentCode) {}
 
     public void enqueue(List<String> recipients, UUID classId, String title, String body, String category,
                         String legacyId, Instant createdAt, boolean queueEmail) {
@@ -150,11 +150,19 @@ public class NotificationEventStore {
 
     public Optional<PendingEmail> lockNextPendingEmail() {
         return jdbc.query("""
-                select id, recipient, attempts from notification_event
-                where email_status = 'PENDING' and next_attempt <= now()
-                order by next_attempt, id limit 1 for update skip locked
+                select n.id, n.recipient, n.attempts,
+                       case when n.category='GRADE' and a.title is not null then 'Có điểm mới: ' || a.title else n.title end as title,
+                       case when n.category='GRADE' and a.title is not null then 'Giảng viên vừa công bố điểm bài tập: ' || a.title || '.' else n.body end as body,
+                       c.code || ' - ' || c.name as class_label, u.full_name, u.student_id
+                from notification_event n join classes c on c.id=n.class_id
+                left join users u on u.email=n.recipient
+                left join submissions s on n.category='GRADE' and n.legacy_id='grade-' || s.id
+                left join assignments a on a.id=s.assignment_id
+                where n.email_status = 'PENDING' and n.next_attempt <= now()
+                order by n.next_attempt, n.id limit 1 for update of n skip locked
                 """, (rs, rowNum) -> new PendingEmail(rs.getObject("id", UUID.class),
-                rs.getString("recipient"), rs.getInt("attempts"))).stream().findFirst();
+                rs.getString("recipient"), rs.getInt("attempts"), rs.getString("title"), rs.getString("body"),
+                rs.getString("class_label"), rs.getString("full_name"), rs.getString("student_id"))).stream().findFirst();
     }
 
     public boolean maySendEmail(UUID id) {

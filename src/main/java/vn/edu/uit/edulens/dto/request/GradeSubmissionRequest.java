@@ -17,4 +17,11 @@ public class GradeSubmissionRequest {
     private String feedback;
 
     private Boolean publishAll;
+
+    // SAVE_DRAFT, PUBLISH_ONE or PUBLISH_ALL. Null supports legacy clients.
+    private String action;
+
+    public GradeSubmissionRequest(Double score, String feedback, Boolean publishAll) {
+        this.score = score; this.feedback = feedback; this.publishAll = publishAll;
+    }
 }

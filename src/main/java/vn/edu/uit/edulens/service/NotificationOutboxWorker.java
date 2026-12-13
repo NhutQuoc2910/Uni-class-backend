@@ -36,7 +36,10 @@ public class NotificationOutboxWorker {
 
         int attempts = pending.attempts() + 1;
         try {
-            email.sendNotificationEmail(pending.recipient());
+            String greeting = "Thông báo đến " + pending.fullName()
+                    + (pending.studentCode() == null || pending.studentCode().isBlank() ? "" : ", MSSV: " + pending.studentCode());
+            email.sendNotificationEmail(pending.recipient(), pending.title(), greeting + "\nLớp: " + pending.classLabel()
+                    + "\n\n" + pending.body() + "\n\nVui lòng đăng nhập UniClass để xem chi tiết.");
         } catch (RuntimeException error) {
             log.warn("Notification email attempt {} failed for event {}: {}", attempts, pending.id(),
                     error.getClass().getSimpleName());

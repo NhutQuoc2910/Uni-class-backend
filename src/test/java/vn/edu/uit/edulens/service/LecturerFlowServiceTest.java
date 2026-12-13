@@ -50,6 +50,8 @@ class LecturerFlowServiceTest {
     @Mock
     private AttendanceRecordRepository attendanceRecordRepository;
 
+    @Mock private ClassScheduleRepository classScheduleRepository;
+    @Mock private ScheduleExceptionRepository scheduleExceptionRepository;
     private ClassService classService;
 
     private AssignmentService assignmentService;
@@ -75,6 +77,8 @@ class LecturerFlowServiceTest {
         classService = new ClassService(courseClassRepository, classMemberRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
                 attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
+        org.springframework.test.util.ReflectionTestUtils.setField(classService, "classScheduleRepository", classScheduleRepository);
+        org.springframework.test.util.ReflectionTestUtils.setField(classService, "scheduleExceptions", scheduleExceptionRepository);
         assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
                 courseClassRepository, classMemberRepository, classAccess, fileAccess);
         lecturerId = UUID.randomUUID();
@@ -217,6 +221,33 @@ class LecturerFlowServiceTest {
     }
 
     @Test
+    void classStatisticsBeforeFirstAttendanceUsesScheduledOccurrencesNot100Percent() {
+        var first = java.time.LocalDate.of(2026, 1, 5);
+        var schedule = ClassSchedule.builder().id(UUID.randomUUID()).dayOfWeek(1)
+                .startDate(first).endDate(first.plusWeeks(2)).build();
+        var cancelled = ScheduleException.builder().id(UUID.randomUUID()).classSchedule(schedule)
+                .originalDate(first.plusWeeks(1))
+                .exceptionType(vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.CANCELLED)
+                .status(vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus.PUBLISHED).build();
+        var makeup = ScheduleException.builder().id(UUID.randomUUID()).occurrenceDate(first.plusDays(2))
+                .exceptionType(vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.MAKEUP)
+                .status(vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus.PUBLISHED).build();
+        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
+        when(classMemberRepository.findByCourseClassId(classId)).thenReturn(List.of(
+                ClassMember.builder().courseClass(activeClass).student(student1).build()));
+        when(classScheduleRepository.findByCourseClassId(classId)).thenReturn(List.of(schedule));
+        when(scheduleExceptionRepository.findByCourseClassIdOrderByOriginalDateDesc(classId))
+                .thenReturn(List.of(cancelled, makeup));
+        var stats = classService.getClassStatistics(classId, lecturerId);
+        assertEquals(3, stats.getPlannedSessions());
+        assertEquals(0, stats.getCompletedAttendanceSessions());
+        assertEquals(0, stats.getRecordedAttendanceCount());
+        assertEquals(0, stats.getAttendanceRate());
+        assertEquals(0, stats.getWarningAbsentCount());
+        assertEquals(0, stats.getScoredCount());
+    }
+
+    @Test
     @DisplayName("getClassStatistics: Tính cảnh báo vắng >20% và phổ điểm 6 cột (0-2, 2-4, 4-6, 6-8, 8-9, 9-10)")
     void getClassStatistics_ComputesWarningAndScoreBuckets() {
         ClassMember cm1 = ClassMember.builder().id(UUID.randomUUID()).courseClass(activeClass).student(student1).build();
@@ -240,7 +271,12 @@ class LecturerFlowServiceTest {
         when(submissionRepository.findByAssignmentIdAndStudentId(a1.getId(), student1Id)).thenReturn(Optional.of(sub1));
         when(submissionRepository.findByAssignmentIdAndStudentId(a1.getId(), student2Id)).thenReturn(Optional.of(sub2));
 
+        when(classScheduleRepository.findByCourseClassId(classId)).thenReturn(List.of(ClassSchedule.builder()
+                .id(UUID.randomUUID()).dayOfWeek(1).startDate(java.time.LocalDate.of(2026, 1, 5))
+                .endDate(java.time.LocalDate.of(2026, 1, 5)).build()));
         ClassStatisticsResponse stats = classService.getClassStatistics(classId, lecturerId);
+        assertEquals(1, stats.getPlannedSessions());
+        assertEquals(1, stats.getCompletedAttendanceSessions());
 
         assertEquals(2, stats.getEnrolledCount());
         assertEquals(50, stats.getAttendanceRate());

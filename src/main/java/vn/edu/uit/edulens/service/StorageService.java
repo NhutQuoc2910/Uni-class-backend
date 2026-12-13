@@ -83,6 +83,8 @@ public class StorageService {
 
         String cleanFolder = StoragePath.uploadFolder(folder);
         String originalName = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+        originalName = originalName.replace('\\', '/');
+        originalName = originalName.substring(originalName.lastIndexOf('/') + 1).replaceAll("[\\p{Cntrl}]", "");
         int lastDot = originalName.lastIndexOf('.');
         String baseName = lastDot < 0 ? originalName : originalName.substring(0, lastDot);
         String extension = lastDot < 0 ? "" : originalName.substring(lastDot + 1).toLowerCase(Locale.ROOT);
@@ -125,7 +127,7 @@ public class StorageService {
             Files.move(temp, target, ATOMIC_MOVE);
             written = target;
 
-            storedFiles.saveAndFlush(new StoredFile(path.key(), uploaderId, contentType, size, Instant.now(), null));
+            storedFiles.saveAndFlush(new StoredFile(path.key(), uploaderId, contentType, size, Instant.now(), null, originalName));
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
@@ -138,7 +140,7 @@ public class StorageService {
             }
             saved = true;
             return FileUploadResponse.builder()
-                    .fileName(path.fileName())
+                    .fileName(originalName)
                     .fileUrl(path.url())
                     .fileType(contentType)
                     .fileSize(size)

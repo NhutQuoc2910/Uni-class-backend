@@ -45,6 +45,12 @@ public class ClassService {
     @org.springframework.beans.factory.annotation.Autowired
     private NotificationService notificationService;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private ScheduleExceptionRepository scheduleExceptions;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ClassScheduleRepository classScheduleRepository;
+
     public void setNotificationService(NotificationService notificationService) {
         this.notificationService = notificationService;
     }
@@ -94,6 +100,7 @@ public class ClassService {
             int totalSessions = 0;
             if (sessions != null) {
                 for (AttendanceSession session : sessions) {
+                    if (session.getStatus() != SessionStatus.CLOSED) continue;
                     Optional<AttendanceRecord> recOpt =
                             attendanceRecordRepository.findBySessionIdAndStudentId(session.getId(), student.getId());
                     if (recOpt.isEmpty() && (session.isOpenAt(attendanceNow) || session.getOccurrenceKey() != null)) {
@@ -108,7 +115,7 @@ public class ClassService {
             int absentSessions = Math.max(0, totalSessions - presentSessions);
             int attendanceRate = totalSessions > 0
                     ? (int) Math.round((presentSessions * 100.0) / totalSessions)
-                    : 100;
+                    : 0;
 
             int submittedAssignments = 0;
             double scoreSum = 0.0;
@@ -209,6 +216,11 @@ public class ClassService {
         Material saved = materialRepository.save(material);
         Material effective = saved != null ? saved : material;
 
+        if (!isAnnouncement && notificationService != null) {
+            notificationService.notifyClassStudents(classId, "Tài liệu mới: " + effective.getTitle(),
+                    "Giảng viên vừa tải lên tài liệu: " + effective.getTitle(),
+                    Map.of("type", "MATERIAL", "materialId", effective.getId().toString()));
+        }
         if (isAnnouncement && notificationService != null) {
             try {
                 String notifTitle = isUrgentAnn
@@ -270,14 +282,21 @@ public class ClassService {
         int enrolledCount = members.size();
 
         List<ClassMemberItemResponse> warningStudents = new ArrayList<>();
-        int attendanceSum = 0;
+        Set<String> plan = plannedOccurrences(classId);
+        int plannedSessions = plan.size();
+        List<AttendanceSession> actualSessions = attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(classId);
+        int completed = actualSessions == null ? 0 : (int) actualSessions.stream()
+                .filter(s -> s.getStatus() == SessionStatus.CLOSED)
+                .filter(s -> plan.isEmpty() || s.getOccurrenceKey() == null || plan.contains(s.getOccurrenceKey()))
+                .map(s -> s.getOccurrenceKey() == null ? s.getId().toString() : s.getOccurrenceKey()).distinct().count();
+        int recorded = 0;
+        int present = 0;
         List<Double> allScores = new ArrayList<>();
 
         for (ClassMemberItemResponse m : members) {
-            attendanceSum += m.getAttendanceRate();
-            boolean exceedsAbsenceThreshold = m.getTotalSessions() > 0
-                    ? ((m.getAbsentSessions() * 100.0) / m.getTotalSessions()) > 20.0
-                    : m.getAttendanceRate() < 80;
+            recorded += m.getTotalSessions();
+            present += m.getTotalSessions() - m.getAbsentSessions();
+            boolean exceedsAbsenceThreshold = plannedSessions > 0 && m.getAbsentSessions() * 5L > plannedSessions;
             if (exceedsAbsenceThreshold) {
                 warningStudents.add(m);
             }
@@ -293,9 +312,7 @@ public class ClassService {
             }
         }
 
-        int classAttendanceRate = enrolledCount > 0
-                ? (int) Math.round((double) attendanceSum / enrolledCount)
-                : 0;
+        int classAttendanceRate = recorded > 0 ? (int) Math.round(present * 100.0 / recorded) : 0;
 
         double averageScore = 0.0;
         if (!allScores.isEmpty()) {
@@ -347,11 +364,37 @@ public class ClassService {
                 .status(statusStr)
                 .enrolledCount(enrolledCount)
                 .attendanceRate(classAttendanceRate)
+                .plannedSessions(plannedSessions)
+                .completedAttendanceSessions(completed)
+                .recordedAttendanceCount(recorded)
+                .scoredCount(totalScores)
                 .warningAbsentCount(warningStudents.size())
                 .averageScore(averageScore)
                 .warningStudents(warningStudents)
                 .scoreDistribution(scoreDistribution)
                 .build();
+    }
+
+    int plannedSessionCount(UUID classId) { return plannedOccurrences(classId).size(); }
+
+    private Set<String> plannedOccurrences(UUID classId) {
+        List<ClassSchedule> schedules = classScheduleRepository == null ? List.of() : classScheduleRepository.findByCourseClassId(classId);
+        Set<String> occurrences = new java.util.HashSet<>();
+        if (schedules != null) for (ClassSchedule schedule : schedules) {
+            if (schedule.getStartDate() == null || schedule.getEndDate() == null || schedule.getDayOfWeek() == null) continue;
+            java.time.LocalDate first = schedule.getStartDate().with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.of(schedule.getDayOfWeek())));
+            for (java.time.LocalDate d = first; !d.isAfter(schedule.getEndDate()); d = d.plusWeeks(1)) {
+                occurrences.add("schedule/" + schedule.getId() + "/" + d);
+            }
+        }
+        if (scheduleExceptions != null) for (ScheduleException e : scheduleExceptions.findByCourseClassIdOrderByOriginalDateDesc(classId)) {
+            if (e.getStatus() != vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus.PUBLISHED) continue;
+            if (e.getExceptionType() == vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.CANCELLED && e.getClassSchedule() != null)
+                occurrences.remove("schedule/" + e.getClassSchedule().getId() + "/" + e.getOriginalDate());
+            else if (e.getExceptionType() == vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.MAKEUP)
+                occurrences.add("makeup/" + e.getId());
+        }
+        return occurrences;
     }
 
     @Transactional(readOnly = true)

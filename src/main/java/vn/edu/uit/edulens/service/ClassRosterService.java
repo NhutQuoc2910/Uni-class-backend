@@ -20,6 +20,9 @@ class ClassRosterService {
     private final ClassMemberRepository members;
     private final AttendanceService attendance;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private NotificationService notificationService;
+
     CourseClass lockActiveClass(UUID classId) {
         CourseClass course = lockClass(classId);
         requireActive(course);
@@ -51,6 +54,12 @@ class ClassRosterService {
                 .joinedAt(change.effectiveAt()).build());
         attendance.clearWithdrawalAbsencesForReenrollment(change, student.getId());
         attendance.publishRosterChange(change);
+        if (notificationService != null) {
+            notificationService.notifyUser(student.getEmail(), classId,
+                    "Bạn được thêm vào lớp: " + course.getName(),
+                    "Bạn đã được ghi danh vào lớp " + course.getCode() + ".",
+                    java.util.Map.of("type", "CLASS_JOINED"));
+        }
     }
 
     void remove(CourseClass course, UUID studentId) {

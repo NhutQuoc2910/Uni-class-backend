@@ -60,6 +60,11 @@ public class AssignmentService {
     @org.springframework.beans.factory.annotation.Autowired
     private NotificationService notificationService;
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate gradeJdbc;
+
+    private record DraftGrade(UUID studentId, double score, String feedback) {}
+
     public void setNotificationService(NotificationService notificationService) {
         this.notificationService = notificationService;
     }
@@ -247,6 +252,14 @@ public class AssignmentService {
             }
         }
 
+        if (gradeJdbc != null) {
+            Map<UUID, DraftGrade> drafts = new LinkedHashMap<>();
+            for (DraftGrade draft : loadDrafts(assignmentId)) drafts.put(draft.studentId(), draft);
+            for (var item : items) {
+                DraftGrade draft = drafts.get(item.getStudentId());
+                if (draft != null) { item.setDraftScore(draft.score()); item.setDraftFeedback(draft.feedback()); }
+            }
+        }
         return AssignmentSubmissionListResponse.builder()
                 .assignmentId(assignment.getId())
                 .assignmentTitle(assignment.getTitle())
@@ -269,7 +282,7 @@ public class AssignmentService {
             UUID lecturerId,
             GradeSubmissionRequest request
     ) {
-        if (request == null || request.getScore() == null
+        if (request == null || request.getScore() == null || !Double.isFinite(request.getScore())
                 || request.getScore() < 0.0 || request.getScore() > 10.0) {
             throw new AppException(ErrorCode.INVALID_INPUT, "Điểm số phải nằm trong khoảng từ 0.0 đến 10.0");
         }
@@ -281,35 +294,62 @@ public class AssignmentService {
         classAccess.requireLecturer(course, lecturerId);
         Assignment assignment = assignmentRepository.findById(assignmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.ASSIGNMENT_NOT_FOUND));
-        Optional<Submission> existingOpt = submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId);
-        Submission submission;
-        if (existingOpt.isPresent()) {
-            submission = existingOpt.get();
-        } else {
-            User student = userRepository.findById(studentId)
-                    .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
-            if (student.getRole() != Role.ROLE_STUDENT) {
-                throw new AppException(ErrorCode.FORBIDDEN);
-            }
-            classAccess.requireCurrentStudent(classId, studentId);
-            submission = Submission.builder()
-                    .assignment(assignment)
-                    .student(student)
-                    .fileUrl("graded-by-lecturer")
-                    .submittedAt(Instant.now())
-                    .build();
+        if (course.getStatus() == ClassStatus.ARCHIVED) throw new AppException(ErrorCode.CLASS_ARCHIVED);
+        String action = request.getAction();
+        if (action == null) action = Boolean.FALSE.equals(request.getPublishAll()) ? "SAVE_DRAFT"
+                : Boolean.TRUE.equals(request.getPublishAll()) ? "PUBLISH_ALL" : "PUBLISH_ONE";
+        if (!Set.of("SAVE_DRAFT", "PUBLISH_ONE", "PUBLISH_ALL").contains(action)) {
+            throw new AppException(ErrorCode.INVALID_INPUT, "Thao tác chấm điểm không hợp lệ");
         }
-
-        double roundedScore = Math.round(request.getScore() * 10.0) / 10.0;
-        submission.setScore(roundedScore);
-        submission.setFeedback(request.getFeedback() != null ? request.getFeedback().trim() : null);
-
-        submissionRepository.save(submission);
-        if (notificationService != null && submission.getStudent() != null) {
-            notificationService.notifyGrade(submission.getStudent().getEmail(), assignment.getCourseClass().getId(),
-                    submission.getId());
+        var existing = submissionRepository.findByAssignmentIdAndStudentId(assignmentId, studentId);
+        if (existing.isEmpty() || "SAVE_DRAFT".equals(action)) classAccess.requireCurrentStudent(course.getId(), studentId);
+        double score = Math.round(request.getScore() * 10.0) / 10.0;
+        String feedback = request.getFeedback() == null ? null : request.getFeedback().trim();
+        if ("SAVE_DRAFT".equals(action)) {
+            gradeJdbc.update("""
+                    insert into grade_drafts(assignment_id, student_id, score, feedback) values (?, ?, ?, ?)
+                    on conflict (assignment_id, student_id) do update set score=excluded.score,
+                    feedback=excluded.feedback, updated_at=now()
+                    """, assignmentId, studentId, score, feedback);
+        } else {
+            publishGrade(assignment, studentId, score, feedback);
+            if (gradeJdbc != null) {
+                gradeJdbc.update("delete from grade_drafts where assignment_id=? and student_id=?", assignmentId, studentId);
+                if ("PUBLISH_ALL".equals(action)) {
+                    for (DraftGrade draft : loadDrafts(assignmentId)) {
+                        if (!classAccess.isCurrentStudent(course.getId(), draft.studentId())) continue;
+                        publishGrade(assignment, draft.studentId(), draft.score(), draft.feedback());
+                        gradeJdbc.update("delete from grade_drafts where assignment_id=? and student_id=?", assignmentId, draft.studentId());
+                    }
+                }
+            }
         }
         return getAssignmentSubmissions(assignmentId, lecturerId);
+    }
+
+    private List<DraftGrade> loadDrafts(UUID assignmentId) {
+        return gradeJdbc.query("select student_id, score, feedback from grade_drafts where assignment_id=?",
+                (rs, row) -> new DraftGrade(rs.getObject("student_id", UUID.class), rs.getDouble("score"), rs.getString("feedback")), assignmentId);
+    }
+
+    private void publishGrade(Assignment assignment, UUID studentId, double score, String feedback) {
+        Submission submission = submissionRepository.findByAssignmentIdAndStudentId(assignment.getId(), studentId)
+                .orElseGet(() -> {
+                    User student = userRepository.findById(studentId).orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+                    if (student.getRole() != Role.ROLE_STUDENT) throw new AppException(ErrorCode.FORBIDDEN);
+                    classAccess.requireCurrentStudent(assignment.getCourseClass().getId(), studentId);
+                    return Submission.builder().assignment(assignment).student(student)
+                            .fileUrl("graded-by-lecturer").submittedAt(Instant.now()).build();
+                });
+        boolean changed = !java.util.Objects.equals(submission.getScore(), score)
+                || !java.util.Objects.equals(submission.getFeedback(), feedback);
+        submission.setScore(score);
+        submission.setFeedback(feedback);
+        Submission saved = submissionRepository.save(submission);
+        Submission effective = saved == null ? submission : saved;
+        if (changed && notificationService != null && effective.getId() != null) {
+            notificationService.notifyGrade(effective.getStudent().getEmail(), assignment.getCourseClass().getId(), effective.getId());
+        }
     }
 
     @Transactional
@@ -385,6 +425,7 @@ public class AssignmentService {
                 .late(late)
                 .submittedAt(sub != null && sub.getSubmittedAt() != null ? sub.getSubmittedAt().toString() : null)
                 .fileUrl(sub != null ? sub.getFileUrl() : null)
+                .fileName(sub == null || fileAccess == null ? null : fileAccess.displayNameForLinkedFile(sub.getFileUrl()))
                 .score(sub != null ? sub.getScore() : null)
                 .feedback(sub != null ? sub.getFeedback() : null)
                 .build();
@@ -454,6 +495,8 @@ public class AssignmentService {
                 .description(assignment.getDescription())
                 .deadline(deadlineStr)
                 .attachmentUrl(assignment.getAttachmentUrl())
+                .attachmentFileName(fileAccess == null ? null : fileAccess.displayNameForLinkedFile(assignment.getAttachmentUrl()))
+                .submittedFileName(fileAccess == null ? null : fileAccess.displayNameForLinkedFile(submittedFileUrl))
                 .submitted(submitted)
                 .submittedFileUrl(submittedFileUrl)
                 .submittedAt(submittedAt)

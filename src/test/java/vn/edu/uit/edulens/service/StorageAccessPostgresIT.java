@@ -244,7 +244,8 @@ class StorageAccessPostgresIT {
     @Test
     void transactionRollbackRemovesTheCompletedFile() {
         String fileName = transactions.execute(transaction -> {
-            String result = storage.uploadFile(pdf(), "materials", lecturer.getId()).getFileName();
+            String url = storage.uploadFile(pdf(), "materials", lecturer.getId()).getFileUrl();
+            String result = url.substring(url.lastIndexOf('/') + 1);
             assertThat(uploads.resolve("materials").resolve(result)).exists();
             transaction.setRollbackOnly();
             return result;

@@ -7,6 +7,8 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -28,6 +30,7 @@ import vn.edu.uit.edulens.service.StorageService;
 import java.time.Instant;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -81,6 +84,46 @@ public class StorageControllerTest {
                 .andExpect(header().string("Cache-Control", "private, no-store"))
                 .andExpect(content().contentType("application/pdf"))
                 .andExpect(content().bytes(bytes));
+    }
+
+    @Test
+    void privateFileUsesOriginalAsciiFilename() throws Exception {
+        assertOriginalFilename("Lecture notes.pdf", false);
+    }
+
+    @Test
+    void privateFileUsesOriginalUnicodeFilename() throws Exception {
+        assertOriginalFilename("Bài giảng tiếng Việt.pdf", true);
+    }
+
+    private void assertOriginalFilename(String originalFilename, boolean unicode) throws Exception {
+        byte[] bytes = "test pdf content".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        CustomUserDetails principal = lecturer();
+        String storedName = "12345-sanitized.pdf";
+        StoredFile stored = new StoredFile("materials/" + storedName, principal.getId(),
+                "application/pdf", bytes.length, Instant.now(), Instant.now(), originalFilename);
+        when(fileAccess.requireDownload("materials", storedName, principal))
+                .thenReturn(new FileAccessService.Download(stored, false));
+        when(storageService.loadFileAsResource("materials", storedName))
+                .thenReturn(new ByteArrayResource(bytes));
+
+        mockMvc.perform(get("/api/v1/storage/files/materials/" + storedName).with(user(principal)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "private, no-store"))
+                .andExpect(content().contentType("application/pdf"))
+                .andExpect(content().bytes(bytes))
+                .andExpect(result -> {
+                    String headerValue = result.getResponse().getHeader(HttpHeaders.CONTENT_DISPOSITION);
+                    ContentDisposition disposition = ContentDisposition.parse(headerValue);
+                    assertEquals("inline", disposition.getType());
+                    assertEquals(originalFilename, disposition.getFilename());
+                    if (unicode) {
+                        org.junit.jupiter.api.Assertions.assertTrue(headerValue.contains("filename*=UTF-8''"));
+                    } else {
+                        assertEquals("inline; filename=\"" + originalFilename + "\"", headerValue);
+                    }
+                });
     }
 
     @Test

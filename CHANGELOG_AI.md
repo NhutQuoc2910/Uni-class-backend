@@ -32,3 +32,15 @@ SMTP retries are limited to ten attempts. Delivery can fail or produce duplicate
 - Added explicit business taskScheduler so default scheduled jobs do not select the mail scheduler.
 - Email remains opt-in via NOTIFICATION_EMAIL_ENABLED; generic email body retained to avoid exposing academic data.
 - No semester Java code merged in this notification-only patch. Build and database integration tests remain required.
+
+## 2026-12-14 — Bugfix V3 trên main a0163c0
+- Đối chiếu ba bản: main gốc, Bugfix V2 đã test trên Windows, và ZIP chính xác của main a0163c0. Không ghi đè main mới bằng V2.
+- Giữ nguyên ClassController, AddClassStudentRequest, UserRepository, API học kỳ/đăng ký/rời lớp, class-write requests, Admin và chính sách phân quyền mới. Bổ sung email ghi danh tại ClassRosterService sau khi roster.add thành công (giữ kiểm tra sĩ số, khóa và đồng bộ điểm danh).
+- AssignmentService: giữ khóa class của main khi chấm/nộp bài; tách SAVE_DRAFT/PUBLISH_ONE/PUBLISH_ALL, điểm nháp lưu grade_drafts, không tăng gradedCount và không gửi thông báo khi lưu nháp. Tương thích publishAll và API legacy. Giữ logic chỉ lưu thông báo điểm dạng chung trong outbox; khi gửi email mới lấy tên bài tập từ dữ liệu hiện tại.
+- Email: cá nhân hóa tên/MSSV/lớp và sự kiện; bổ sung tài liệu, điểm danh, ghi danh, mô tả lịch và hạn nộp. Giữ kiểm tra quyền nhận, outbox, SMTP opt-in; không gửi điểm số/nhận xét.
+- Thống kê: dùng lịch định kỳ và ngoại lệ đã công bố để tính số buổi, số buổi đã điểm danh, mẫu số điểm danh và cảnh báo >20%; thêm số điểm đã chấm để Android phân biệt chưa có dữ liệu. Giữ constructor và lọc học kỳ của main.
+- Storage: giữ tên gốc trong metadata, UUID storage key và phân quyền; Content-Disposition ASCII/UTF-8 như V2. Tệp cũ không có metadata tên gốc không thể khôi phục chắc chắn.
+- Giữ nguyên từng byte 13 migration V1–V9_2 của main. Thêm V10__grade_drafts_and_original_filenames.sql; không sửa lịch sử Flyway. Rehearsal deploy dùng V10 thật và thêm V8_2 vào chuỗi thử nghiệm.
+- Bổ sung test thống kê chưa điểm danh, email điểm không lộ dữ liệu, test V2 về nháp/công bố và tên tệp. Không bỏ qua test cũ để đạt PASS.
+- CI/CD workflow của a0163c0 không thay đổi. Workflow main hiện đặt FLYWAY_DEPLOY_MODE=migrate, có thể tự áp dụng migration khi merge/push main. Chỉ tạo draft PR để chạy CI; không merge hoặc chạy CD Production khi chưa phê duyệt và có backup.
+- Kiểm tra cú pháp 248 Java file thành công; Maven wrapper bị lỗi DNS; deployment regression 10 ca đầu PASS, phần Docker bị chặn. Chưa xác nhận compile/test/IT runtime của V3; cần chạy Windows và CI. Không push hoặc deploy thật.

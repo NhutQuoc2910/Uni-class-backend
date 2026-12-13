@@ -68,22 +68,24 @@ class StorageServiceTest {
 
         assertNotNull(response);
         assertNotNull(response.getFileName());
-        assertTrue(response.getFileName().endsWith(".pdf"));
+        assertEquals("lecture-notes.pdf", response.getFileName());
+        String storageName = response.getFileUrl().substring(response.getFileUrl().lastIndexOf('/') + 1);
         assertTrue(response.getFileUrl().startsWith("/api/v1/storage/files/materials/"));
         assertEquals("application/pdf", response.getFileType());
         assertEquals("Sample PDF content".length(), response.getFileSize());
 
         var metadata = ArgumentCaptor.forClass(StoredFile.class);
         verify(storedFiles).saveAndFlush(metadata.capture());
-        assertEquals("materials/" + response.getFileName(), metadata.getValue().getStorageKey());
+        assertEquals("materials/" + storageName, metadata.getValue().getStorageKey());
         assertEquals(uploaderId, metadata.getValue().getUploadedBy());
+        assertEquals("lecture-notes.pdf", metadata.getValue().getOriginalFilename());
         assertEquals("application/pdf", metadata.getValue().getContentType());
         assertEquals(response.getFileSize(), metadata.getValue().getSizeBytes());
         assertNotNull(metadata.getValue().getCreatedAt());
         assertNull(metadata.getValue().getFirstAttachedAt());
 
         // Test loading back the saved file
-        Resource resource = storageService.loadFileAsResource("materials", response.getFileName());
+        Resource resource = storageService.loadFileAsResource("materials", storageName);
         assertTrue(resource.exists());
         assertTrue(resource.isReadable());
     }
@@ -121,7 +123,8 @@ class StorageServiceTest {
                 image.toByteArray()
         );
         FileUploadResponse avatarResp = storageService.uploadFile(androidPhotoPickerFile, "avatars", uploaderId);
-        assertTrue(avatarResp.getFileName().endsWith(".jpg"));
+        assertEquals("tep_tin_chon.bin", avatarResp.getFileName());
+        assertTrue(avatarResp.getFileUrl().endsWith(".jpg"));
         assertEquals("image/jpeg", avatarResp.getFileType());
     }
 
