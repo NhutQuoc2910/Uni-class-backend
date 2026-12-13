@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 import vn.edu.uit.edulens.entity.CourseClass;
+import vn.edu.uit.edulens.entity.enums.ClassStatus;
 
 import java.util.List;
 import java.util.Optional;
@@ -20,6 +21,7 @@ import java.util.UUID;
 @Repository
 public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>, JpaSpecificationExecutor<CourseClass> {
     List<CourseClass> findByLecturerId(UUID lecturerId);
+    List<CourseClass> findByLecturerIdAndStatus(UUID lecturerId, ClassStatus status);
 
     @Query("""
             select c from CourseClass c

@@ -301,7 +301,7 @@ class ClassServiceTest {
                 .createdAt(Instant.now().minus(5, ChronoUnit.DAYS))
                 .build();
 
-        when(classMemberRepository.findByStudentId(studentId)).thenReturn(List.of(member));
+        when(classMemberRepository.findByStudentIdAndCourseClassStatus(studentId, ClassStatus.ACTIVE)).thenReturn(List.of(member));
         when(assignmentRepository.findByCourseClassIdOrderByDeadlineAsc(classId)).thenReturn(List.of(urgentAssign));
         when(submissionRepository.findByAssignmentIdAndStudentId(urgentAssign.getId(), studentId)).thenReturn(Optional.of(gradedSub));
         when(materialRepository.findByCourseClassIdOrderByCreatedAtDesc(classId)).thenReturn(List.of(mat));

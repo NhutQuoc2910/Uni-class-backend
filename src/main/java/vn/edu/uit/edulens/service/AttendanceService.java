@@ -21,6 +21,7 @@ import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
+import vn.edu.uit.edulens.entity.enums.SemesterStatus;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
@@ -77,6 +78,7 @@ public class AttendanceService {
         if (course.getStatus() == ClassStatus.ARCHIVED) {
             throw new AppException(ErrorCode.CLASS_ARCHIVED);
         }
+        requireBeforeSemesterCutoff(course, clock.instant());
         if (request == null || request.occurrenceKey() == null || request.occurrenceKey().isBlank()) {
             throw new AppException(ErrorCode.OCCURRENCE_NOT_ACTIVE);
         }
@@ -92,6 +94,7 @@ public class AttendanceService {
         AttendanceLocationRequest location = requireLocation(request.location());
         Instant deadline = atSchool(occurrence.getDate(), occurrence.getEndTime());
         Instant openedAt = clock.instant();
+        requireBeforeSemesterCutoff(course, openedAt);
         if (!openedAt.isBefore(deadline)) {
             throw new AppException(ErrorCode.OCCURRENCE_NOT_ACTIVE);
         }
@@ -112,6 +115,14 @@ public class AttendanceService {
                             "sessionId", session.getId().toString(), "occurrenceKey", session.getOccurrenceKey()));
         }
         return toLiveSessionResponse(session);
+    }
+
+    private void requireBeforeSemesterCutoff(CourseClass course, Instant now) {
+        var semester = course.getAcademicSemester();
+        if (semester != null && semester.getStatus() != SemesterStatus.ARCHIVED
+                && ClassEnrollmentPolicy.isConfigured(semester) && !now.isBefore(semester.getAutoArchiveAt())) {
+            throw new AppException(ErrorCode.CLASS_ARCHIVED, "Học kỳ đã đến hạn lưu trữ");
+        }
     }
 
     private TodayScheduleItem activeOccurrence(UUID classId, String key, Instant now) {
@@ -170,7 +181,7 @@ public class AttendanceService {
                 ? closeLockedSession(session, now) : toLiveSessionResponse(session);
     }
 
-    private LiveAttendanceSessionResponse closeLockedSession(AttendanceSession session, Instant now) {
+    LiveAttendanceSessionResponse closeLockedSession(AttendanceSession session, Instant now) {
         if (session.getStatus() == SessionStatus.CLOSED) {
             return toLiveSessionResponse(session);
         }

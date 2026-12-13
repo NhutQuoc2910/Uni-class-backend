@@ -6,7 +6,9 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.dto.response.admin.AdminClassResponse;
 import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
+import vn.edu.uit.edulens.entity.enums.SemesterStatus;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
+import vn.edu.uit.edulens.entity.enums.VisibilityOverride;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
@@ -44,6 +46,10 @@ public class AdminClassArchiveService {
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         if (course.getStatus() != ClassStatus.ACTIVE) {
             course.setStatus(ClassStatus.ACTIVE);
+        }
+        var semester = course.getAcademicSemester();
+        if (semester != null && semester.getStatus() == SemesterStatus.ARCHIVED) {
+            course.setVisibilityOverride(VisibilityOverride.FORCE_PRIVATE);
         }
         return AdminClassResponse.from(course, members.countByCourseClassId(classId), clock.instant());
     }

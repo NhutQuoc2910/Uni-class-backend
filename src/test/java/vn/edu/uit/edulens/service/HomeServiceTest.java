@@ -12,6 +12,7 @@ import vn.edu.uit.edulens.entity.Assignment;
 import vn.edu.uit.edulens.entity.ClassMember;
 import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.User;
+import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.repository.*;
 
@@ -81,7 +82,7 @@ class HomeServiceTest {
                 .deadline(Instant.now().plus(2, ChronoUnit.DAYS))
                 .build();
 
-        when(classMemberRepository.findByStudentId(studentId)).thenReturn(List.of(membership));
+        when(classMemberRepository.findByStudentIdAndCourseClassStatus(studentId, ClassStatus.ACTIVE)).thenReturn(List.of(membership));
         when(classMemberRepository.countByCourseClassId(sampleClass.getId())).thenReturn(3L);
         when(attendanceSessionRepository.countEligibleClosedSessions(sampleClass.getId(), studentId)).thenReturn(5L);
         when(attendanceRecordRepository.countPresentInClosedSessionsByStudent(sampleClass.getId(), studentId)).thenReturn(5L);
@@ -109,7 +110,7 @@ class HomeServiceTest {
                 .deadline(Instant.now().plus(2, ChronoUnit.DAYS))
                 .build();
 
-        when(courseClassRepository.findByLecturerId(lecturerId)).thenReturn(List.of(sampleClass));
+        when(courseClassRepository.findByLecturerIdAndStatus(lecturerId, ClassStatus.ACTIVE)).thenReturn(List.of(sampleClass));
         when(classMemberRepository.countByCourseClassId(sampleClass.getId())).thenReturn(3L);
         // 5 buổi điểm danh * 3 sinh viên = 15 lượt. Giả sử có mặt 12 lượt -> 80%
         var totals = mock(AttendanceSessionRepository.ClosedAttendanceTotals.class, CALLS_REAL_METHODS);
@@ -137,7 +138,7 @@ class HomeServiceTest {
                 .student(User.builder().id(studentId).build())
                 .build();
 
-        when(classMemberRepository.findByStudentId(studentId)).thenReturn(List.of(membership));
+        when(classMemberRepository.findByStudentIdAndCourseClassStatus(studentId, ClassStatus.ACTIVE)).thenReturn(List.of(membership));
         when(classMemberRepository.countByCourseClassId(sampleClass.getId())).thenReturn(0L);
         when(attendanceSessionRepository.countEligibleClosedSessions(sampleClass.getId(), studentId)).thenReturn(0L);
         when(assignmentRepository.findByCourseClassIdAndDeadlineAfterOrderByDeadlineAsc(eq(sampleClass.getId()), any())).thenReturn(Collections.emptyList());
@@ -173,7 +174,7 @@ class HomeServiceTest {
                 .deadline(now.minus(1, ChronoUnit.DAYS))
                 .build();
 
-        when(courseClassRepository.findByLecturerId(lecturerId)).thenReturn(List.of(sampleClass));
+        when(courseClassRepository.findByLecturerIdAndStatus(lecturerId, ClassStatus.ACTIVE)).thenReturn(List.of(sampleClass));
         when(classMemberRepository.countByCourseClassId(sampleClass.getId())).thenReturn(10L);
         when(assignmentRepository.findByCourseClassIdOrderByDeadlineAsc(sampleClass.getId()))
                 .thenReturn(List.of(a3, a1, a2));

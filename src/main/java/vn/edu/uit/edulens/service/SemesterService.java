@@ -114,6 +114,18 @@ public class SemesterService {
         semesters.delete(semester);
     }
 
+    @Transactional
+    public void activateIfStarted(UUID id) {
+        semesters.findForUpdateById(id).ifPresent(semester -> {
+            Instant now = clock.instant();
+            if (semester.getStatus() == SemesterStatus.UPCOMING && ClassEnrollmentPolicy.isSelectable(semester, now)
+                    && ClassEnrollmentPolicy.effectiveStatus(semester, now) == SemesterStatus.ACTIVE) {
+                semester.setStatus(SemesterStatus.ACTIVE);
+                semester.setUpdatedAt(now);
+            }
+        });
+    }
+
     private Semester findForUpdate(UUID id) {
         return semesters.findForUpdateById(id).orElseThrow(() -> new AppException(ErrorCode.SEMESTER_NOT_FOUND));
     }

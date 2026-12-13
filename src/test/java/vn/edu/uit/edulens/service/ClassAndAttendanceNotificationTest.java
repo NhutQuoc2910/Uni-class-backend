@@ -13,6 +13,7 @@ import vn.edu.uit.edulens.dto.response.ClassDetailResponse;
 import vn.edu.uit.edulens.dto.response.NotificationItemResponse;
 import vn.edu.uit.edulens.entity.*;
 import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
+import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
 import vn.edu.uit.edulens.exception.AppException;
@@ -328,7 +329,7 @@ class ClassAndAttendanceNotificationTest {
         CourseClass cc1 = CourseClass.builder().id(UUID.randomUUID()).name("Lớp 1").build();
         CourseClass cc2 = CourseClass.builder().id(UUID.randomUUID()).name("Lớp 2").build();
 
-        when(courseClassRepository.findByLecturerId(lecturerId)).thenReturn(List.of(cc1, cc2));
+        when(courseClassRepository.findByLecturerIdAndStatus(lecturerId, ClassStatus.ACTIVE)).thenReturn(List.of(cc1, cc2));
 
         List<Assignment> class1Assignments = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
@@ -448,7 +449,7 @@ class ClassAndAttendanceNotificationTest {
                 .student(student)
                 .build();
 
-        when(classMemberRepository.findByStudentId(studentId)).thenReturn(List.of(member));
+        when(classMemberRepository.findByStudentIdAndCourseClassStatus(studentId, ClassStatus.ACTIVE)).thenReturn(List.of(member));
         when(attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(courseClass.getId())).thenReturn(List.of(openSession));
         when(attendanceRecordRepository.findBySessionIdAndStudentId(openSession.getId(), studentId)).thenReturn(Optional.empty());
         when(assignmentRepository.findByCourseClassIdOrderByDeadlineAsc(courseClass.getId())).thenReturn(List.of());

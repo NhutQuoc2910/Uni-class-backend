@@ -640,7 +640,7 @@ public class ScheduleService {
 
     private List<UUID> getClassIdsForUser(UUID userId, Role role) {
         if (role == Role.ROLE_LECTURER) {
-            List<CourseClass> classes = courseClassRepository.findByLecturerId(userId);
+            List<CourseClass> classes = courseClassRepository.findByLecturerIdAndStatus(userId, ClassStatus.ACTIVE);
             if (classes == null || classes.isEmpty()) {
                 return Collections.emptyList();
             }
@@ -650,7 +650,7 @@ public class ScheduleService {
                     .distinct()
                     .collect(Collectors.toList());
         } else if (role == Role.ROLE_STUDENT) {
-            List<ClassMember> memberships = classMemberRepository.findByStudentId(userId);
+            List<ClassMember> memberships = classMemberRepository.findByStudentIdAndCourseClassStatus(userId, ClassStatus.ACTIVE);
             if (memberships == null || memberships.isEmpty()) {
                 return Collections.emptyList();
             }

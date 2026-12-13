@@ -596,14 +596,14 @@ public class ClassService {
         Instant now = Instant.now();
         List<CourseClass> userClasses = new ArrayList<>();
         if (role == Role.ROLE_STUDENT) {
-            List<ClassMember> memberships = classMemberRepository.findByStudentId(userId);
+            List<ClassMember> memberships = classMemberRepository.findByStudentIdAndCourseClassStatus(userId, ClassStatus.ACTIVE);
             for (ClassMember member : memberships) {
                 if (member.getCourseClass() != null) {
                     userClasses.add(member.getCourseClass());
                 }
             }
         } else {
-            userClasses.addAll(courseClassRepository.findByLecturerId(userId));
+            userClasses.addAll(courseClassRepository.findByLecturerIdAndStatus(userId, ClassStatus.ACTIVE));
         }
 
         List<NotificationItemResponse> notifications = new ArrayList<>();

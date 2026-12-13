@@ -62,6 +62,9 @@ storage:
 
 # Application feature flags & configuration
 app:
+  lifecycle:
+    scheduler-enabled: ${LIFECYCLE_SCHEDULER_ENABLED:true}
+    sync-interval-ms: ${LIFECYCLE_SYNC_INTERVAL_MS:300000}
   demo:
     seed-enabled: ${SEED_DEMO_DATA:false}
     admin-password: ${DEMO_ADMIN_PASSWORD:}

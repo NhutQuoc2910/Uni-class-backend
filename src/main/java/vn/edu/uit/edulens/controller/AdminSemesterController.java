@@ -5,8 +5,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 import vn.edu.uit.edulens.dto.request.admin.AdminSemesterRequest;
 import vn.edu.uit.edulens.dto.response.ApiResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminSemesterArchiveResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminSemesterResponse;
 import vn.edu.uit.edulens.entity.enums.SemesterStatus;
+import vn.edu.uit.edulens.service.SemesterArchiveService;
 import vn.edu.uit.edulens.service.SemesterService;
 
 import java.util.List;
@@ -17,6 +19,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AdminSemesterController {
     private final SemesterService semesters;
+    private final SemesterArchiveService archive;
 
     @GetMapping
     public ApiResponse<List<AdminSemesterResponse>> list(
@@ -34,6 +37,11 @@ public class AdminSemesterController {
     public ApiResponse<AdminSemesterResponse> update(@PathVariable UUID id,
                                                      @Valid @RequestBody AdminSemesterRequest request) {
         return ApiResponse.success("Đã cập nhật học kỳ", semesters.update(id, request));
+    }
+
+    @PostMapping("/{id}/archive")
+    public ApiResponse<AdminSemesterArchiveResponse> archive(@PathVariable UUID id) {
+        return ApiResponse.success("Đã lưu trữ học kỳ", archive.archiveNow(id));
     }
 
     @DeleteMapping("/{id}")
