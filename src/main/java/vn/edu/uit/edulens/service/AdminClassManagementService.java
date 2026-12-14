@@ -13,7 +13,6 @@ import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.SemesterStatus;
-import vn.edu.uit.edulens.entity.enums.UserStatus;
 import vn.edu.uit.edulens.entity.enums.VisibilityOverride;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
@@ -30,8 +29,12 @@ import vn.edu.uit.edulens.repository.UserRepository;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+
+import static vn.edu.uit.edulens.service.AdminAuditService.addChangedField;
 
 @Service
 @RequiredArgsConstructor
@@ -50,9 +53,10 @@ public class AdminClassManagementService {
     private final AttendanceSessionRepository sessions;
     private final ClassScheduleRepository schedules;
     private final ScheduleExceptionRepository scheduleExceptions;
+    private final AdminAuditService audit;
 
     @Transactional
-    public AdminClassResponse create(AdminClassUpsertRequest request) {
+    public AdminClassResponse create(UUID actorId, AdminClassUpsertRequest request) {
         Semester semester = lockSemester(request.semesterId());
         Instant now = clock.instant();
         requireSelectable(semester, now);
@@ -68,7 +72,9 @@ public class AdminClassManagementService {
                 .visibilityOverride(request.visibilityOverride() == null ? VisibilityOverride.AUTO : request.visibilityOverride())
                 .inviteCode(generateUniqueInviteCode()).createdAt(now).build();
         try {
-            return AdminClassResponse.from(classes.saveAndFlush(course), 0, now);
+            var created = classes.saveAndFlush(course);
+            audit.record(actorId, "CLASS", created.getId().toString(), "CREATE", List.of());
+            return AdminClassResponse.from(created, 0, now);
         } catch (DataIntegrityViolationException ex) {
             if (ex.getCause() instanceof ConstraintViolationException violation
                     && INVITE_CODE_CONSTRAINT.equals(violation.getConstraintName())) {
@@ -79,7 +85,7 @@ public class AdminClassManagementService {
     }
 
     @Transactional
-    public AdminClassResponse update(UUID classId, AdminClassUpsertRequest request) {
+    public AdminClassResponse update(UUID actorId, UUID classId, AdminClassUpsertRequest request) {
         UUID currentSemesterId = classes.findSemesterIdByClassId(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         UUID destinationId = request.semesterId();
@@ -123,23 +129,39 @@ public class AdminClassManagementService {
         if (request.maxStudents() != course.getMaxStudents() && request.maxStudents() < memberCount) {
             throw new AppException(ErrorCode.INVALID_INPUT, "Sĩ số tối đa không được nhỏ hơn số sinh viên hiện tại");
         }
+        var changed = new ArrayList<String>();
+        String code = request.code().trim();
+        String name = request.name().trim();
+        String room = request.room() == null ? null : request.room().trim();
+        addChangedField(changed, "code", course.getCode(), code);
+        addChangedField(changed, "name", course.getName(), name);
+        addChangedField(changed, "room", course.getRoom(), room);
+        addChangedField(changed, "semesterId", currentSemesterId, destinationId);
+        addChangedField(changed, "maxStudents", course.getMaxStudents(), request.maxStudents());
+        addChangedField(changed, "enrollmentOpenAt", course.getEnrollmentOpenAt(), request.enrollmentOpenAt());
+        addChangedField(changed, "enrollmentCloseAt", course.getEnrollmentCloseAt(), request.enrollmentCloseAt());
+        addChangedField(changed, "visibilityOverride", course.getVisibilityOverride(), override);
         if (!request.lecturerId().equals(course.getLecturer().getId())) {
             course.setLecturer(requireActiveLecturer(request.lecturerId()));
+            changed.add("lecturerId");
         }
-        course.setCode(request.code().trim());
-        course.setName(request.name().trim());
-        course.setRoom(request.room() == null ? null : request.room().trim());
+        course.setCode(code);
+        course.setName(name);
+        course.setRoom(room);
         course.setAcademicSemester(semester);
         course.setSemester(semester.getName());
         course.setMaxStudents(request.maxStudents());
         course.setEnrollmentOpenAt(request.enrollmentOpenAt());
         course.setEnrollmentCloseAt(request.enrollmentCloseAt());
         course.setVisibilityOverride(override);
+        if (!changed.isEmpty()) {
+            audit.record(actorId, "CLASS", classId.toString(), "UPDATE", changed);
+        }
         return AdminClassResponse.from(course, memberCount, now);
     }
 
     @Transactional
-    public void delete(UUID classId) {
+    public void delete(UUID actorId, UUID classId) {
         CourseClass course = classes.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         if (members.countByCourseClassId(classId) > 0 || assignments.countByCourseClassId(classId) > 0
@@ -150,6 +172,7 @@ public class AdminClassManagementService {
         scheduleExceptions.deleteAllForClass(classId);
         schedules.deleteAllByCourseClassId(classId);
         classes.delete(course);
+        audit.record(actorId, "CLASS", classId.toString(), "DELETE", List.of());
     }
 
     private Semester lockSemester(UUID id) {
@@ -166,11 +189,13 @@ public class AdminClassManagementService {
     }
 
     private User requireActiveLecturer(UUID id) {
-        User lecturer = users.findById(id).orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
-        if (lecturer.getRole() != Role.ROLE_LECTURER || lecturer.getStatus() != UserStatus.ACTIVE) {
+        if (users.lockActiveClassAccount(id, Role.ROLE_LECTURER.name()).isEmpty()) {
+            if (!users.existsById(id)) {
+                throw new AppException(ErrorCode.USER_NOT_FOUND);
+            }
             throw new AppException(ErrorCode.INVALID_INPUT, "Vui lòng chọn giảng viên đang hoạt động");
         }
-        return lecturer;
+        return users.getReferenceById(id);
     }
 
     private String generateUniqueInviteCode() {

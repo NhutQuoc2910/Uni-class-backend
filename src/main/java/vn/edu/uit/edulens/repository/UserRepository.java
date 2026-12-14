@@ -23,6 +23,21 @@ public interface UserRepository extends JpaRepository<User, UUID>, JpaSpecificat
     @Query("select u from User u where u.id = :id")
     Optional<User> findForUpdateById(@Param("id") UUID id);
 
+    // Use a lock compatible with foreign-key checks while serializing changes to account status.
+    @Query(value = """
+            SELECT id FROM users
+            WHERE id = :id AND role = :role AND status = 'ACTIVE' AND archived_at IS NULL
+            FOR NO KEY UPDATE
+            """, nativeQuery = true)
+    Optional<UUID> lockActiveClassAccount(@Param("id") UUID id, @Param("role") String role);
+
+    @Query(value = """
+            SELECT id FROM users
+            WHERE id = :id AND role = 'ROLE_LECTURER' AND archived_at IS NULL
+            FOR NO KEY UPDATE
+            """, nativeQuery = true)
+    Optional<UUID> lockUnarchivedLecturer(@Param("id") UUID id);
+
     Optional<User> findByEmail(String email);
     Optional<User> findByPhone(String phone);
     Optional<User> findByEmailOrPhone(String email, String phone);

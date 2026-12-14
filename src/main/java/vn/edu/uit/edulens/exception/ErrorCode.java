@@ -42,6 +42,7 @@ public enum ErrorCode {
     ADMIN_USER_CODE_CONFLICT(40915, "Không thể cấp mã học vụ do mã đã tồn tại", HttpStatus.CONFLICT),
     ADMIN_USER_ARCHIVED(40916, "Cần khôi phục tài khoản đã lưu trữ trước", HttpStatus.CONFLICT),
     ADMIN_USER_ACTIVE_CLASSES(40917, "Cần chuyển giao các lớp đang hoạt động trước khi lưu trữ giảng viên", HttpStatus.CONFLICT),
+    ARCHIVED_LECTURER_REQUIRES_REPLACEMENT(40918, "Cần chọn giảng viên đang hoạt động để khôi phục lớp", HttpStatus.CONFLICT),
     ACADEMIC_UNIT_NOT_FOUND(40411, "Không tìm thấy mục danh mục học vụ", HttpStatus.NOT_FOUND),
     ACADEMIC_UNIT_CODE_EXHAUSTED(40910, "Danh mục đã cấp đủ 99 mã cho vai trò này", HttpStatus.CONFLICT),
     ACADEMIC_UNIT_CODE_CONFLICT(40911, "Mã danh mục đã tồn tại. Vui lòng tải lại và thử lại", HttpStatus.CONFLICT),

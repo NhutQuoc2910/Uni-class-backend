@@ -33,6 +33,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.UUID;
 
+import static vn.edu.uit.edulens.AdminPrincipalFixture.adminPrincipal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -68,7 +69,7 @@ class AdminClassManagementPostgresIT {
         var semester = saveConfiguredSemester();
         User lecturer = lecturer(UserStatus.ACTIVE);
         String code = "SEM-" + UUID.randomUUID().toString().substring(0, 8);
-        mvc.perform(post("/api/v1/admin/classes").with(user("admin").roles("ADMIN"))
+        mvc.perform(post("/api/v1/admin/classes").with(adminPrincipal())
                         .contentType(MediaType.APPLICATION_JSON).content(payload(semester.getId(), lecturer.getId(), code, "")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.code").value(code))
                 .andExpect(jsonPath("$.data.semesterId").value(semester.getId().toString()))
@@ -90,12 +91,12 @@ class AdminClassManagementPostgresIT {
         mvc.perform(post("/api/v1/admin/classes").with(user("lecturer").roles("LECTURER"))
                         .contentType(MediaType.APPLICATION_JSON).content(input))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/v1/admin/classes").with(user("admin").roles("ADMIN"))
+        mvc.perform(post("/api/v1/admin/classes").with(adminPrincipal())
                         .contentType(MediaType.APPLICATION_JSON).content(input))
                 .andExpect(status().isBadRequest());
         lecturer.setStatus(UserStatus.ACTIVE);
         users.flush();
-        mvc.perform(post("/api/v1/admin/classes").with(user("admin").roles("ADMIN"))
+        mvc.perform(post("/api/v1/admin/classes").with(adminPrincipal())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload(semester.getId(), lecturer.getId(), "SEM-INVALID", ",\"enrollmentOpenAt\":\"2026-12-08T01:00:00Z\"")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40000));
@@ -115,12 +116,12 @@ class AdminClassManagementPostgresIT {
         mvc.perform(put(url).with(user("lecturer").roles("LECTURER"))
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isForbidden());
-        mvc.perform(put(url).with(user("admin").roles("ADMIN"))
+        mvc.perform(put(url).with(adminPrincipal())
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.room").value("B1"))
                 .andExpect(jsonPath("$.data.effectiveVisibility").value("PRIVATE"));
-        mvc.perform(delete(url).with(user("admin").roles("ADMIN")))
+        mvc.perform(delete(url).with(adminPrincipal()))
                 .andExpect(status().isOk());
         assertThat(classes.existsById(course.getId())).isFalse();
     }
@@ -136,7 +137,7 @@ class AdminClassManagementPostgresIT {
                 .code("MOVE").name("Move class").academicSemester(from).semester(from.getName())
                 .lecturer(lecturer).inviteCode("MOV-042").build());
         String window = ",\"enrollmentOpenAt\":\"2026-12-08T01:00:00Z\",\"enrollmentCloseAt\":\"2026-12-08T03:00:00Z\"";
-        mvc.perform(put("/api/v1/admin/classes/{id}", course.getId()).with(user("admin").roles("ADMIN"))
+        mvc.perform(put("/api/v1/admin/classes/{id}", course.getId()).with(adminPrincipal())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload(to.getId(), lecturer.getId(), "MOVE", window)))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40000));
@@ -160,7 +161,7 @@ class AdminClassManagementPostgresIT {
                 .classSchedule(schedule).exceptionType(ScheduleExceptionType.MAKEUP)
                 .relatedException(cancelled).occurrenceDate(date.plusDays(1)).build());
 
-        mvc.perform(delete("/api/v1/admin/classes/{id}", course.getId()).with(user("admin").roles("ADMIN")))
+        mvc.perform(delete("/api/v1/admin/classes/{id}", course.getId()).with(adminPrincipal()))
                 .andExpect(status().isOk());
         classes.flush();
         assertThat(classes.existsById(course.getId())).isFalse();
@@ -182,7 +183,7 @@ class AdminClassManagementPostgresIT {
         String url = "/api/v1/admin/classes/" + classId + "/members";
         String firstBody = "{\"studentId\":\"%s\"}".formatted(first.getId());
         String secondBody = "{\"studentId\":\"%s\"}".formatted(second.getId());
-        var admin = user("admin").roles("ADMIN");
+        var admin = adminPrincipal();
 
         mvc.perform(post(url).with(user("student").roles("STUDENT"))
                         .contentType(MediaType.APPLICATION_JSON).content(firstBody))

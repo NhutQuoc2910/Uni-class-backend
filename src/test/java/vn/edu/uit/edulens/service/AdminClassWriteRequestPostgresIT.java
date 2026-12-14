@@ -58,6 +58,7 @@ class AdminClassWriteRequestPostgresIT {
     @Autowired private AcademicCodeIssuer codes;
     @Autowired private TransactionTemplate transactions;
     @Autowired private ClassWriteRequestService requests;
+    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     private User admin;
     private Semester semester;
@@ -99,6 +100,10 @@ class AdminClassWriteRequestPostgresIT {
 
         assertThat(classes.existsById(first)).isFalse();
         assertThat(classes.existsById(second)).isTrue();
+        assertThat(jdbc.queryForList("""
+                SELECT target_id FROM admin_audit_events
+                WHERE actor_id = ? AND resource_type = 'CLASS' AND action = 'DELETE'
+                """, String.class, admin.getId())).containsExactly(first.toString());
     }
 
     @Test

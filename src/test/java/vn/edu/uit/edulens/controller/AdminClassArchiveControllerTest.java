@@ -25,6 +25,7 @@ import vn.edu.uit.edulens.service.AdminClassQueryService;
 import java.util.Optional;
 import java.util.UUID;
 
+import static vn.edu.uit.edulens.AdminPrincipalFixture.adminPrincipal;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -46,6 +47,9 @@ class AdminClassArchiveControllerTest {
     @MockBean private AdminClassQueryService query;
     @MockBean private CourseClassRepository classes;
     @MockBean private ClassMemberRepository members;
+    @MockBean private vn.edu.uit.edulens.repository.UserRepository userRepository;
+    @MockBean private vn.edu.uit.edulens.service.AdminAuditService audit;
+    private static final UUID LECTURER_ID = UUID.randomUUID();
     @MockBean private AttendanceSessionRepository sessions;
 
     @Test
@@ -53,14 +57,14 @@ class AdminClassArchiveControllerTest {
         UUID id = UUID.randomUUID();
         String path = "/api/v1/admin/classes/" + id + "/archive";
         CourseClass course = CourseClass.builder().id(id).code("NT118")
-                .lecturer(User.builder().fullName("Người dạy").build()).build();
+                .lecturer(User.builder().id(LECTURER_ID).fullName("Người dạy").build()).build();
         when(classes.findForUpdateById(id)).thenReturn(Optional.of(course));
         when(sessions.existsByCourseClassIdAndStatus(id, SessionStatus.OPEN)).thenReturn(true, false);
 
         mvc.perform(put(path).with(user("lecturer").roles("LECTURER"))).andExpect(status().isForbidden());
-        mvc.perform(put(path).with(user("admin").roles("ADMIN"))).andExpect(status().isConflict());
+        mvc.perform(put(path).with(adminPrincipal())).andExpect(status().isConflict());
         for (int attempt = 0; attempt < 2; attempt++) {
-            mvc.perform(put(path).with(user("admin").roles("ADMIN")))
+            mvc.perform(put(path).with(adminPrincipal()))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.status").value("ARCHIVED"));
         }
@@ -73,19 +77,20 @@ class AdminClassArchiveControllerTest {
         String path = "/api/v1/admin/classes/" + id + "/restore";
         CourseClass course = CourseClass.builder().id(id).code("NT118")
                 .status(ClassStatus.ARCHIVED)
-                .lecturer(User.builder().fullName("Người dạy").build()).build();
+                .lecturer(User.builder().id(LECTURER_ID).fullName("Người dạy").build()).build();
         when(classes.findForUpdateById(id)).thenReturn(Optional.of(course));
         when(classes.findForUpdateById(missingId)).thenReturn(Optional.empty());
         when(members.countByCourseClassId(id)).thenReturn(5L);
+        when(userRepository.lockUnarchivedLecturer(LECTURER_ID)).thenReturn(Optional.of(LECTURER_ID));
 
         mvc.perform(put(path)).andExpect(status().isUnauthorized());
         mvc.perform(put(path).with(user("student").roles("STUDENT"))).andExpect(status().isForbidden());
         mvc.perform(put(path).with(user("lecturer").roles("LECTURER"))).andExpect(status().isForbidden());
-        mvc.perform(put("/api/v1/admin/classes/" + missingId + "/restore").with(user("admin").roles("ADMIN")))
+        mvc.perform(put("/api/v1/admin/classes/" + missingId + "/restore").with(adminPrincipal()))
                 .andExpect(status().isNotFound());
 
         for (int attempt = 0; attempt < 2; attempt++) {
-            mvc.perform(put(path).with(user("admin").roles("ADMIN")))
+            mvc.perform(put(path).with(adminPrincipal()))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.status").value("ACTIVE"))
                     .andExpect(jsonPath("$.data.memberCount").value(5));

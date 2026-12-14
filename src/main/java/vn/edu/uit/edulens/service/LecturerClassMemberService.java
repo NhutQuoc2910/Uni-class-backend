@@ -25,6 +25,6 @@ public class LecturerClassMemberService {
         roster.requireActive(course);
         var student = users.findByStudentIdAndRoleAndStatus(studentCode, Role.ROLE_STUDENT, UserStatus.ACTIVE)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND, "Không tìm thấy sinh viên đang hoạt động với MSSV này"));
-        roster.add(course, student, false);
+        roster.add(course, student, false, ErrorCode.USER_NOT_FOUND);
     }
 }

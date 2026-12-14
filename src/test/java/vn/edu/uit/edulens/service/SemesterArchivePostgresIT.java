@@ -38,6 +38,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static vn.edu.uit.edulens.AdminPrincipalFixture.adminPrincipal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
@@ -148,7 +149,7 @@ class SemesterArchivePostgresIT {
         var term = term(NOW.plusSeconds(3600));
         var course = course(term);
         archive(term).andExpect(status().isOk());
-        var restored = singleClassArchive.restore(course.getId());
+        var restored = singleClassArchive.restore(UUID.randomUUID(), course.getId(), null);
         assertThat(restored.visibilityOverride()).isEqualTo(VisibilityOverride.FORCE_PRIVATE);
         assertThat(restored.effectiveVisibility()).isEqualTo(EnrollmentVisibility.PRIVATE);
         assertThat(attendance.openSession(course.getId(), occurrence(course, TODAY, 9, 11), lecturer.getId())
@@ -157,8 +158,8 @@ class SemesterArchivePostgresIT {
         assertThat(classes.findById(course.getId()).orElseThrow().getStatus()).isEqualTo(ClassStatus.ACTIVE);
 
         var ordinary = course(term(NOW.plusSeconds(3600)));
-        singleClassArchive.archive(ordinary.getId());
-        var restoredOrdinary = singleClassArchive.restore(ordinary.getId());
+        singleClassArchive.archive(UUID.randomUUID(), ordinary.getId());
+        var restoredOrdinary = singleClassArchive.restore(UUID.randomUUID(), ordinary.getId(), null);
         assertThat(restoredOrdinary.visibilityOverride()).isEqualTo(VisibilityOverride.FORCE_PUBLIC);
         assertThat(restoredOrdinary.effectiveVisibility()).isEqualTo(EnrollmentVisibility.PUBLIC);
     }
@@ -181,16 +182,16 @@ class SemesterArchivePostgresIT {
                 .isEqualTo(ErrorCode.CLASS_ARCHIVED);
 
         var createsFirst = term(NOW.plusSeconds(3600));
-        afterFirstCommits(() -> management.create(classRequest(createsFirst)), () -> archive(createsFirst))
+        afterFirstCommits(() -> management.create(UUID.randomUUID(), classRequest(createsFirst)), () -> archive(createsFirst))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.archivedClassCount").value(1));
         var rejectsCreate = term(NOW.plusSeconds(3600));
         assertThat(afterFirstCommits(() -> archive(rejectsCreate).andExpect(status().isOk()),
-                () -> error(() -> management.create(classRequest(rejectsCreate)))))
+                () -> error(() -> management.create(UUID.randomUUID(), classRequest(rejectsCreate)))))
                 .isEqualTo(ErrorCode.SEMESTER_ARCHIVED);
 
         var movesFirst = course(term(NOW.plusSeconds(3600)));
         var destination = term(NOW.plusSeconds(3600));
-        afterFirstCommits(() -> management.update(movesFirst.getId(), classRequest(destination)),
+        afterFirstCommits(() -> management.update(UUID.randomUUID(), movesFirst.getId(), classRequest(destination)),
                 () -> archive(destination))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.archivedClassCount").value(1));
         assertThat(classes.findById(movesFirst.getId()).orElseThrow().getStatus()).isEqualTo(ClassStatus.ARCHIVED);
@@ -198,7 +199,7 @@ class SemesterArchivePostgresIT {
         var refusesMove = course(term(NOW.plusSeconds(3600)));
         var archivedTarget = term(NOW.plusSeconds(3600));
         assertThat(afterFirstCommits(() -> archive(archivedTarget).andExpect(status().isOk()),
-                () -> error(() -> management.update(refusesMove.getId(), classRequest(archivedTarget)))))
+                () -> error(() -> management.update(UUID.randomUUID(), refusesMove.getId(), classRequest(archivedTarget)))))
                 .isEqualTo(ErrorCode.SEMESTER_ARCHIVED);
     }
 
@@ -237,7 +238,7 @@ class SemesterArchivePostgresIT {
         var delayed = new AdminSemesterRequest(term.getName(), TODAY, TODAY.plusDays(100),
                 term.getEnrollmentOpenAt(), term.getEnrollmentCloseAt(), NOW.plusSeconds(3600));
 
-        var result = afterFirstCommits(() -> semesterService.update(term.getId(), delayed),
+        var result = afterFirstCommits(() -> semesterService.update(UUID.randomUUID(), term.getId(), delayed),
                 () -> semesterArchive.archiveIfDue(term.getId()));
         assertThat(result.archivedClassCount()).isZero();
         assertThat(result.closedSessionCount()).isZero();
@@ -282,7 +283,7 @@ class SemesterArchivePostgresIT {
     }
 
     private ResultActions archive(Semester term) throws Exception {
-        return mvc.perform(post(SEMESTERS + "/{id}/archive", term.getId()).with(user("admin").roles("ADMIN")));
+        return mvc.perform(post(SEMESTERS + "/{id}/archive", term.getId()).with(adminPrincipal()));
     }
 
     private Semester term(Instant cutoff) {

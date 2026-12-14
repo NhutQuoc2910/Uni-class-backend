@@ -26,7 +26,7 @@ class AdminClassMemberServiceTest {
     private final AttendanceService attendance = mock(AttendanceService.class);
     private final UserRepository users = mock(UserRepository.class);
     private final AdminClassMemberService service =
-            new AdminClassMemberService(new ClassRosterService(classes, members, attendance), users);
+            new AdminClassMemberService(new ClassRosterService(classes, members, attendance, users), users, mock(AdminAuditService.class));
     private final UUID classId = UUID.randomUUID();
     private final UUID userId = UUID.randomUUID();
     private final CourseClass course = CourseClass.builder().id(classId).build();
@@ -42,11 +42,11 @@ class AdminClassMemberServiceTest {
         when(users.findById(userId)).thenReturn(Optional.of(account));
 
         assertEquals(ErrorCode.INVALID_INPUT,
-                assertThrows(AppException.class, () -> service.add(classId, userId, true)).getErrorCode());
+                assertThrows(AppException.class, () -> service.add(UUID.randomUUID(), classId, userId, true)).getErrorCode());
         account.setStatus(UserStatus.ACTIVE);
         account.setRole(Role.ROLE_LECTURER);
         assertEquals(ErrorCode.INVALID_INPUT,
-                assertThrows(AppException.class, () -> service.add(classId, userId, true)).getErrorCode());
+                assertThrows(AppException.class, () -> service.add(UUID.randomUUID(), classId, userId, true)).getErrorCode());
         verifyNoInteractions(members, attendance);
     }
 
@@ -55,9 +55,9 @@ class AdminClassMemberServiceTest {
         course.setStatus(ClassStatus.ARCHIVED);
 
         assertEquals(ErrorCode.CLASS_ARCHIVED,
-                assertThrows(AppException.class, () -> service.add(classId, userId, true)).getErrorCode());
+                assertThrows(AppException.class, () -> service.add(UUID.randomUUID(), classId, userId, true)).getErrorCode());
         assertEquals(ErrorCode.CLASS_ARCHIVED,
-                assertThrows(AppException.class, () -> service.remove(classId, userId)).getErrorCode());
+                assertThrows(AppException.class, () -> service.remove(UUID.randomUUID(), classId, userId)).getErrorCode());
         verifyNoInteractions(users, members, attendance);
     }
 }

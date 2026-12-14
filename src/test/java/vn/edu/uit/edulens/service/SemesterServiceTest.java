@@ -27,7 +27,7 @@ class SemesterServiceTest {
     private final SemesterRepository semesters = mock(SemesterRepository.class);
     private final CourseClassRepository classes = mock(CourseClassRepository.class);
     private final Clock clock = Clock.fixed(ClassEnrollmentPolicyTest.OPEN, ZoneOffset.UTC);
-    private final SemesterService service = new SemesterService(semesters, classes, clock);
+    private final SemesterService service = new SemesterService(semesters, classes, clock, mock(AdminAuditService.class));
 
     @Test
     void mapsDatabaseUniqueViolationToSemesterConflictAfterSuccessfulNamePrecheck() {
@@ -40,7 +40,7 @@ class SemesterServiceTest {
                 "uq_semesters_name_lower");
         when(semesters.saveAndFlush(any(Semester.class))).thenThrow(new DataIntegrityViolationException("conflict", violation));
 
-        assertThatThrownBy(() -> service.create(request)).isInstanceOfSatisfying(AppException.class,
+        assertThatThrownBy(() -> service.create(java.util.UUID.randomUUID(), request)).isInstanceOfSatisfying(AppException.class,
                 error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.SEMESTER_ALREADY_EXISTS));
     }
 

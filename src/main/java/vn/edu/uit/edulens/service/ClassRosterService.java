@@ -6,10 +6,12 @@ import vn.edu.uit.edulens.entity.ClassMember;
 import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
+import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
+import vn.edu.uit.edulens.repository.UserRepository;
 
 import java.util.UUID;
 
@@ -19,6 +21,7 @@ class ClassRosterService {
     private final CourseClassRepository classes;
     private final ClassMemberRepository members;
     private final AttendanceService attendance;
+    private final UserRepository users;
 
     @org.springframework.beans.factory.annotation.Autowired
     private NotificationService notificationService;
@@ -41,7 +44,10 @@ class ClassRosterService {
     }
 
     // The enclosing transaction holds the class lock through the roster change.
-    void add(CourseClass course, User student, boolean allowOverCapacity) {
+    void add(CourseClass course, User student, boolean allowOverCapacity, ErrorCode inactiveStudent) {
+        if (users.lockActiveClassAccount(student.getId(), Role.ROLE_STUDENT.name()).isEmpty()) {
+            throw new AppException(inactiveStudent, "Không thể thêm sinh viên không hoạt động");
+        }
         UUID classId = course.getId();
         if (members.existsByCourseClassIdAndStudentId(classId, student.getId())) {
             throw new AppException(ErrorCode.ALREADY_ENROLLED);

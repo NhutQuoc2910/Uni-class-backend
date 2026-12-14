@@ -393,9 +393,9 @@ class AdminAttendancePostgresIT {
         assertThat(sessions.existsByIdAndCourseClassLecturerId(open.getId(), exact20.getId())).isFalse();
 
         // Closing the open session unblocks archive
-        assertThrows(AppException.class, () -> archive.archive(course.getId()));
+        assertThrows(AppException.class, () -> archive.archive(UUID.randomUUID(), course.getId()));
         adminAttendance.closeSession(open.getId());
-        assertThat(archive.archive(course.getId()).status()).isEqualTo(ClassStatus.ARCHIVED);
+        assertThat(archive.archive(UUID.randomUUID(), course.getId()).status()).isEqualTo(ClassStatus.ARCHIVED);
     }
 
     @Test
@@ -421,7 +421,7 @@ class AdminAttendancePostgresIT {
         assertFilteredAttendanceReports(selected, other, semesterId, originalName);
 
         LocalDate today = LocalDate.now();
-        semesterService.update(semesterId, new AdminSemesterRequest(
+        semesterService.update(UUID.randomUUID(), semesterId, new AdminSemesterRequest(
                 newName, today, today.plusDays(30), now.minusSeconds(60), now.plusSeconds(60),
                 now.plus(31, ChronoUnit.DAYS)));
 

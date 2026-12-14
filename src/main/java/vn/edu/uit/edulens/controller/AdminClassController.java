@@ -27,6 +27,7 @@ import vn.edu.uit.edulens.service.AdminClassQueryService;
 import vn.edu.uit.edulens.service.AdminClassManagementService;
 import vn.edu.uit.edulens.dto.request.admin.AdminClassUpsertRequest;
 import vn.edu.uit.edulens.dto.request.admin.AdminClassMemberRequest;
+import vn.edu.uit.edulens.dto.request.admin.RestoreAdminClassRequest;
 import vn.edu.uit.edulens.service.AdminClassMemberService;
 
 import java.util.UUID;
@@ -52,7 +53,7 @@ public class AdminClassController {
             @AuthenticationPrincipal CustomUserDetails admin
     ) {
         return applyWrite(requestId, admin,
-                () -> ApiResponse.success("Tạo lớp học mới thành công", classManagementService.create(request)));
+                () -> ApiResponse.success("Tạo lớp học mới thành công", classManagementService.create(actorId(admin), request)));
     }
 
     @PutMapping("/{id}")
@@ -63,7 +64,7 @@ public class AdminClassController {
             @AuthenticationPrincipal CustomUserDetails admin
     ) {
         return applyWrite(requestId, admin,
-                () -> ApiResponse.success("Đã cập nhật lớp học", classManagementService.update(id, request)));
+                () -> ApiResponse.success("Đã cập nhật lớp học", classManagementService.update(actorId(admin), id, request)));
     }
 
     @DeleteMapping("/{id}")
@@ -73,7 +74,7 @@ public class AdminClassController {
             @AuthenticationPrincipal CustomUserDetails admin
     ) {
         return applyWrite(requestId, admin, () -> {
-            classManagementService.delete(id);
+            classManagementService.delete(actorId(admin), id);
             return ApiResponse.success("Đã xóa vĩnh viễn lớp học", null);
         });
     }
@@ -86,7 +87,7 @@ public class AdminClassController {
             @AuthenticationPrincipal CustomUserDetails admin
     ) {
         return applyWrite(requestId, admin, () -> {
-            classMemberService.add(id, request.studentId(), request.allowOverCapacity());
+            classMemberService.add(actorId(admin), id, request.studentId(), request.allowOverCapacity());
             return ApiResponse.success("Đã thêm sinh viên vào lớp học", null);
         });
     }
@@ -99,7 +100,7 @@ public class AdminClassController {
             @AuthenticationPrincipal CustomUserDetails admin
     ) {
         return applyWrite(requestId, admin, () -> {
-            classMemberService.remove(id, studentId);
+            classMemberService.remove(actorId(admin), id, studentId);
             return ApiResponse.success("Đã gỡ sinh viên khỏi lớp học", null);
         });
     }
@@ -123,17 +124,19 @@ public class AdminClassController {
             @AuthenticationPrincipal CustomUserDetails admin
     ) {
         return applyWrite(requestId, admin,
-                () -> ApiResponse.success("Đã lưu trữ lớp học", classArchiveService.archive(id)));
+                () -> ApiResponse.success("Đã lưu trữ lớp học", classArchiveService.archive(actorId(admin), id)));
     }
 
     @PutMapping("/{id}/restore")
     public ApiResponse<AdminClassResponse> restore(
             @PathVariable UUID id,
+            @Valid @RequestBody(required = false) RestoreAdminClassRequest request,
             @RequestHeader(name = REQUEST_HEADER, required = false) UUID requestId,
             @AuthenticationPrincipal CustomUserDetails admin
     ) {
-        return applyWrite(requestId, admin,
-                () -> ApiResponse.success("Đã khôi phục lớp học", classArchiveService.restore(id)));
+        UUID replacement = request == null ? null : request.lecturerId();
+        return applyWrite(requestId, admin, () -> ApiResponse.success("Đã khôi phục lớp học",
+                classArchiveService.restore(actorId(admin), id, replacement)));
     }
 
     @GetMapping("/{id}")
@@ -145,7 +148,11 @@ public class AdminClassController {
             UUID requestId, CustomUserDetails admin, Supplier<ApiResponse<T>> write
     ) {
         if (requestId == null) return write.get();
+        return writeRequests.apply(actorId(admin), requestId, write);
+    }
+
+    private static UUID actorId(CustomUserDetails admin) {
         if (admin == null) throw new AppException(ErrorCode.UNAUTHORIZED);
-        return writeRequests.apply(admin.getId(), requestId, write);
+        return admin.getId();
     }
 }

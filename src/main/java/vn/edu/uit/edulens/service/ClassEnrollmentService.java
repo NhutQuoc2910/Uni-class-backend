@@ -75,7 +75,7 @@ public class ClassEnrollmentService {
         CourseClass course = roster.lockActiveClass(classId);
         requirePublic(course, clock.instant());
         var student = users.findById(studentId).orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
-        roster.add(course, student, false);
+        roster.add(course, student, false, ErrorCode.ACCOUNT_LOCKED);
         // If an attendance lock delayed the operation past the cutoff, roll back the roster change.
         Instant now = clock.instant();
         requirePublic(course, now);

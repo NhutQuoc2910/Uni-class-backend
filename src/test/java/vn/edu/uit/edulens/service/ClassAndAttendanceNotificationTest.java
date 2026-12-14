@@ -476,10 +476,10 @@ class ClassAndAttendanceNotificationTest {
     void deletesEmptyClassAfterItsSchedules() {
         var admin = new AdminClassManagementService(courseClassRepository, null, userRepository, null,
                 classMemberRepository, assignmentRepository, materialRepository, attendanceSessionRepository,
-                classScheduleRepository, scheduleExceptionRepository);
+                classScheduleRepository, scheduleExceptionRepository, mock(AdminAuditService.class));
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
 
-        admin.delete(classId);
+        admin.delete(UUID.randomUUID(), classId);
 
         var order = inOrder(scheduleExceptionRepository, classScheduleRepository, courseClassRepository);
         order.verify(scheduleExceptionRepository).deleteAllForClass(classId);
@@ -491,11 +491,11 @@ class ClassAndAttendanceNotificationTest {
     void refusesToDeleteClassWithMembers() {
         var admin = new AdminClassManagementService(courseClassRepository, null, userRepository, null,
                 classMemberRepository, assignmentRepository, materialRepository, attendanceSessionRepository,
-                classScheduleRepository, scheduleExceptionRepository);
+                classScheduleRepository, scheduleExceptionRepository, mock(AdminAuditService.class));
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
         when(classMemberRepository.countByCourseClassId(classId)).thenReturn(5L);
 
-        AppException error = assertThrows(AppException.class, () -> admin.delete(classId));
+        AppException error = assertThrows(AppException.class, () -> admin.delete(UUID.randomUUID(), classId));
         assertEquals(ErrorCode.INVALID_INPUT, error.getErrorCode());
         verify(courseClassRepository, never()).delete(any(CourseClass.class));
         verifyNoInteractions(scheduleExceptionRepository, classScheduleRepository);
@@ -508,7 +508,7 @@ class ClassAndAttendanceNotificationTest {
         courseClass.setMaxStudents(3);
         var admin = new AdminClassManagementService(courseClassRepository, semesters, userRepository, Clock.systemUTC(),
                 classMemberRepository, assignmentRepository, materialRepository, attendanceSessionRepository,
-                classScheduleRepository, scheduleExceptionRepository);
+                classScheduleRepository, scheduleExceptionRepository, mock(AdminAuditService.class));
         when(courseClassRepository.findSemesterIdByClassId(classId)).thenReturn(Optional.of(semester.getId()));
         when(semesters.findForUpdateById(semester.getId())).thenReturn(Optional.of(semester));
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
@@ -519,9 +519,9 @@ class ClassAndAttendanceNotificationTest {
         var changeCapacity = new AdminClassUpsertRequest(
                 "NT118", "New class name", semester.getId(), lecturerId, "B1", 4, null, null, null);
 
-        assertEquals(3, admin.update(classId, keepCapacity).maxStudents());
+        assertEquals(3, admin.update(UUID.randomUUID(), classId, keepCapacity).maxStudents());
         assertEquals(ErrorCode.INVALID_INPUT,
-                assertThrows(AppException.class, () -> admin.update(classId, changeCapacity)).getErrorCode());
+                assertThrows(AppException.class, () -> admin.update(UUID.randomUUID(), classId, changeCapacity)).getErrorCode());
         assertEquals(3, courseClass.getMaxStudents());
     }
 

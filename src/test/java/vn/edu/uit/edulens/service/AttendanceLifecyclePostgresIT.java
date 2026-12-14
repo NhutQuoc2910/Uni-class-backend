@@ -76,14 +76,14 @@ class AttendanceLifecyclePostgresIT {
         User student = user(Role.ROLE_STUDENT);
         AttendanceSession open = sessionEndingAt(Instant.now().plusSeconds(60));
 
-        adminMembers.add(course.getId(), student.getId(), false);
+        adminMembers.add(UUID.randomUUID(), course.getId(), student.getId(), false);
 
         var added = attendance.getLiveSession(open.getId(), lecturer.getId());
         assertThat(added.getRevision()).isEqualTo(1);
         assertThat(added.getPendingCount()).isEqualTo(1);
         assertThat(added.getAttendees()).extracting(item -> item.getStudentId()).containsExactly(student.getId());
 
-        adminMembers.remove(course.getId(), student.getId());
+        adminMembers.remove(UUID.randomUUID(), course.getId(), student.getId());
 
         var removed = attendance.getLiveSession(open.getId(), lecturer.getId());
         assertThat(removed.getRevision()).isEqualTo(2);
@@ -119,7 +119,7 @@ class AttendanceLifecyclePostgresIT {
                 .joinedAt(Instant.now().minusSeconds(120)).build());
         AttendanceSession expired = sessionEndingAt(Instant.now().minusSeconds(5));
 
-        adminMembers.remove(course.getId(), student.getId());
+        adminMembers.remove(UUID.randomUUID(), course.getId(), student.getId());
 
         var snapshot = attendance.getLiveSession(expired.getId(), lecturer.getId());
         assertThat(snapshot.getTotalStudents()).isEqualTo(1);

@@ -614,7 +614,7 @@ class NotificationDeliveryPostgresIT {
                 .andExpect(status().isOk());
         var approvedBatch = gradingRequest(assignment, student, "PUBLISH_ALL", 7);
 
-        roster.remove(course.getId(), student.getId());
+        roster.remove(UUID.randomUUID(), course.getId(), student.getId());
         performGrade(assignment, student, approvedBatch).andExpect(status().isConflict());
 
         assertThat(jdbc.queryForObject("select count(*) from submissions where assignment_id = ?",
@@ -833,8 +833,8 @@ class NotificationDeliveryPostgresIT {
 
     @Test
     void onlyTheCurrentEnrollmentCanProduceOrReadAJoinedNotice() {
-        roster.remove(course.getId(), student.getId());
-        roster.add(course.getId(), student.getId(), false);
+        roster.remove(UUID.randomUUID(), course.getId(), student.getId());
+        roster.add(UUID.randomUUID(), course.getId(), student.getId(), false);
         intents.dispatch();
         var firstEvent = jdbc.queryForObject("select id from notification_event where recipient = ?",
                 UUID.class, student.getEmail());
@@ -842,8 +842,8 @@ class NotificationDeliveryPostgresIT {
         notifications.notifyUser(student.getEmail(), course.getId(), "Old enrollment", "",
                 Map.of("type", "CLASS_JOINED", "membershipId", oldMember.getId().toString()));
 
-        roster.remove(course.getId(), student.getId());
-        roster.add(course.getId(), student.getId(), false);
+        roster.remove(UUID.randomUUID(), course.getId(), student.getId());
+        roster.add(UUID.randomUUID(), course.getId(), student.getId(), false);
         intents.dispatch();
 
         var currentMember = members.findByCourseClassIdAndStudentId(course.getId(), student.getId()).orElseThrow();
@@ -858,14 +858,14 @@ class NotificationDeliveryPostgresIT {
 
     @Test
     void joinedIntentWaitsForAnEnrollmentBeingRemoved() {
-        roster.remove(course.getId(), student.getId());
-        roster.add(course.getId(), student.getId(), false);
+        roster.remove(UUID.randomUUID(), course.getId(), student.getId());
+        roster.add(UUID.randomUUID(), course.getId(), student.getId(), false);
         UUID id = jdbc.queryForObject("select id from notification_intent where recipient = ?",
                 UUID.class, student.getEmail());
 
         try (var executor = Executors.newSingleThreadExecutor()) {
             transaction.executeWithoutResult(status -> {
-                roster.remove(course.getId(), student.getId());
+                roster.remove(UUID.randomUUID(), course.getId(), student.getId());
                 members.flush();
                 assertDoesNotThrow(() -> executor.submit(intents::dispatch).get(5, TimeUnit.SECONDS));
                 assertThat(jdbc.queryForObject("select count(*) from notification_event where id = ?", Integer.class, id))
@@ -885,7 +885,7 @@ class NotificationDeliveryPostgresIT {
     @Test
     void detailedEmailWaitsForConcurrentWithdrawalBeforeCheckingAccess() {
         notifications.notifyUser(student.getEmail(), course.getId(), "Class message", "Details", Map.of());
-        assertDetailedEmailCancelledAfter(() -> roster.remove(course.getId(), student.getId()));
+        assertDetailedEmailCancelledAfter(() -> roster.remove(UUID.randomUUID(), course.getId(), student.getId()));
     }
 
     @Test

@@ -125,10 +125,10 @@ class LecturerFlowServiceTest {
     @Test
     void adminArchiveReadsClassLabelUnderTheSameLockAsSemesterRename() {
         var archive = new AdminClassArchiveService(courseClassRepository, classMemberRepository,
-                attendanceSessionRepository, Clock.systemUTC());
+                attendanceSessionRepository, Clock.systemUTC(), userRepository, mock(AdminAuditService.class));
         activeClass.setSemester("HK1 2026-2027 renamed");
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
-        var archived = archive.archive(classId);
+        var archived = archive.archive(UUID.randomUUID(), classId);
         assertEquals(ClassStatus.ARCHIVED, archived.status());
         assertEquals("HK1 2026-2027 renamed", archived.semester());
         assertEquals(ClassStatus.ARCHIVED, activeClass.getStatus());
@@ -195,8 +195,8 @@ class LecturerFlowServiceTest {
 
         when(classMemberRepository.findByCourseClassIdAndStudentId(classId, student2Id)).thenReturn(Optional.of(cm2));
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
-        var roster = new ClassRosterService(courseClassRepository, classMemberRepository, mock(AttendanceService.class));
-        new AdminClassMemberService(roster, userRepository).remove(classId, student2Id);
+        var roster = new ClassRosterService(courseClassRepository, classMemberRepository, mock(AttendanceService.class), userRepository);
+        new AdminClassMemberService(roster, userRepository, mock(AdminAuditService.class)).remove(UUID.randomUUID(), classId, student2Id);
         verify(classMemberRepository, times(1)).delete(cm2);
     }
 

@@ -430,7 +430,7 @@ class AdminAcademicsAndExportPostgresIT {
         assertFilteredAcademicReports(selected.getId(), semesterId, otherName, originalName);
 
         LocalDate today = LocalDate.now();
-        semesterService.update(semesterId, new AdminSemesterRequest(
+        semesterService.update(UUID.randomUUID(), semesterId, new AdminSemesterRequest(
                 newName, today, today.plusDays(30), now.minusSeconds(60), now.plusSeconds(60),
                 now.plus(31, ChronoUnit.DAYS)));
 
