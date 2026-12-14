@@ -147,4 +147,25 @@ class UserServiceTest {
         assertNull(res.getCohort());
         assertEquals("Đại học chính quy", res.getEducationProgram());
     }
+
+    @Test
+    void lecturerKeepsRegisteredFacultyWhenUpdatingProfile() throws Exception {
+        sampleUser.setRole(Role.ROLE_LECTURER);
+        sampleUser.setFaculty("Hệ thống thông tin");
+        UpdateProfileRequest request = new ObjectMapper().readValue("""
+                {
+                  "faculty": "Mạng máy tính và Truyền thông",
+                  "fullName": "Nguyễn Văn A",
+                  "academicDegree": "Tiến sĩ"
+                }
+                """, UpdateProfileRequest.class);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(sampleUser));
+        when(userRepository.save(any(User.class))).thenAnswer(call -> call.getArgument(0));
+
+        UserResponse response = userService.updateProfile(userId, request);
+
+        assertEquals("Hệ thống thông tin", response.getFaculty());
+        assertEquals("Nguyễn Văn A", response.getFullName());
+        assertEquals("Tiến sĩ", response.getAcademicDegree());
+    }
 }

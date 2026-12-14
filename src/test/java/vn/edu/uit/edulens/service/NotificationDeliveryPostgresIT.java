@@ -161,7 +161,9 @@ class NotificationDeliveryPostgresIT {
         intents.dispatch();
         String id = "evt-" + jdbc.queryForObject("select id from notification_event where recipient = ?", UUID.class, student.getEmail());
         mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(id));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(id))
+                .andExpect(jsonPath("$.data[0].target.type").value("CLASS"))
+                .andExpect(jsonPath("$.data[0].target.classId").value(course.getId().toString()));
         mvc.perform(patch("/api/v1/notifications/{id}/read", id).with(user(new CustomUserDetails(student))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").value(true));
         mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
@@ -370,6 +372,41 @@ class NotificationDeliveryPostgresIT {
         members.delete(membership);
         mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    void savedScheduleAndSubmissionKeepTheirNavigationTargets() throws Exception {
+        var assignment = assignments.save(Assignment.builder().courseClass(course).title("Bài nộp")
+                .deadline(Instant.now().plusSeconds(7200)).build());
+        var exceptionId = UUID.randomUUID();
+        notifications.notifyUser(student.getEmail(), course.getId(), "Lịch đổi", "",
+                Map.of("type", "SCHEDULE", "exceptionId", exceptionId.toString()));
+        notifications.notifyUser(lecturer.getEmail(), course.getId(), "Bài nộp mới", "",
+                Map.of("type", "SUBMISSION", "assignmentId", assignment.getId().toString()));
+        var material = materials.save(vn.edu.uit.edulens.entity.Material.builder().courseClass(course)
+                .title("Đề cương").fileType("PDF").fileUrl("https://example.test/file.pdf").build());
+        var announcement = materials.save(vn.edu.uit.edulens.entity.Material.builder().courseClass(course)
+                .title("Thông báo khẩn").fileType("URGENT_ANNOUNCEMENT").fileUrl("Nội dung").build());
+        notifications.notifyUser(student.getEmail(), course.getId(), "Đề cương", "",
+                Map.of("type", "MATERIAL", "materialId", material.getId().toString()));
+        notifications.notifyUser(student.getEmail(), course.getId(), "Thông báo khẩn", "",
+                Map.of("type", "URGENT_ANNOUNCEMENT", "materialId", announcement.getId().toString()));
+        intents.dispatch();
+
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(jsonPath("$.data[?(@.title == 'Lịch đổi')].target.type",
+                        org.hamcrest.Matchers.contains("SCHEDULE")))
+                .andExpect(jsonPath("$.data[?(@.title == 'Lịch đổi')].target.itemId",
+                        org.hamcrest.Matchers.contains(exceptionId.toString())))
+                .andExpect(jsonPath("$.data[?(@.target.type == 'MATERIAL')].target.itemId",
+                        org.hamcrest.Matchers.contains(material.getId().toString())))
+                .andExpect(jsonPath("$.data[?(@.target.type == 'ANNOUNCEMENT')].target.itemId",
+                        org.hamcrest.Matchers.contains(announcement.getId().toString())));
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(lecturer))))
+                .andExpect(jsonPath("$.data[?(@.title == 'Bài nộp mới')].target.type",
+                        org.hamcrest.Matchers.contains("SUBMISSION")))
+                .andExpect(jsonPath("$.data[?(@.title == 'Bài nộp mới')].target.itemId",
+                        org.hamcrest.Matchers.contains(assignment.getId().toString())));
     }
 
     @Test
@@ -647,6 +684,10 @@ class NotificationDeliveryPostgresIT {
         var publishedRow = json.readTree(published.getContentAsByteArray()).path("data").path("submissions").get(0);
         assertThat(publishedRow.path("submissionVersion").asText())
                 .isNotBlank().isEqualTo(gradingRow(assignment, student).path("submissionVersion").asText());
+        intents.dispatch();
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(jsonPath("$.data[?(@.category == 'GRADE')].target.itemId",
+                        org.hamcrest.Matchers.contains(assignment.getId().toString())));
         assertThat(assignmentService.getAssignmentDetail(assignment.getId(), student.getId(), Role.ROLE_STUDENT).getScore()).isEqualTo(8.0);
 
         performGrade(assignment, student, gradingRequest(assignment, student, "SAVE_DRAFT", 9))

@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Repository;
 import vn.edu.uit.edulens.dto.response.NotificationItemResponse;
+import vn.edu.uit.edulens.dto.response.NotificationTarget;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -177,14 +178,15 @@ public class NotificationEventStore {
 
     public List<StoredNotification> listFor(String recipient) {
         return jdbc.query("""
-                select n.id, n.title, n.body, c.code, n.created_at, n.category, n.unread, n.legacy_id
+                select n.id, n.title, n.body, c.code, n.created_at, n.category, n.unread, n.legacy_id, n.class_id
                 from notification_event n join classes c on c.id = n.class_id
                 where n.recipient = ? and
                 """ + ELIGIBLE + " order by n.created_at desc, n.id desc",
                 (rs, rowNum) -> new StoredNotification(new NotificationItemResponse(
                         "evt-" + rs.getObject("id", UUID.class), rs.getString("title"), rs.getString("body"),
                         rs.getString("code"), rs.getTimestamp("created_at").toInstant().toString(),
-                        rs.getString("category"), rs.getBoolean("unread")
+                        rs.getString("category"), rs.getBoolean("unread"),
+                        new NotificationTarget(NotificationTarget.Type.CLASS, rs.getObject("class_id", UUID.class), null)
                 ), rs.getString("legacy_id")), recipient);
     }
 

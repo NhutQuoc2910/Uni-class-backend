@@ -8,11 +8,17 @@ public class NotificationItemResponse {
     private String createdAt;
     private String category;
     private boolean unread;
+    private NotificationTarget target;
 
     public NotificationItemResponse() {}
 
     public NotificationItemResponse(String id, String title, String body, String courseCode,
                                     String createdAt, String category, boolean unread) {
+        this(id, title, body, courseCode, createdAt, category, unread, null);
+    }
+
+    public NotificationItemResponse(String id, String title, String body, String courseCode,
+                                    String createdAt, String category, boolean unread, NotificationTarget target) {
         this.id = id;
         this.title = title;
         this.body = body;
@@ -20,6 +26,15 @@ public class NotificationItemResponse {
         this.createdAt = createdAt;
         this.category = category;
         this.unread = unread;
+        this.target = target;
+    }
+
+    public NotificationTarget getTarget() {
+        return target;
+    }
+
+    public void setTarget(NotificationTarget target) {
+        this.target = target;
     }
 
     public String getId() {

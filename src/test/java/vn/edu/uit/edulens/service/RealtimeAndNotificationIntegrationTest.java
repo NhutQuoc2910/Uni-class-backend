@@ -578,7 +578,7 @@ public class RealtimeAndNotificationIntegrationTest {
             verify(notificationService).notifyClassStudents(
                     eq(classId),
                     contains("Bài tập mới"),
-                    contains("2026-11-20"),
+                    eq("Hạn nộp: 21/11/2026 · 06:59"),
                     argThat(data -> "NEW_ASSIGNMENT".equals(data.get("type")) && classId.toString().equals(data.get("classId")))
             );
         }
