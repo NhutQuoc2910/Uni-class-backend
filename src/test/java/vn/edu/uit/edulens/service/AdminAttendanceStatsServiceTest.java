@@ -29,7 +29,7 @@ class AdminAttendanceStatsServiceTest {
                 .thenReturn(List.of(totals));
 
         Map<UUID, AdminAttendanceResponse> summary =
-                new AdminAttendanceStatsService(sessions).summarize(List.of(withSessions, withoutSessions));
+                new AdminAttendanceStatsService(sessions, AttendanceSummaryFixtures.emptyService(), java.time.Clock.systemUTC()).summarize(List.of(withSessions, withoutSessions));
 
         assertThat(summary.get(withSessions.getId()).attendanceRate()).isEqualTo(66.7);
         assertThat(summary.get(withoutSessions.getId()).attendanceRate()).isNull();

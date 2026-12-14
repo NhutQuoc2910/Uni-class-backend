@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import vn.edu.uit.edulens.entity.AttendanceRecord;
+import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
 
 import java.util.Collection;
 import java.util.List;
@@ -90,5 +91,19 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     interface SessionPresentCount {
         UUID getSessionId();
         long getPresentCount();
+    }
+
+    @Query("""
+            select r.session.id as sessionId, r.student.id as studentId, r.status as status
+            from AttendanceRecord r
+            where r.session.courseClass.id in :classIds
+              and r.session.status = vn.edu.uit.edulens.entity.enums.SessionStatus.CLOSED
+            """)
+    List<ClosedMark> findClosedMarksByClassIds(@Param("classIds") Collection<UUID> classIds);
+
+    interface ClosedMark {
+        UUID getSessionId();
+        UUID getStudentId();
+        AttendanceStatus getStatus();
     }
 }

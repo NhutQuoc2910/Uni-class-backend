@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.UUID;
 
 public class ClassDetailResponse {
+    @lombok.Getter @lombok.Setter
+    private AttendanceSummaryResponse attendanceSummary;
     private UUID id;
     private String code;
     private String name;

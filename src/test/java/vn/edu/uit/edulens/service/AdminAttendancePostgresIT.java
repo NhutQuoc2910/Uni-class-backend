@@ -21,6 +21,7 @@ import vn.edu.uit.edulens.dto.response.LiveAttendanceSessionResponse;
 import vn.edu.uit.edulens.entity.AttendanceRecord;
 import vn.edu.uit.edulens.entity.AttendanceSession;
 import vn.edu.uit.edulens.entity.ClassMember;
+import vn.edu.uit.edulens.entity.ClassSchedule;
 import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
@@ -40,6 +41,9 @@ import vn.edu.uit.edulens.repository.SemesterRepository;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
@@ -96,6 +100,7 @@ class AdminAttendancePostgresIT {
     @Autowired private AttendanceService attendance;
     @Autowired private CourseClassRepository classes;
     @Autowired private AttendanceSessionRepository sessions;
+    @Autowired private vn.edu.uit.edulens.repository.ClassScheduleRepository schedules;
     @Autowired private AttendanceRecordRepository records;
     @Autowired private ClassMemberRepository members;
     @Autowired private UserRepository users;
@@ -107,6 +112,71 @@ class AdminAttendancePostgresIT {
     @BeforeEach
     void resetMocks() {
         clearInvocations(messagingTemplate);
+    }
+
+    @Test
+    void scheduledLessonsDriveAttendanceAcrossStudentTeacherAndAdminResponses() throws Exception {
+        CourseClass course = newCourse("ATT-" + UUID.randomUUID());
+        var zone = ZoneId.of("Asia/Ho_Chi_Minh");
+        var lastCompletedDay = LocalDate.now(zone).minusDays(1);
+        var start = lastCompletedDay.minusWeeks(6);
+        var schedule = schedules.save(ClassSchedule.builder().courseClass(course)
+                .dayOfWeek(start.getDayOfWeek().getValue()).startDate(start).endDate(start.plusWeeks(9))
+                .startTime(LocalTime.of(9, 0)).endTime(LocalTime.of(11, 0)).build());
+        var students = new ArrayList<User>();
+        for (int index = 0; index < 20; index++) {
+            User student = newUser(Role.ROLE_STUDENT);
+            students.add(student);
+            members.save(ClassMember.builder().courseClass(course).student(student)
+                    .joinedAt(start.atStartOfDay(zone).toInstant()).build());
+        }
+        UUID firstSession = null;
+        for (int lesson = 0; lesson < 5; lesson++) {
+            LocalDate date = start.plusWeeks(lesson);
+            Instant end = date.atTime(11, 0).atZone(zone).toInstant();
+            AttendanceSession session = sessions.save(AttendanceSession.builder().courseClass(course)
+                    .occurrenceKey("schedule/" + schedule.getId() + "/" + date)
+                    .createdAt(end.minusSeconds(7000)).scheduledEndAt(end)
+                    .closedAt(end).status(SessionStatus.CLOSED).build());
+            if (lesson == 0) firstSession = session.getId();
+            for (int index = 0; index < students.size(); index++) {
+                boolean wasPresent = (index + lesson) % 5 != 0;
+                if (lesson == 0 && (index == 5 || index == 10)) wasPresent = true;
+                if (lesson == 1 && (index == 1 || index == 2)) wasPresent = false;
+                var status = wasPresent ? AttendanceStatus.PRESENT : AttendanceStatus.ABSENT;
+                records.save(AttendanceRecord.builder().session(session).student(students.get(index))
+                        .status(status).scannedAt(end.minusSeconds(60)).build());
+            }
+        }
+
+        var student = new vn.edu.uit.edulens.security.CustomUserDetails(students.getFirst());
+        var lecturer = new vn.edu.uit.edulens.security.CustomUserDetails(course.getLecturer());
+        mvc.perform(get("/api/v1/classes/{id}", course.getId()).with(user(student)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.attendanceSummary.completedLessonCount").value(7))
+                .andExpect(jsonPath("$.data.attendanceSummary.presentCount").value(4))
+                .andExpect(jsonPath("$.data.attendanceSummary.rate").value(57.1));
+        mvc.perform(get("/api/v1/home/summary").with(user(student)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.attendanceSummary.expectedCount").value(7));
+        mvc.perform(get("/api/v1/classes/{id}/statistics", course.getId()).with(user(lecturer)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.attendanceSummary.expectedCount").value(140));
+        attendanceReport("/attendance-by-class", course.getAcademicSemester().getId(), null)
+                .andExpect(jsonPath("$.data.items[0].attendanceSummary.closedSessionCount").value(5))
+                .andExpect(jsonPath("$.data.items[0].attendanceSummary.presentCount").value(80))
+                .andExpect(jsonPath("$.data.items[0].attendanceSummary.expectedCount").value(140))
+                .andExpect(jsonPath("$.data.items[0].attendanceSummary.rate").value(57.1));
+        attendanceReport("/overview", course.getAcademicSemester().getId(), null)
+                .andExpect(jsonPath("$.data.attendanceSummary.expectedCount").value(140))
+                .andExpect(jsonPath("$.data.attendanceTrend[12].attendanceSummary.expectedCount").value(20))
+                .andExpect(jsonPath("$.data.attendanceTrend[12].attendanceSummary.rate").value(0.0));
+        mvc.perform(get("/api/v1/admin/attendance/sessions/{id}", firstSession).with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.presentCount").value(18))
+                .andExpect(jsonPath("$.data.expectedCount").value(20))
+                .andExpect(jsonPath("$.data.attendanceRate").value(90.0));
+        var csv = attendanceReport("/exports/attendance-sessions", course.getAcademicSemester().getId(), null)
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(csv).contains("Tỷ lệ có mặt trong phiên (%)", ",18,20,90.0%");
+
     }
 
     @Test
@@ -357,17 +427,23 @@ class AdminAttendancePostgresIT {
         ClassMember droppedMember = members.save(
                 ClassMember.builder().courseClass(course).student(droppedStudent).joinedAt(base.minusSeconds(60)).build());
 
-        // 5 closed sessions: exact20 attends 4 (20.00% absent -> safe); warningOver20 attends 3 (40.00% absent -> alert)
+        var zone = ZoneId.of("Asia/Ho_Chi_Minh");
+        var first = base.atZone(zone).toLocalDate();
+        var schedule = schedules.save(ClassSchedule.builder().courseClass(course)
+                .dayOfWeek(first.getDayOfWeek().getValue()).startDate(first).endDate(first.plusWeeks(4))
+                .startTime(LocalTime.of(15, 0)).endTime(LocalTime.of(16, 0)).build());
         for (int i = 0; i < 5; i++) {
+            var day = first.plusWeeks(i);
+            var begins = day.atTime(15, 0).atZone(zone).toInstant();
+            var ends = day.atTime(16, 0).atZone(zone).toInstant();
             AttendanceSession closed = sessions.save(AttendanceSession.builder()
                     .courseClass(course).status(SessionStatus.CLOSED)
-                    .createdAt(base.plusSeconds(i * 3600L)).closedAt(base.plusSeconds(i * 3600L + 600)).build());
-            if (i < 4) {
-                presentRecord(closed, exact20, "D1-" + i);
-            }
-            if (i < 3) {
-                presentRecord(closed, warningOver20, "D2-" + i);
-            }
+                    .occurrenceKey(ScheduleService.regularKey(schedule.getId(), day)).scheduledEndAt(ends)
+                    .createdAt(begins).closedAt(ends).build());
+            records.save(AttendanceRecord.builder().session(closed).student(exact20)
+                    .status(i < 4 ? AttendanceStatus.PRESENT : AttendanceStatus.ABSENT).scannedAt(ends).build());
+            records.save(AttendanceRecord.builder().session(closed).student(warningOver20)
+                    .status(i < 3 ? AttendanceStatus.PRESENT : AttendanceStatus.ABSENT).scannedAt(ends).build());
         }
 
         // 1 OPEN session: droppedStudent scans then leaves class
@@ -406,11 +482,22 @@ class AdminAttendancePostgresIT {
         CourseClass selected = newCourse(originalName);
         CourseClass other = newCourse(otherName);
         Instant now = Instant.now();
+        var zone = ZoneId.of("Asia/Ho_Chi_Minh");
+        var yesterday = now.atZone(zone).toLocalDate().minusDays(1);
+        var starts = yesterday.atTime(9, 0).atZone(zone).toInstant();
+        var ends = yesterday.atTime(11, 0).atZone(zone).toInstant();
         for (CourseClass course : List.of(selected, other)) {
-            members.save(ClassMember.builder().courseClass(course).student(newUser(Role.ROLE_STUDENT))
-                    .joinedAt(now.minusSeconds(600)).build());
-            sessions.save(AttendanceSession.builder().courseClass(course).status(SessionStatus.CLOSED)
-                    .createdAt(now.minusSeconds(300)).closedAt(now.minusSeconds(60)).build());
+            User student = newUser(Role.ROLE_STUDENT);
+            members.save(ClassMember.builder().courseClass(course).student(student)
+                    .joinedAt(starts.minusSeconds(600)).build());
+            var schedule = schedules.save(ClassSchedule.builder().courseClass(course)
+                    .startDate(yesterday).endDate(yesterday).dayOfWeek(yesterday.getDayOfWeek().getValue())
+                    .startTime(LocalTime.of(9, 0)).endTime(LocalTime.of(11, 0)).build());
+            var session = sessions.save(AttendanceSession.builder().courseClass(course).status(SessionStatus.CLOSED)
+                    .occurrenceKey(ScheduleService.regularKey(schedule.getId(), yesterday)).scheduledEndAt(ends)
+                    .createdAt(starts).closedAt(ends).build());
+            records.save(AttendanceRecord.builder().session(session).student(student)
+                    .status(AttendanceStatus.ABSENT).scannedAt(ends).build());
         }
 
         sessions.save(AttendanceSession.builder().courseClass(other).status(SessionStatus.CLOSED)
@@ -467,7 +554,8 @@ class AdminAttendancePostgresIT {
 
     private ResultActions attendanceReport(String path, UUID semesterId, String legacyName) throws Exception {
         return mvc.perform(get("/api/v1/admin" + path).with(user("admin").roles("ADMIN"))
-                        .param("semesterId", semesterId.toString()).param("semester", legacyName).param("size", "1"))
+                        .param("semesterId", semesterId.toString()).param("semester", legacyName == null ? "" : legacyName)
+                        .param("size", "1"))
                 .andExpect(status().isOk());
     }
 

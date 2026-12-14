@@ -170,16 +170,17 @@ public class ScheduleService {
         }
 
         LocalDate today = LocalDate.now(SCHOOL_ZONE);
+        List<ScheduleException> exceptions = scheduleExceptionRepository.findByClassScheduleId(scheduleId);
         String room = normalizeRoom(request.getRoom(), cc.getRoom());
         if (!request.getDayOfWeek().equals(schedule.getDayOfWeek())
                 || !request.getStartTime().equals(schedule.getStartTime())
                 || !request.getEndTime().equals(schedule.getEndTime())
                 || !Objects.equals(room, schedule.getRoom())
                 || today.isBefore(request.getStartDate()) || today.isAfter(request.getEndDate())) {
-            requireNoIssuedSession(classId, List.of(regularKey(scheduleId, today)));
+            requireNoIssuedSession(classId, regularKeysOn(scheduleId, today, exceptions));
         }
 
-        for (ScheduleException change : scheduleExceptionRepository.findByClassScheduleId(scheduleId)) {
+        for (ScheduleException change : exceptions) {
             if (change.getStatus() == ScheduleExceptionStatus.PUBLISHED
                     && change.getExceptionType() == ScheduleExceptionType.MODIFIED
                     && appliesOn(request, change.getOriginalDate())) {
@@ -212,7 +213,7 @@ public class ScheduleService {
 
         List<ScheduleException> exceptions = scheduleExceptionRepository.findByClassScheduleId(scheduleId);
         LocalDate today = LocalDate.now(SCHOOL_ZONE);
-        List<String> keys = new ArrayList<>(List.of(regularKey(scheduleId, today)));
+        List<String> keys = regularKeysOn(scheduleId, today, exceptions);
         for (ScheduleException ex : exceptions) {
             if (ex.getExceptionType() == ScheduleExceptionType.MAKEUP && today.equals(ex.getOccurrenceDate())) {
                 keys.add(makeupKey(ex.getId()));
@@ -434,10 +435,12 @@ public class ScheduleService {
                 exception.setOccurrenceDate(null);
             } else {
                 validateEffectiveTimes(schedule.getStartTime(), schedule.getEndTime(), exception);
-                if (request.getStartTime() == null && request.getEndTime() == null
+                boolean dateChanged = request.getOccurrenceDate() != null
+                        && !request.getOccurrenceDate().equals(request.getOriginalDate());
+                if (!dateChanged && request.getStartTime() == null && request.getEndTime() == null
                         && (request.getRoom() == null || request.getRoom().isBlank())) {
                     throw new AppException(ErrorCode.INVALID_SCHEDULE_EXCEPTION,
-                            "Cần cung cấp ít nhất giờ bắt đầu, giờ kết thúc hoặc phòng học mới");
+                            "Cần cung cấp ngày, giờ hoặc phòng học mới");
                 }
             }
 
@@ -555,17 +558,29 @@ public class ScheduleService {
         }
     }
 
+    private static List<String> regularKeysOn(UUID scheduleId, LocalDate day, List<ScheduleException> exceptions) {
+        List<String> keys = new ArrayList<>(List.of(regularKey(scheduleId, day)));
+        for (var exception : exceptions) {
+            if (exception.getStatus() == ScheduleExceptionStatus.PUBLISHED
+                    && exception.getExceptionType() == ScheduleExceptionType.MODIFIED
+                    && day.equals(exception.getOccurrenceDate()) && !day.equals(exception.getOriginalDate())) {
+                keys.add(exceptionOccurrenceKey(exception));
+            }
+        }
+        return keys;
+    }
+
     private static String exceptionOccurrenceKey(ScheduleException exception) {
         return exception.getExceptionType() == ScheduleExceptionType.MAKEUP
                 ? makeupKey(exception.getId())
                 : regularKey(exception.getClassSchedule().getId(), exception.getOriginalDate());
     }
 
-    private static String regularKey(UUID scheduleId, LocalDate date) {
+    static String regularKey(UUID scheduleId, LocalDate date) {
         return "schedule/" + scheduleId + "/" + date;
     }
 
-    private static String makeupKey(UUID exceptionId) {
+    static String makeupKey(UUID exceptionId) {
         return "makeup/" + exceptionId;
     }
 
@@ -711,146 +726,85 @@ public class ScheduleService {
     }
 
     List<TodayScheduleItem> occurrencesOn(List<UUID> classIds, LocalDate today) {
-        int dayOfWeek = today.getDayOfWeek().getValue();
         if (classIds.isEmpty()) {
             return new ArrayList<>();
         }
+        var regular = classScheduleRepository
+                .findByCourseClassIdInAndDayOfWeekAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
+                        classIds, today.getDayOfWeek().getValue(), today, today);
+        var original = scheduleExceptionRepository.findByCourseClassIdInAndStatusAndOriginalDate(
+                classIds, ScheduleExceptionStatus.PUBLISHED, today);
+        var incoming = scheduleExceptionRepository.findByCourseClassIdInAndStatusAndOccurrenceDate(
+                classIds, ScheduleExceptionStatus.PUBLISHED, today);
+
+        Map<UUID, ScheduleException> changes = new HashMap<>();
+        for (ScheduleException exception : original) {
+            if (exception.getClassSchedule() != null && exception.getExceptionType() != ScheduleExceptionType.MAKEUP) {
+                changes.put(exception.getClassSchedule().getId(), exception);
+            }
+        }
 
         List<TodayScheduleItem> result = new ArrayList<>();
-
-        // 2. Lấy lịch định kỳ diễn ra hôm nay
-        List<ClassSchedule> regularSchedules =
-                classScheduleRepository
-                        .findByCourseClassIdInAndDayOfWeekAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
-                                classIds,
-                                dayOfWeek,
-                                today,
-                                today
-                        );
-
-        // 3. Lấy các ngoại lệ đã công bố áp dụng cho buổi học hôm nay
-        List<ScheduleException> originalExceptions =
-                scheduleExceptionRepository
-                        .findByCourseClassIdInAndStatusAndOriginalDate(
-                                classIds,
-                                ScheduleExceptionStatus.PUBLISHED,
-                                today
-                        );
-
-        Map<UUID, ScheduleException> exceptionByScheduleId = new HashMap<>();
-
-        for (ScheduleException exception : originalExceptions) {
-            ScheduleExceptionType type = exception.getExceptionType();
-
-            if ((type == ScheduleExceptionType.CANCELLED
-                    || type == ScheduleExceptionType.MODIFIED)
-                    && exception.getClassSchedule() != null) {
-
-                exceptionByScheduleId.put(
-                        exception.getClassSchedule().getId(),
-                        exception
-                );
-            }
+        for (ClassSchedule schedule : regular) {
+            if (schedule.getCourseClass() == null) continue;
+            var item = regularOccurrence(schedule, today, changes.get(schedule.getId()));
+            if (today.equals(item.getDate())) result.add(item);
         }
 
-        // 4. Xử lý lịch định kỳ và ngoại lệ
-        for (ClassSchedule schedule : regularSchedules) {
-
-            ScheduleException exception =
-                    exceptionByScheduleId.get(schedule.getId());
-
-            CourseClass cc = schedule.getCourseClass();
-
-            if (cc == null) {
-                continue;
+        for (ScheduleException exception : incoming) {
+            if (exception.getCourseClass() == null) continue;
+            if (exception.getExceptionType() == ScheduleExceptionType.MAKEUP) {
+                result.add(makeupOccurrence(exception));
+            } else if (exception.getExceptionType() == ScheduleExceptionType.MODIFIED
+                    && exception.getClassSchedule() != null && !today.equals(exception.getOriginalDate())
+                    && isScheduledOn(exception.getClassSchedule(), exception.getOriginalDate())) {
+                result.add(regularOccurrence(exception.getClassSchedule(), exception.getOriginalDate(), exception));
             }
-
-            // Buổi học bị hủy
-            if (exception != null
-                    && exception.getExceptionType()
-                            == ScheduleExceptionType.CANCELLED) {
-                result.add(TodayScheduleItem.builder()
-                        .classId(cc.getId())
-                        .scheduleId(schedule.getId())
-                        .classCode(cc.getCode())
-                        .className(cc.getName())
-                        .date(today)
-                        .startTime(schedule.getStartTime())
-                        .endTime(schedule.getEndTime())
-                        .room(schedule.getRoom())
-                        .scheduleType("CANCELLED")
-                        .build());
-                continue;
-            }
-
-            boolean modified = exception != null
-                    && exception.getExceptionType()
-                            == ScheduleExceptionType.MODIFIED;
-
-            result.add(TodayScheduleItem.builder()
-                    .classId(cc.getId())
-                    .scheduleId(schedule.getId())
-                    .classCode(cc.getCode())
-                    .className(cc.getName())
-                    .date(today)
-                    .startTime(modified && exception.getStartTime() != null
-                            ? exception.getStartTime()
-                            : schedule.getStartTime())
-                    .endTime(modified && exception.getEndTime() != null
-                            ? exception.getEndTime()
-                            : schedule.getEndTime())
-                    .room(modified && exception.getRoom() != null
-                            ? exception.getRoom()
-                            : schedule.getRoom())
-                    .occurrenceKey(regularKey(schedule.getId(), today))
-                    .scheduleType(modified ? "MODIFIED" : "REGULAR")
-                    .build());
         }
-
-        // 5. Lấy các buổi học bù diễn ra hôm nay
-        List<ScheduleException> makeupSchedules =
-                scheduleExceptionRepository
-                        .findByCourseClassIdInAndStatusAndOccurrenceDate(
-                                classIds,
-                                ScheduleExceptionStatus.PUBLISHED,
-                                today
-                        );
-
-        for (ScheduleException makeup : makeupSchedules) {
-
-            if (makeup.getExceptionType()
-                    != ScheduleExceptionType.MAKEUP) {
-                continue;
-            }
-
-            CourseClass cc = makeup.getCourseClass();
-
-            if (cc == null) {
-                continue;
-            }
-
-            result.add(TodayScheduleItem.builder()
-                    .classId(cc.getId())
-                    .scheduleId(makeup.getClassSchedule() != null
-                            ? makeup.getClassSchedule().getId()
-                            : null)
-                    .classCode(cc.getCode())
-                    .className(cc.getName())
-                    .date(today)
-                    .startTime(makeup.getStartTime())
-                    .endTime(makeup.getEndTime())
-                    .room(makeup.getRoom() != null
-                            ? makeup.getRoom()
-                            : cc.getRoom())
-                    .occurrenceKey(makeupKey(makeup.getId()))
-                    .scheduleType("MAKEUP")
-                    .build());
-        }
-
-        // 6. Sắp xếp theo giờ bắt đầu
-        result.sort((a, b) -> a.getStartTime().compareTo(b.getStartTime()));
-
+        result.sort(Comparator.comparing(TodayScheduleItem::getStartTime));
         return result;
+    }
+
+    static boolean isScheduledOn(ClassSchedule schedule, LocalDate date) {
+        return date != null && schedule.getStartDate() != null && schedule.getEndDate() != null
+                && !date.isBefore(schedule.getStartDate()) && !date.isAfter(schedule.getEndDate())
+                && Objects.equals(date.getDayOfWeek().getValue(), schedule.getDayOfWeek());
+    }
+
+    static TodayScheduleItem regularOccurrence(ClassSchedule schedule, LocalDate originalDate,
+                                                ScheduleException exception) {
+        CourseClass course = schedule.getCourseClass();
+        var type = exception == null ? null : exception.getExceptionType();
+        boolean modified = type == ScheduleExceptionType.MODIFIED;
+        boolean cancelled = type == ScheduleExceptionType.CANCELLED;
+        return TodayScheduleItem.builder()
+                .classId(course.getId())
+                .scheduleId(schedule.getId())
+                .classCode(course.getCode())
+                .className(course.getName())
+                .date(modified && exception.getOccurrenceDate() != null ? exception.getOccurrenceDate() : originalDate)
+                .startTime(modified && exception.getStartTime() != null ? exception.getStartTime() : schedule.getStartTime())
+                .endTime(modified && exception.getEndTime() != null ? exception.getEndTime() : schedule.getEndTime())
+                .room(modified && exception.getRoom() != null ? exception.getRoom() : schedule.getRoom())
+                .occurrenceKey(cancelled ? null : regularKey(schedule.getId(), originalDate))
+                .scheduleType(type == null ? "REGULAR" : type.name())
+                .build();
+    }
+
+    static TodayScheduleItem makeupOccurrence(ScheduleException makeup) {
+        CourseClass course = makeup.getCourseClass();
+        return TodayScheduleItem.builder()
+                .classId(course.getId())
+                .scheduleId(makeup.getClassSchedule() == null ? null : makeup.getClassSchedule().getId())
+                .classCode(course.getCode())
+                .className(course.getName())
+                .date(makeup.getOccurrenceDate())
+                .startTime(makeup.getStartTime())
+                .endTime(makeup.getEndTime())
+                .room(makeup.getRoom() != null ? makeup.getRoom() : course.getRoom())
+                .occurrenceKey(makeupKey(makeup.getId()))
+                .scheduleType("MAKEUP")
+                .build();
     }
 
     @Transactional(readOnly = true)

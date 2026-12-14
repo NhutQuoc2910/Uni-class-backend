@@ -52,7 +52,7 @@ class AdminExportServiceTest {
 
     private final AdminUserService userService = new AdminUserService(users, members, classes, mock(AdminAuditService.class), java.time.Clock.systemUTC());
     private final AdminClassQueryService classQueryService = new AdminClassQueryService(classes, members, null, assignments, materials, sessions, null, records, clock);
-    private final AdminAttendanceService attendanceServiceAdmin = new AdminAttendanceService(classes, sessions, records, members, clock);
+    private final AdminAttendanceService attendanceServiceAdmin = new AdminAttendanceService(classes, sessions, records, members, clock, AttendanceSummaryFixtures.emptyService());
     private final AdminAcademicsService academicsService = new AdminAcademicsService(classes, members, assignments, materials, submissions, urlValidator, clock);
 
     private final AdminExportService service = new AdminExportService(

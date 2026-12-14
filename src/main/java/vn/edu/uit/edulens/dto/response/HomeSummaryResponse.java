@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class HomeSummaryResponse {
+    @lombok.Getter @lombok.Setter
+    private AttendanceSummaryResponse attendanceSummary;
     private int activeCoursesCount;
     private int pendingAssignmentsCount;
     private int attendanceRate;

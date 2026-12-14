@@ -8,6 +8,8 @@ import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository.ClosedAttendanceTotals;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,9 +22,19 @@ import java.util.stream.Collectors;
 public class AdminAttendanceStatsService {
 
     private final AttendanceSessionRepository sessions;
+    private final AttendanceSummaryService attendanceSummary;
+    private final Clock clock;
+
+    AttendanceSummaryService.Snapshot loadSummary(List<UUID> classIds, Instant asOf) {
+        return attendanceSummary.load(classIds, asOf);
+    }
 
     @Transactional(readOnly = true)
     public Map<UUID, AdminAttendanceResponse> summarize(List<CourseClass> classes) {
+        return summarize(classes, loadSummary(classes.stream().map(CourseClass::getId).toList(), clock.instant()));
+    }
+
+    Map<UUID, AdminAttendanceResponse> summarize(List<CourseClass> classes, AttendanceSummaryService.Snapshot summary) {
         if (classes.isEmpty()) {
             return Map.of();
         }
@@ -37,7 +49,7 @@ public class AdminAttendanceStatsService {
             long expected = total == null ? 0 : total.getExpectedCount();
             Double rate = expected == 0 ? null : Math.round(1000.0 * present / expected) / 10.0;
             results.put(course.getId(), new AdminAttendanceResponse(
-                    course.getId(), course.getCode(), course.getName(), closed, present, expected, rate));
+                    course.getId(), course.getCode(), course.getName(), closed, present, expected, rate, summary.forClass(course.getId())));
         }
         return results;
     }

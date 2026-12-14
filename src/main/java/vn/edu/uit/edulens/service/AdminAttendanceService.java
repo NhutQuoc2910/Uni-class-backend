@@ -3,7 +3,6 @@ package vn.edu.uit.edulens.service;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -36,15 +35,12 @@ import vn.edu.uit.edulens.repository.CourseClassRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 @Service
 public class AdminAttendanceService {
@@ -56,29 +52,22 @@ public class AdminAttendanceService {
     private final AttendanceRecordRepository records;
     private final ClassMemberRepository members;
     private final Clock clock;
+    private final AttendanceSummaryService attendanceSummary;
 
-    @Autowired
     public AdminAttendanceService(
             CourseClassRepository classes,
             AttendanceSessionRepository sessions,
             AttendanceRecordRepository records,
-            ClassMemberRepository members
-    ) {
-        this(classes, sessions, records, members, Clock.system(ZoneId.of("Asia/Ho_Chi_Minh")));
-    }
-
-    AdminAttendanceService(
-            CourseClassRepository classes,
-            AttendanceSessionRepository sessions,
-            AttendanceRecordRepository records,
             ClassMemberRepository members,
-            Clock clock
+            Clock clock,
+            AttendanceSummaryService attendanceSummary
     ) {
         this.classes = classes;
         this.sessions = sessions;
         this.records = records;
         this.members = members;
         this.clock = clock;
+        this.attendanceSummary = attendanceSummary;
     }
 
     @Transactional(readOnly = true)
@@ -95,14 +84,9 @@ public class AdminAttendanceService {
         }
 
         List<UUID> classIds = scopedClasses.stream().map(CourseClass::getId).toList();
-        List<UUID> activeClassIds = scopedClasses.stream()
-                .filter(c -> c.getStatus() == ClassStatus.ACTIVE)
-                .map(CourseClass::getId)
-                .toList();
-        Map<UUID, CourseClass> classMap = scopedClasses.stream()
-                .collect(Collectors.toMap(CourseClass::getId, Function.identity()));
-
-        Instant staleCutoff = clock.instant().minus(STALE_THRESHOLD);
+        var now = clock.instant();
+        var summary = attendanceSummary.load(classIds, now);
+        Instant staleCutoff = now.minus(STALE_THRESHOLD);
         long openSessionCount = sessions.countByCourseClassIdInAndStatus(classIds, SessionStatus.OPEN);
         long staleOpenSessionCount = sessions.countByCourseClassIdInAndStatusAndCreatedAtLessThanEqual(
                 classIds, SessionStatus.OPEN, staleCutoff);
@@ -122,10 +106,14 @@ public class AdminAttendanceService {
                 ? null
                 : roundOneDecimal(overallPresentCount, overallExpectedCount);
 
-        long lowAttendanceClassCount = buildLowAttendanceAlerts(closedTotals, classMap).size();
-        long highAbsenceStudentCount = activeClassIds.isEmpty()
-                ? 0L
-                : members.countHighAbsenceStudentsByActiveClassIds(activeClassIds);
+        long lowAttendanceClassCount = buildLowAttendanceAlerts(scopedClasses, summary).size();
+        long highAbsenceStudentCount = scopedClasses.stream()
+                .filter(course -> course.getStatus() == ClassStatus.ACTIVE)
+                .map(course -> summary.courses().get(course.getId()))
+                .mapToLong(result -> result.roster().stream()
+                        .filter(member -> result.summary(member.getStudent().getId()).exceedsAbsenceThreshold())
+                        .count())
+                .sum();
 
         return new AdminAttendanceSummaryResponse(
                 openSessionCount,
@@ -136,7 +124,8 @@ public class AdminAttendanceService {
                 overallAttendanceRate,
                 lowAttendanceClassCount,
                 highAbsenceStudentCount,
-                availableSemesters
+                availableSemesters,
+                summary.total(null)
         );
     }
 
@@ -306,18 +295,13 @@ public class AdminAttendanceService {
             return AdminSemesterPageResponse.from(Page.empty(paging), availableSemesters);
         }
 
-        Map<UUID, CourseClass> classMap = activeClasses.stream()
-                .collect(Collectors.toMap(CourseClass::getId, Function.identity()));
-        List<UUID> activeClassIds = activeClasses.stream().map(CourseClass::getId).toList();
-        List<AttendanceSessionRepository.ClosedAttendanceTotals> closedTotals =
-                sessions.summarizeClosedAttendance(activeClassIds);
+        return AdminSemesterPageResponse.from(page(lowAttendanceAlerts(activeClasses, clock.instant()), paging),
+                availableSemesters);
+    }
 
-        List<LowAttendanceClassSummary> alerts = buildLowAttendanceAlerts(closedTotals, classMap);
-        int fromIndex = (int) Math.min((long) paging.getPageNumber() * paging.getPageSize(), alerts.size());
-        int toIndex = Math.min(fromIndex + paging.getPageSize(), alerts.size());
-        Page<LowAttendanceClassSummary> pageResult = new PageImpl<>(
-                alerts.subList(fromIndex, toIndex), paging, alerts.size());
-        return AdminSemesterPageResponse.from(pageResult, availableSemesters);
+    List<LowAttendanceClassSummary> lowAttendanceAlerts(List<CourseClass> activeClasses, Instant now) {
+        var summary = attendanceSummary.load(activeClasses.stream().map(CourseClass::getId).toList(), now);
+        return buildLowAttendanceAlerts(activeClasses, summary);
     }
 
     @Transactional(readOnly = true)
@@ -331,44 +315,52 @@ public class AdminAttendanceService {
     public AdminSemesterPageResponse<AdminStudentAbsenceAlertItem> listHighAbsenceStudents(
             String q, String semester, UUID semesterId, UUID classId, int page, int size
     ) {
-        Pageable validated = AdminQuery.page(page, size, "studentId");
-        Pageable paging = PageRequest.of(validated.getPageNumber(), validated.getPageSize());
-        List<String> availableSemesters = classes.findAvailableSemesters();
-
-        List<UUID> activeClassIds = AdminQuery.findScopedClasses(classes, semester, semesterId).stream()
-                .filter(c -> c.getStatus() == ClassStatus.ACTIVE)
-                .filter(c -> classId == null || classId.equals(c.getId()))
-                .map(CourseClass::getId)
+        Pageable paging = AdminQuery.page(page, size, "studentId");
+        var activeClasses = AdminQuery.findScopedClasses(classes, semester, semesterId).stream()
+                .filter(course -> course.getStatus() == ClassStatus.ACTIVE)
+                .filter(course -> classId == null || classId.equals(course.getId()))
                 .toList();
-        if (activeClassIds.isEmpty()) {
-            return AdminSemesterPageResponse.from(Page.empty(paging), availableSemesters);
-        }
-
-        String pattern = (q == null || q.isBlank()) ? "" : AdminQuery.likePattern(q);
-        Page<AdminStudentAbsenceAlertItem> result = members
-                .findHighAbsenceStudents(activeClassIds, pattern, paging)
-                .map(this::toStudentAbsenceAlertItem);
-        return AdminSemesterPageResponse.from(result, availableSemesters);
+        List<AdminStudentAbsenceAlertItem> alerts = highAbsenceStudents(q, activeClasses, clock.instant());
+        return AdminSemesterPageResponse.from(page(alerts, paging), classes.findAvailableSemesters());
     }
 
-    AdminStudentAbsenceAlertItem toStudentAbsenceAlertItem(ClassMemberRepository.HighAbsenceStudentProjection row) {
-        long eligible = row.getEligibleSessionCount();
-        long present = row.getPresentCount();
-        long absent = Math.max(0L, eligible - present);
-        return new AdminStudentAbsenceAlertItem(
-                row.getStudentId(),
-                row.getFullName(),
-                row.getEmail(),
-                AdminClassQueryService.normalizeCode(row.getStudentCode()),
-                row.getClassId(),
-                row.getClassCode(),
-                row.getClassName(),
-                row.getSemester(),
-                present,
-                eligible,
-                absent,
-                eligible == 0L ? null : roundOneDecimal(absent, eligible)
-        );
+    List<AdminStudentAbsenceAlertItem> highAbsenceStudents(String q, List<CourseClass> activeClasses, Instant now) {
+        var snapshot = attendanceSummary.load(activeClasses.stream().map(CourseClass::getId).toList(), now);
+        String term = q == null ? "" : q.strip().toLowerCase(java.util.Locale.ROOT);
+        List<AdminStudentAbsenceAlertItem> alerts = new ArrayList<>();
+        for (var course : activeClasses) {
+            var result = snapshot.courses().get(course.getId());
+            for (var member : result.roster()) {
+                var student = member.getStudent();
+                if (!term.isEmpty() && java.util.stream.Stream.of(student.getFullName(), student.getEmail(),
+                                student.getStudentId(), course.getCode(), course.getName())
+                        .filter(java.util.Objects::nonNull)
+                        .noneMatch(value -> value.toLowerCase(java.util.Locale.ROOT).contains(term))) {
+                    continue;
+                }
+                var summary = result.summary(student.getId());
+                if (summary.exceedsAbsenceThreshold()) {
+                    alerts.add(new AdminStudentAbsenceAlertItem(student.getId(), student.getFullName(), student.getEmail(),
+                            AdminClassQueryService.normalizeCode(student.getStudentId()), course.getId(), course.getCode(),
+                            course.getName(), course.getSemester(), summary.presentCount(), summary.plannedExpectedCount(),
+                            summary.recordedAbsentCount(), summary.absenceRate(), summary));
+                }
+            }
+        }
+        alerts.sort(Comparator.comparingDouble((AdminStudentAbsenceAlertItem alert) ->
+                        (double) alert.absentCount() / alert.eligibleSessionCount()).reversed()
+                .thenComparing(Comparator.comparingLong(AdminStudentAbsenceAlertItem::absentCount).reversed())
+                .thenComparing(AdminStudentAbsenceAlertItem::fullName, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(AdminStudentAbsenceAlertItem::classCode, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(AdminStudentAbsenceAlertItem::studentId)
+                .thenComparing(AdminStudentAbsenceAlertItem::classId));
+        return alerts;
+    }
+
+    private static <T> Page<T> page(List<T> items, Pageable paging) {
+        int start = (int) Math.min(paging.getOffset(), items.size());
+        int end = Math.min(start + paging.getPageSize(), items.size());
+        return new PageImpl<>(items.subList(start, end), paging, items.size());
     }
 
     Specification<AttendanceSession> buildSessionSpec(
@@ -448,42 +440,25 @@ public class AdminAttendanceService {
         );
     }
 
-    List<LowAttendanceClassSummary> buildLowAttendanceAlerts(
-            List<AttendanceSessionRepository.ClosedAttendanceTotals> closedTotals,
-            Map<UUID, CourseClass> classMap
+    static List<LowAttendanceClassSummary> buildLowAttendanceAlerts(
+            List<CourseClass> courses, AttendanceSummaryService.Snapshot snapshot
     ) {
-        return closedTotals.stream()
-                .map(row -> {
-                    CourseClass course = classMap.get(row.getClassId());
-                    if (course == null || course.getStatus() != ClassStatus.ACTIVE) {
-                        return null;
-                    }
-                    long expected = row.getExpectedCount();
-                    long present = row.getPresentCount();
-                    long absent = Math.max(0L, expected - present);
-                    if (row.getClosedSessionCount() < 1 || !isAbsenceWarning(absent, expected)) {
-                        return null;
-                    }
-                    return new LowAttendanceClassSummary(
-                            course.getId(),
-                            course.getCode(),
-                            course.getName(),
-                            course.getLecturer() != null ? course.getLecturer().getFullName() : "",
-                            row.getClosedSessionCount(),
-                            present,
-                            expected,
-                            roundOneDecimal(present, expected),
-                            roundOneDecimal(absent, expected)
-                    );
-                })
-                .filter(java.util.Objects::nonNull)
-                .sorted(Comparator
-                        .comparingDouble((LowAttendanceClassSummary c) ->
-                                (double) Math.max(0L, c.expectedCount() - c.presentCount()) / c.expectedCount())
-                        .reversed()
-                        .thenComparing(Comparator.comparingLong(LowAttendanceClassSummary::closedSessionCount).reversed())
-                        .thenComparing(LowAttendanceClassSummary::classCode, String.CASE_INSENSITIVE_ORDER))
-                .toList();
+        List<LowAttendanceClassSummary> alerts = new ArrayList<>();
+        for (CourseClass course : courses) {
+            if (course.getStatus() != ClassStatus.ACTIVE) continue;
+            var summary = snapshot.forClass(course.getId());
+            if (!summary.exceedsAbsenceThreshold()) continue;
+            alerts.add(new LowAttendanceClassSummary(course.getId(), course.getCode(), course.getName(),
+                    course.getLecturer() == null ? "" : course.getLecturer().getFullName(),
+                    summary.closedSessionCount(), summary.presentCount(), summary.expectedCount(), summary.rate(),
+                    summary.absenceRate(), summary));
+        }
+        alerts.sort(Comparator.comparingDouble((LowAttendanceClassSummary alert) ->
+                        (double) alert.attendanceSummary().recordedAbsentCount()
+                                / alert.attendanceSummary().plannedExpectedCount()).reversed()
+                .thenComparing(Comparator.comparingLong(LowAttendanceClassSummary::closedSessionCount).reversed())
+                .thenComparing(LowAttendanceClassSummary::classCode, String.CASE_INSENSITIVE_ORDER));
+        return alerts;
     }
 
     private boolean isStale(AttendanceSession session, Instant now) {
@@ -501,10 +476,6 @@ public class AdminAttendanceService {
                 session.getLatitude(), session.getLongitude(),
                 record.getLatitude(), record.getLongitude());
         return Math.round(meters * 10.0) / 10.0;
-    }
-
-    private static boolean isAbsenceWarning(long absentCount, long expectedCount) {
-        return expectedCount > 0 && 5L * absentCount > expectedCount;
     }
 
     private static double roundOneDecimal(long numerator, long denominator) {

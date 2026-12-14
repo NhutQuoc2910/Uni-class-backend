@@ -71,6 +71,46 @@ class ScheduleServiceTest {
     private ClassSchedule schedule2;
 
     @Test
+    void creatingRecurringScheduleWithoutRoomInheritsClassRoomOrStaysUnassigned() {
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
+        when(classScheduleRepository.save(any(ClassSchedule.class))).thenAnswer(call -> call.getArgument(0));
+        var start = LocalDate.of(2026, 12, 8);
+        var request = new CreateClassScheduleRequest(2, LocalTime.of(13, 0), LocalTime.of(14, 0),
+                null, start, start.plusWeeks(4));
+
+        courseClass.setRoom("B2.04");
+        assertEquals("B2.04", scheduleService.createSchedule(classId, lecturerId, request).getRoom());
+        courseClass.setRoom(null);
+        assertNull(scheduleService.createSchedule(classId, lecturerId, request).getRoom());
+    }
+
+    @Test
+    void dateChangeMovesOccurrenceButKeepsTheOriginalAttendanceKey() {
+        LocalDate original = LocalDate.of(2026, 12, 8);
+        LocalDate replacement = original.plusDays(1);
+        schedule1.setStartDate(original);
+        schedule1.setEndDate(original);
+        schedule1.setDayOfWeek(original.getDayOfWeek().getValue());
+        var move = ScheduleException.builder().courseClass(courseClass).classSchedule(schedule1)
+                .originalDate(original).occurrenceDate(replacement).exceptionType(ScheduleExceptionType.MODIFIED)
+                .status(ScheduleExceptionStatus.PUBLISHED).build();
+        when(classScheduleRepository.findByCourseClassIdInAndDayOfWeekAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
+                eq(List.of(classId)), anyInt(), any(LocalDate.class), any(LocalDate.class)))
+                .thenAnswer(call -> original.equals(call.getArgument(2)) ? List.of(schedule1) : List.of());
+        when(scheduleExceptionRepository.findByCourseClassIdInAndStatusAndOriginalDate(
+                eq(List.of(classId)), eq(ScheduleExceptionStatus.PUBLISHED), any(LocalDate.class)))
+                .thenAnswer(call -> original.equals(call.getArgument(2)) ? List.of(move) : List.of());
+        when(scheduleExceptionRepository.findByCourseClassIdInAndStatusAndOccurrenceDate(
+                eq(List.of(classId)), eq(ScheduleExceptionStatus.PUBLISHED), any(LocalDate.class)))
+                .thenAnswer(call -> replacement.equals(call.getArgument(2)) ? List.of(move) : List.of());
+
+        assertTrue(scheduleService.occurrencesOn(List.of(classId), original).isEmpty());
+        var moved = scheduleService.occurrencesOn(List.of(classId), replacement).getFirst();
+        assertEquals(replacement, moved.getDate());
+        assertEquals("schedule/" + schedule1.getId() + "/" + original, moved.getOccurrenceKey());
+    }
+
+    @Test
     void cancellationAndTimeChangeCannotBePublishedOnceAttendanceHasBeenIssued() {
         LocalDate date = LocalDate.of(2026, 12, 8);
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));

@@ -6,6 +6,8 @@ import lombok.Setter;
 import java.util.UUID;
 
 public class CourseClassItem {
+    @lombok.Getter @lombok.Setter
+    private AttendanceSummaryResponse attendanceSummary;
     private UUID id;
     private String code;
     private String name;

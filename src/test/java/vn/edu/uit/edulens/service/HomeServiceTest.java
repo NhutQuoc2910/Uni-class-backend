@@ -45,6 +45,9 @@ class HomeServiceTest {
     @Mock
     private AttendanceRecordRepository attendanceRecordRepository;
 
+    @org.mockito.Spy
+    private AttendanceSummaryService attendanceSummary = AttendanceSummaryFixtures.emptyService();
+
     @InjectMocks
     private HomeService homeService;
 

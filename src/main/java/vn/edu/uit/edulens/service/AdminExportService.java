@@ -225,7 +225,7 @@ public class AdminExportService {
 
         List<String> headers = List.of(
                 "Mã lớp", "Tên lớp", "Học kỳ", "Giảng viên", "Trạng thái phiên",
-                "Mở lúc", "Đóng lúc", "Mở quá 120 phút", "Có mặt", "Tổng SV hợp lệ", "Tỷ lệ (%)"
+                "Mở lúc", "Đóng lúc", "Mở quá 120 phút", "Có mặt", "Tổng SV hợp lệ", "Tỷ lệ có mặt trong phiên (%)"
         );
         List<List<String>> rows = items.stream()
                 .map(s -> List.of(
@@ -261,23 +261,15 @@ public class AdminExportService {
         List<CourseClass> activeClasses = AdminQuery.findScopedClasses(classes, semester, semesterId).stream()
                 .filter(c -> c.getStatus() == ClassStatus.ACTIVE)
                 .toList();
-        List<LowAttendanceClassSummary> alerts;
-        if (activeClasses.isEmpty()) {
-            alerts = List.of();
-        } else {
-            Map<UUID, CourseClass> classMap = activeClasses.stream()
-                    .collect(Collectors.toMap(CourseClass::getId, Function.identity()));
-            List<UUID> activeClassIds = activeClasses.stream().map(CourseClass::getId).toList();
-            alerts = attendanceService.buildLowAttendanceAlerts(
-                    sessions.summarizeClosedAttendance(activeClassIds), classMap);
-        }
+        List<LowAttendanceClassSummary> alerts = attendanceService.lowAttendanceAlerts(activeClasses, now);
         if (alerts.size() > maxExportRows) {
             throw rowLimitExceeded();
         }
 
         List<String> headers = List.of(
                 "Mã lớp", "Tên lớp", "Giảng viên", "Số phiên đã chốt",
-                "Lượt có mặt", "Tổng lượt hợp lệ", "Tỷ lệ có mặt (%)", "Tỷ lệ vắng (%)"
+                "Lượt có mặt", "Lượt đã học", "Tỷ lệ chuyên cần (%)",
+                "Lượt vắng đã ghi nhận", "Lượt theo lịch cả khóa", "Tỷ lệ vắng (%)"
         );
         List<List<String>> rows = alerts.stream()
                 .map(c -> List.of(
@@ -288,6 +280,8 @@ public class AdminExportService {
                         String.valueOf(c.presentCount()),
                         String.valueOf(c.expectedCount()),
                         AdminCsvWriter.formatPercent(c.attendanceRate()),
+                        String.valueOf(c.attendanceSummary().recordedAbsentCount()),
+                        String.valueOf(c.attendanceSummary().plannedExpectedCount()),
                         AdminCsvWriter.formatPercent(c.absenceRate())
                 ))
                 .toList();
@@ -306,41 +300,17 @@ public class AdminExportService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ExportCsvPayload exportHighAbsenceStudents(String q, String semester, UUID semesterId, UUID classId) {
-        return exportHighAbsenceStudentsInternal(q, semester, semesterId, classId, DEFAULT_BATCH_SIZE, maxExportRows);
-    }
-
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    ExportCsvPayload exportHighAbsenceStudentsWithOptions(
-            String q, String semester, UUID classId, int batchSize, int maxRows
-    ) {
-        return exportHighAbsenceStudentsInternal(q, semester, null, classId, batchSize, maxRows);
-    }
-
-    private ExportCsvPayload exportHighAbsenceStudentsInternal(
-            String q, String semester, UUID semesterId, UUID classId, int batchSize, int maxRows
-    ) {
         Instant now = clock.instant();
-        List<UUID> activeClassIds = AdminQuery.findScopedClasses(classes, semester, semesterId).stream()
+        List<CourseClass> activeClasses = AdminQuery.findScopedClasses(classes, semester, semesterId).stream()
                 .filter(c -> c.getStatus() == ClassStatus.ACTIVE)
                 .filter(c -> classId == null || classId.equals(c.getId()))
-                .map(CourseClass::getId)
                 .toList();
-
-        List<AdminStudentAbsenceAlertItem> items;
-        if (activeClassIds.isEmpty()) {
-            items = List.of();
-        } else {
-            String pattern = (q == null || q.isBlank()) ? "" : AdminQuery.likePattern(q);
-            List<ClassMemberRepository.HighAbsenceStudentProjection> projections = collectInBatches(
-                    batchSize, maxRows, null,
-                    page -> members.findHighAbsenceStudents(activeClassIds, pattern, PageRequest.of(page, batchSize))
-            );
-            items = projections.stream().map(attendanceService::toStudentAbsenceAlertItem).toList();
-        }
+        List<AdminStudentAbsenceAlertItem> items = attendanceService.highAbsenceStudents(q, activeClasses, now);
+        if (items.size() > maxExportRows) throw rowLimitExceeded();
 
         List<String> headers = List.of(
                 "Họ và tên", "MSSV", "Email", "Mã lớp", "Tên lớp", "Học kỳ",
-                "Số buổi có mặt", "Tổng buổi hợp lệ", "Số buổi vắng", "Tỷ lệ vắng (%)"
+                "Số buổi có mặt", "Số buổi theo lịch cả khóa", "Số buổi vắng đã ghi nhận", "Tỷ lệ vắng (%)"
         );
         List<List<String>> rows = items.stream()
                 .map(s -> List.of(

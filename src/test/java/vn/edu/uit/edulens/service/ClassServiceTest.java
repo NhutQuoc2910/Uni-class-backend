@@ -68,7 +68,7 @@ class ClassServiceTest {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
         classService = new ClassService(courseClassRepository, classMemberRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
+                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC(), AttendanceSummaryFixtures.emptyService());
         enrollment = new ClassEnrollmentService(courseClassRepository, classMemberRepository, null, userRepository,
                 new ClassRosterService(courseClassRepository, classMemberRepository, attendance, userRepository), classService,
                 Clock.fixed(ClassEnrollmentPolicyTest.OPEN, java.time.ZoneOffset.UTC));

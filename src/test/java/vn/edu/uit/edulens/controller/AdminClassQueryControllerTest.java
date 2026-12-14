@@ -25,12 +25,14 @@ import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.ClassScheduleRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.MaterialRepository;
+import vn.edu.uit.edulens.repository.ScheduleExceptionRepository;
 import vn.edu.uit.edulens.security.CustomUserDetailsService;
 import vn.edu.uit.edulens.security.JwtAuthenticationFilter;
 import vn.edu.uit.edulens.security.JwtTokenProvider;
 import vn.edu.uit.edulens.service.AdminClassLearningQueryService;
 import vn.edu.uit.edulens.service.AdminClassMemberService;
 import vn.edu.uit.edulens.service.AdminAttendanceStatsService;
+import vn.edu.uit.edulens.service.AttendanceSummaryService;
 import vn.edu.uit.edulens.service.AdminClassArchiveService;
 import vn.edu.uit.edulens.service.AdminClassQueryService;
 
@@ -53,7 +55,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest({AdminClassController.class, AdminAttendanceController.class})
 @Import({LifecycleClockConfig.class, SecurityConfig.class, JwtAuthenticationFilter.class, AdminClassQueryService.class,
-        AdminAttendanceStatsService.class})
+        AdminAttendanceStatsService.class, AttendanceSummaryService.class})
 class AdminClassQueryControllerTest {
     @MockBean private AdminClassLearningQueryService classLearning;
 
@@ -73,6 +75,7 @@ class AdminClassQueryControllerTest {
     @MockBean private AssignmentRepository assignments;
     @MockBean private MaterialRepository materials;
     @MockBean private ClassScheduleRepository schedules;
+    @MockBean private ScheduleExceptionRepository scheduleExceptions;
     @MockBean private AttendanceRecordRepository records;
 
     @Test
@@ -109,7 +112,7 @@ class AdminClassQueryControllerTest {
     }
 
     @Test
-    void detailIncludesInviteCodeCountsSchedulesAndMemberAbsenceWarnings() throws Exception {
+    void detailKeepsLegacySessionCountsWithoutInferringClassAbsences() throws Exception {
         UUID classId = UUID.randomUUID();
         User lecturer = User.builder().id(UUID.randomUUID()).fullName("TS. Minh An").build();
         CourseClass course = CourseClass.builder()
@@ -146,7 +149,7 @@ class AdminClassQueryControllerTest {
                 presentRow(classSessions.get(3).getId(), borderSafe.getId()),
                 presentRow(classSessions.get(2).getId(), borderSafe.getId()),
                 presentRow(classSessions.get(1).getId(), borderSafe.getId()),
-                // lateWarning joined at t3 -> eligible for t3, t4, t5 (3 closed sessions); present only at t3 -> absent 2/3 (66.7%)
+                // lateWarning joined at t3 and eligible for 3 closed sessions with a single recorded presence
                 presentRow(classSessions.get(2).getId(), lateWarning.getId())
         );
 
@@ -180,13 +183,14 @@ class AdminClassQueryControllerTest {
                 .andExpect(jsonPath("$.data.members[0].studentCode").value("24520001"))
                 .andExpect(jsonPath("$.data.members[0].eligibleSessionCount").value(5))
                 .andExpect(jsonPath("$.data.members[0].presentCount").value(4))
-                .andExpect(jsonPath("$.data.members[0].absenceRate").value(20.0))
+                .andExpect(jsonPath("$.data.members[0].attendanceSummary.rate").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.data.members[0].absenceWarning").value(false))
                 .andExpect(jsonPath("$.data.members[1].fullName").value("Trần Bình"))
                 .andExpect(jsonPath("$.data.members[1].studentCode").value("24520002"))
                 .andExpect(jsonPath("$.data.members[1].eligibleSessionCount").value(3))
                 .andExpect(jsonPath("$.data.members[1].presentCount").value(1))
-                .andExpect(jsonPath("$.data.members[1].absenceWarning").value(true));
+                .andExpect(jsonPath("$.data.members[1].attendanceSummary.recordedAbsentCount").value(0))
+                .andExpect(jsonPath("$.data.members[1].absenceWarning").value(false));
     }
 
     private AttendanceRecordRepository.PresentSessionStudent presentRow(UUID sessionId, UUID studentId) {

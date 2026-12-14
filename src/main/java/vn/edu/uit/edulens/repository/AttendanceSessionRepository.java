@@ -168,4 +168,6 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
         long getExpectedCount();
         long getPresentCount();
     }
+
+    List<AttendanceSession> findByCourseClassIdInAndStatus(Collection<UUID> classIds, SessionStatus status);
 }

@@ -43,6 +43,7 @@ public interface ScheduleExceptionRepository
 
     List<ScheduleException> findByCourseClassIdOrderByOriginalDateDesc(UUID classId);
 
+    @EntityGraph(attributePaths = {"courseClass", "classSchedule"})
     List<ScheduleException> findByCourseClassIdInAndStatusOrderByOriginalDateDesc(List<UUID> classIds, ScheduleExceptionStatus status);
 
     List<ScheduleException> findByClassScheduleId(UUID scheduleId);

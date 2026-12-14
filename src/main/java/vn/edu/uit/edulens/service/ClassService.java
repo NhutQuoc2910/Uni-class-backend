@@ -41,15 +41,10 @@ public class ClassService {
     private final ClassAccessService classAccess;
     private final FileAccessService fileAccess;
     private final Clock clock;
+    private final AttendanceSummaryService attendanceSummary;
 
     @org.springframework.beans.factory.annotation.Autowired
     private NotificationService notificationService;
-
-    @org.springframework.beans.factory.annotation.Autowired
-    private ScheduleExceptionRepository scheduleExceptions;
-
-    @org.springframework.beans.factory.annotation.Autowired
-    private ClassScheduleRepository classScheduleRepository;
 
     public void setNotificationService(NotificationService notificationService) {
         this.notificationService = notificationService;
@@ -66,12 +61,13 @@ public class ClassService {
         List<CourseClass> ownClasses = role == Role.ROLE_STUDENT
                 ? classMemberRepository.findByStudentId(userId).stream().map(ClassMember::getCourseClass).toList()
                 : courseClassRepository.findByLecturerId(userId);
-        return ownClasses.stream()
+        List<CourseClass> scoped = ownClasses.stream()
                 .filter(Objects::nonNull)
                 .filter(course -> semesterId == null || (course.getAcademicSemester() != null
                         && semesterId.equals(course.getAcademicSemester().getId())))
-                .map(course -> buildCourseClassItem(course, userId, role, now))
                 .toList();
+        var summary = attendanceSummary.load(scoped.stream().map(CourseClass::getId).toList(), now);
+        return scoped.stream().map(course -> buildCourseClassItem(course, userId, role, now, summary)).toList();
     }
 
     @Transactional(readOnly = true)
@@ -79,7 +75,10 @@ public class ClassService {
         CourseClass cc = courseClassRepository.findById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         classAccess.requireLecturer(cc, lecturerId);
+        return buildClassMembers(classId, attendanceSummary.load(List.of(classId), clock.instant()));
+    }
 
+    private List<ClassMemberItemResponse> buildClassMembers(UUID classId, AttendanceSummaryService.Snapshot summary) {
         List<ClassMember> members = classMemberRepository.findByCourseClassId(classId);
         List<AttendanceSession> sessions = attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(classId);
         List<Assignment> assignments = assignmentRepository.findByCourseClassIdOrderByDeadlineAsc(classId);
@@ -162,6 +161,7 @@ public class ClassService {
                     .studentCode(student.getStudentId())
                     .avatarInitial(extractLecturerInitial(student.getFullName()))
                     .attendanceRate(attendanceRate)
+                    .attendanceSummary(summary.forStudent(classId, student.getId()))
                     .absentSessions(absentSessions)
                     .totalSessions(totalSessions)
                     .submittedAssignments(submittedAssignments)
@@ -278,11 +278,13 @@ public class ClassService {
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         classAccess.requireLecturer(cc, lecturerId);
 
-        List<ClassMemberItemResponse> members = getClassMembers(classId, lecturerId);
+        var summary = attendanceSummary.load(List.of(classId), clock.instant());
+        var classTotals = summary.forClass(classId);
+        List<ClassMemberItemResponse> members = buildClassMembers(classId, summary);
         int enrolledCount = members.size();
 
         List<ClassMemberItemResponse> warningStudents = new ArrayList<>();
-        int plannedSessions = plannedSessionCount(classId);
+        int plannedSessions = Math.toIntExact(classTotals.plannedLessonCount());
         List<AttendanceSession> actualSessions = attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(classId);
         int completed = actualSessions == null ? 0 : (int) actualSessions.stream()
                 .filter(s -> s.getStatus() == SessionStatus.CLOSED)
@@ -294,15 +296,14 @@ public class ClassService {
         for (ClassMemberItemResponse m : members) {
             recorded += m.getTotalSessions();
             present += m.getTotalSessions() - m.getAbsentSessions();
-            boolean exceedsAbsenceThreshold = plannedSessions > 0 && m.getAbsentSessions() * 5L > plannedSessions;
-            if (exceedsAbsenceThreshold) {
+            if (m.getAttendanceSummary().exceedsAbsenceThreshold()) {
                 warningStudents.add(m);
             }
 
             if (m.getRecentAssignments() != null && !m.getRecentAssignments().isEmpty()) {
-                for (ClassMemberItemResponse.MemberAssignmentSummary summary : m.getRecentAssignments()) {
-                    if (summary.getScore() != null) {
-                        allScores.add(summary.getScore());
+                for (ClassMemberItemResponse.MemberAssignmentSummary assignment : m.getRecentAssignments()) {
+                    if (assignment.getScore() != null) {
+                        allScores.add(assignment.getScore());
                     }
                 }
             } else if (m.getAverageScore() != null) {
@@ -362,6 +363,7 @@ public class ClassService {
                 .status(statusStr)
                 .enrolledCount(enrolledCount)
                 .attendanceRate(classAttendanceRate)
+                .attendanceSummary(classTotals)
                 .plannedSessions(plannedSessions)
                 .completedAttendanceSessions(completed)
                 .recordedAttendanceCount(recorded)
@@ -371,35 +373,6 @@ public class ClassService {
                 .warningStudents(warningStudents)
                 .scoreDistribution(scoreDistribution)
                 .build();
-    }
-
-    // Count weekly occurrences arithmetically; never allocate one entry per week.
-    int plannedSessionCount(UUID classId) {
-        List<ClassSchedule> schedules = classScheduleRepository == null ? List.of() : classScheduleRepository.findByCourseClassId(classId);
-        Map<UUID, ClassSchedule> byId = new java.util.HashMap<>();
-        long count = 0;
-        if (schedules != null) for (ClassSchedule schedule : schedules) {
-            if (schedule.getStartDate() == null || schedule.getEndDate() == null || schedule.getDayOfWeek() == null
-                    || schedule.getDayOfWeek() < 1 || schedule.getDayOfWeek() > 7
-                    || schedule.getEndDate().isBefore(schedule.getStartDate())) continue;
-            if (byId.putIfAbsent(schedule.getId(), schedule) != null) continue;
-            long offset = Math.floorMod(schedule.getDayOfWeek() - schedule.getStartDate().getDayOfWeek().getValue(), 7);
-            long span = java.time.temporal.ChronoUnit.DAYS.between(schedule.getStartDate(), schedule.getEndDate());
-            if (offset <= span) count += 1 + (span - offset) / 7;
-        }
-        Set<String> adjustments = new java.util.HashSet<>();
-        if (scheduleExceptions != null) for (ScheduleException e : scheduleExceptions.findByCourseClassIdOrderByOriginalDateDesc(classId)) {
-            if (e.getStatus() != vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus.PUBLISHED) continue;
-            if (e.getExceptionType() == vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.CANCELLED && e.getClassSchedule() != null) {
-                ClassSchedule schedule = byId.get(e.getClassSchedule().getId());
-                java.time.LocalDate date = e.getOriginalDate();
-                if (schedule != null && date != null && !date.isBefore(schedule.getStartDate()) && !date.isAfter(schedule.getEndDate())
-                        && date.getDayOfWeek().getValue() == schedule.getDayOfWeek()
-                        && adjustments.add("cancel/" + schedule.getId() + "/" + date)) count--;
-            } else if (e.getExceptionType() == vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.MAKEUP
-                    && adjustments.add("makeup/" + e.getId())) count++;
-        }
-        return (int) Math.min(Integer.MAX_VALUE, Math.max(0, count));
     }
 
     @Transactional(readOnly = true)
@@ -572,6 +545,8 @@ public class ClassService {
                 assignments,
                 attendanceRecords
         );
+        var summary = attendanceSummary.load(List.of(classId), now);
+        resp.setAttendanceSummary(summary.forStudent(classId, role == Role.ROLE_STUDENT ? userId : null));
         resp.setStatus(cc.getStatus() != null ? cc.getStatus().name() : "ACTIVE");
         resp.setEnrollment(ClassEnrollmentInfo.from(cc, now, role == Role.ROLE_STUDENT));
         return resp;
@@ -784,6 +759,12 @@ public class ClassService {
     }
 
     CourseClassItem buildCourseClassItem(CourseClass cc, UUID userId, Role role, Instant now) {
+        var summary = attendanceSummary.load(List.of(cc.getId()), now);
+        return buildCourseClassItem(cc, userId, role, now, summary);
+    }
+
+    private CourseClassItem buildCourseClassItem(CourseClass cc, UUID userId, Role role, Instant now,
+                                                AttendanceSummaryService.Snapshot summary) {
         int enrolled = (int) classMemberRepository.countByCourseClassId(cc.getId());
         int progress;
         if (role == Role.ROLE_STUDENT) {
@@ -810,6 +791,7 @@ public class ClassService {
                 progress,
                 enrolled
         );
+        item.setAttendanceSummary(summary.forStudent(cc.getId(), role == Role.ROLE_STUDENT ? userId : null));
         item.setEnrollment(ClassEnrollmentInfo.from(cc, now, role == Role.ROLE_STUDENT));
         return item;
     }
