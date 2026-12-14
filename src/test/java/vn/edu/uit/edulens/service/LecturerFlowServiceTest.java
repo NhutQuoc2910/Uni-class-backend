@@ -4,6 +4,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -288,6 +290,21 @@ class LecturerFlowServiceTest {
         assertEquals(1, stats.getScoreDistribution().get(3).getCount());
         assertEquals("9-10", stats.getScoreDistribution().get(5).getLabel());
         assertEquals(1, stats.getScoreDistribution().get(5).getCount());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2030-12-14 23:59:00", "2030-12-14T23:59:00"})
+    void createAssignmentKeepsTheSelectedVietnameseDeadline(String deadline) {
+        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(activeClass));
+        when(assignmentRepository.save(any(Assignment.class))).thenAnswer(inv -> inv.getArgument(0));
+        var request = CreateAssignmentRequest.builder().title("Bài tập")
+                .deadline(deadline).build();
+
+        var created = assignmentService.createAssignment(classId, lecturerId, request);
+
+        assertEquals("2030-12-14T16:59:00Z", created.getDueDate());
+        verify(assignmentRepository).save(argThat(saved ->
+                Instant.parse("2030-12-14T16:59:00Z").equals(saved.getDeadline())));
     }
 
     @Test

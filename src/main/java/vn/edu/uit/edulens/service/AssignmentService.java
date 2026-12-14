@@ -37,6 +37,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -56,6 +57,10 @@ import java.util.stream.Collectors;
 public class AssignmentService {
 
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final DateTimeFormatter LEGACY_ANDROID_DEADLINE =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withResolverStyle(ResolverStyle.STRICT);
+    private static final DateTimeFormatter NOTIFICATION_DEADLINE =
+            DateTimeFormatter.ofPattern("dd/MM/uuuu · HH:mm").withZone(VN_ZONE);
 
     private final AssignmentRepository assignmentRepository;
     private final SubmissionRepository submissionRepository;
@@ -133,7 +138,7 @@ public class AssignmentService {
 
         if (Boolean.TRUE.equals(request.getNotifyStudents()) && notificationService != null) {
             try {
-                String deadlineDisplay = request.getDeadline() != null ? request.getDeadline() : "";
+                String deadlineDisplay = NOTIFICATION_DEADLINE.format(effective.getDeadline());
                 notificationService.notifyClassStudents(
                         classId,
                         "Bài tập mới: " + effective.getTitle(),
@@ -571,6 +576,10 @@ public class AssignmentService {
         }
         try {
             return LocalDateTime.parse(trimmed).atZone(VN_ZONE).toInstant();
+        } catch (Exception ignored) {
+        }
+        try {
+            return LocalDateTime.parse(trimmed, LEGACY_ANDROID_DEADLINE).atZone(VN_ZONE).toInstant();
         } catch (Exception ignored) {
         }
         try {
