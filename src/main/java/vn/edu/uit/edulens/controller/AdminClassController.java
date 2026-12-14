@@ -14,8 +14,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.uit.edulens.dto.response.ApiResponse;
+import vn.edu.uit.edulens.dto.response.ScheduleExceptionResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminClassDetailResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminClassResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminPageResponse;
+import vn.edu.uit.edulens.dto.response.admin.AdminPublishedGradeItem;
 import vn.edu.uit.edulens.dto.response.admin.AdminSemesterPageResponse;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.exception.AppException;
@@ -23,6 +26,7 @@ import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.security.CustomUserDetails;
 import vn.edu.uit.edulens.service.ClassWriteRequestService;
 import vn.edu.uit.edulens.service.AdminClassArchiveService;
+import vn.edu.uit.edulens.service.AdminClassLearningQueryService;
 import vn.edu.uit.edulens.service.AdminClassQueryService;
 import vn.edu.uit.edulens.service.AdminClassManagementService;
 import vn.edu.uit.edulens.dto.request.admin.AdminClassUpsertRequest;
@@ -41,6 +45,7 @@ import static vn.edu.uit.edulens.service.ClassWriteRequestService.REQUEST_HEADER
 public class AdminClassController {
 
     private final AdminClassQueryService classQueryService;
+    private final AdminClassLearningQueryService classLearning;
     private final AdminClassArchiveService classArchiveService;
     private final AdminClassManagementService classManagementService;
     private final AdminClassMemberService classMemberService;
@@ -142,6 +147,26 @@ public class AdminClassController {
     @GetMapping("/{id}")
     public ApiResponse<AdminClassDetailResponse> detail(@PathVariable UUID id) {
         return ApiResponse.success(classQueryService.getClassDetail(id));
+    }
+
+    @GetMapping("/{id}/schedule-exceptions")
+    public ApiResponse<AdminPageResponse<ScheduleExceptionResponse>> listScheduleExceptions(
+            @PathVariable UUID id,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ApiResponse.success(classLearning.listScheduleExceptions(id, page, size));
+    }
+
+    @GetMapping("/{id}/published-grades")
+    public ApiResponse<AdminPageResponse<AdminPublishedGradeItem>> listPublishedGrades(
+            @PathVariable UUID id,
+            @RequestParam(required = false) UUID studentId,
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ApiResponse.success(classLearning.listPublishedGrades(id, studentId, q, page, size));
     }
 
     private <T> ApiResponse<T> applyWrite(

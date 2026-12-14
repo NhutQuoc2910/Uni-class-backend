@@ -1,10 +1,13 @@
 package vn.edu.uit.edulens.repository;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import vn.edu.uit.edulens.dto.response.admin.AdminPublishedGradeItem;
 import vn.edu.uit.edulens.entity.Submission;
 
 import java.util.Collection;
@@ -25,6 +28,20 @@ public interface SubmissionRepository extends JpaRepository<Submission, UUID> {
     boolean existsByAssignmentIdAndScoreIsNull(UUID assignmentId);
     boolean existsByAssignmentId(UUID assignmentId);
     long countByFileUrlNot(String fileUrl);
+
+    @Query("""
+            select new vn.edu.uit.edulens.dto.response.admin.AdminPublishedGradeItem(
+                a.id, a.title, u.id, u.studentId, u.fullName, s.score, s.feedback, s.submittedAt)
+            from Submission s
+            join s.assignment a
+            join s.student u
+            where a.courseClass.id = :classId and s.score is not null
+              and (:studentId is null or u.id = :studentId)
+              and (:search is null or lower(u.fullName) like :search escape '!'
+                   or lower(u.studentId) like :search escape '!')
+            order by a.id, u.id
+            """)
+    Page<AdminPublishedGradeItem> findPublishedGrades(UUID classId, UUID studentId, String search, Pageable page);
 
     @Query("""
             select s.assignment.id as assignmentId,

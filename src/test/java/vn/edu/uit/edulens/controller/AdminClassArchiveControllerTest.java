@@ -18,6 +18,7 @@ import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.security.CustomUserDetailsService;
 import vn.edu.uit.edulens.security.JwtAuthenticationFilter;
 import vn.edu.uit.edulens.security.JwtTokenProvider;
+import vn.edu.uit.edulens.service.AdminClassLearningQueryService;
 import vn.edu.uit.edulens.service.AdminClassMemberService;
 import vn.edu.uit.edulens.service.AdminClassArchiveService;
 import vn.edu.uit.edulens.service.AdminClassQueryService;
@@ -35,6 +36,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(AdminClassController.class)
 @Import({LifecycleClockConfig.class, SecurityConfig.class, JwtAuthenticationFilter.class, AdminClassArchiveService.class})
 class AdminClassArchiveControllerTest {
+    @MockBean private AdminClassLearningQueryService classLearning;
+
     @MockBean private AdminClassMemberService classMembers;
     @MockBean private vn.edu.uit.edulens.service.ClassWriteRequestService writeRequests;
 

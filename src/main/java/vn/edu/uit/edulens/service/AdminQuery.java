@@ -21,10 +21,14 @@ final class AdminQuery {
     }
 
     static Pageable page(int page, int size, String sortField) {
+        return page(page, size, Sort.by(sortField, "id"));
+    }
+
+    static Pageable page(int page, int size, Sort sort) {
         if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new AppException(ErrorCode.INVALID_INPUT, "Thông tin phân trang không hợp lệ");
         }
-        return PageRequest.of(page, size, Sort.by(sortField, "id"));
+        return PageRequest.of(page, size, sort);
     }
 
     static List<CourseClass> findScopedClasses(CourseClassRepository classes, String semester, UUID semesterId) {
