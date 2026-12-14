@@ -1,6 +1,6 @@
 # Xóa dữ liệu trên Web Admin Uni-Class
 
-Ngày 14/12/2026 · Bản đặc tả để duyệt
+Ngày 14/12/2026 · Đã được chủ dự án duyệt
 
 ## Quyền và cách thao tác
 
