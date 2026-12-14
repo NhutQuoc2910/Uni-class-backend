@@ -22,6 +22,9 @@ public class NotificationService {
     static final String ENROLLMENT_PREFIX = "join-";
     static final Map<String, String> REFRESH_SIGNAL = Map.of("type", "NOTIFICATIONS_UPDATED");
 
+    public static final String SCHEDULE_REFERENCE = "schedule-";
+    public static final String SUBMISSION_REFERENCE = "submission-";
+
     private final NotificationEventStore events;
 
     @Value("${app.notifications.email-enabled:false}")
@@ -60,6 +63,8 @@ public class NotificationService {
             case "ATTENDANCE_SESSION_OPEN" -> reference("att-", payload.get("sessionId"));
             case "GRADE" -> reference("grade-", payload.get("submissionId"));
             case "CLASS_JOINED" -> reference(ENROLLMENT_PREFIX, payload.get("membershipId"));
+            case "SCHEDULE" -> reference(SCHEDULE_REFERENCE, payload.get("exceptionId"));
+            case "SUBMISSION" -> reference(SUBMISSION_REFERENCE, payload.get("assignmentId"));
             default -> null;
         };
 
