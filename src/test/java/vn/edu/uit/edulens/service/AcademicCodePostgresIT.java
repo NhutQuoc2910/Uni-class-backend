@@ -283,6 +283,44 @@ class AcademicCodePostgresIT {
         assertThat(users.findByEmail(SECOND).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06001"));
     }
 
+    @Test
+    void archivingUnitAfterOtpWasSentPreventsCodeIssue() {
+        send(FIRST, STUDENT, MAJOR);
+
+        tx.executeWithoutResult(transaction -> {
+            jdbc.update("UPDATE academic_units SET archived_at = now() WHERE unit_key = ?", MAJOR);
+            assertThat(verifyResult(FIRST)).isEqualTo("INVALID_INPUT");
+            assertThat(users.findByEmail(FIRST)).isEmpty();
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM academic_code_counters WHERE issue_year = ? AND unit_key = ?
+                    """, Integer.class, issueYear, MAJOR)).isZero();
+            transaction.setRollbackOnly();
+        });
+
+        assertThat(verifyResult(FIRST)).isEqualTo("ok");
+        assertThat(users.findByEmail(FIRST).orElseThrow().getStudentId()).isEqualTo(code("SV", issueYear, "06000"));
+    }
+
+    @Test
+    void catalogEditsPreserveIssuedCodeFacultyAndEducationProgram() {
+        send(FIRST, STUDENT, MAJOR);
+        assertThat(verifyResult(FIRST)).isEqualTo("ok");
+
+        tx.executeWithoutResult(transaction -> {
+            jdbc.update("""
+                    UPDATE academic_units SET name = 'Tên ngành mới', faculty_name = 'Khoa mới',
+                                              education_program = 'Đại học tài năng'
+                    WHERE unit_key = ?
+                    """, MAJOR);
+            User user = users.findByEmail(FIRST).orElseThrow();
+            assertThat(user.getStudentId()).isEqualTo(code("SV", issueYear, "06000"));
+            assertThat(user.getAcademicUnitName()).isEqualTo("Tên ngành mới");
+            assertThat(user.getFaculty()).isEqualTo("Hệ thống thông tin");
+            assertThat(user.getEducationProgram()).isEqualTo("Đại học chính quy");
+            transaction.setRollbackOnly();
+        });
+    }
+
     private static String code(String prefix, int year, String suffix) {
         return String.format(Locale.ROOT, "%s%02d%s", prefix, year % 100, suffix);
     }
