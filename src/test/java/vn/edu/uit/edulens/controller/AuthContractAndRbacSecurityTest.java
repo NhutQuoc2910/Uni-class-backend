@@ -128,6 +128,33 @@ public class AuthContractAndRbacSecurityTest {
         }
     }
 
+    @Test
+    void adminsCannotWriteAttendanceThroughMobileEndpoints() throws Exception {
+        var admin = user("admin").roles("ADMIN");
+        UUID classId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        UUID studentId = UUID.randomUUID();
+
+        mockMvc.perform(post("/api/v1/classes/{classId}/attendance-sessions", classId).with(admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"occurrenceKey":"lesson","location":{"latitude":10.8,"longitude":106.8,"accuracyMeters":5}}
+                                """))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40300));
+        mockMvc.perform(post("/api/v1/attendance/check-in").with(admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"sessionId":"%s","deviceId":"fixture","location":{"latitude":10.8,"longitude":106.8,"accuracyMeters":5}}
+                                """.formatted(sessionId)))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40300));
+        mockMvc.perform(put("/api/v1/attendance-sessions/{sessionId}/students/{studentId}", sessionId, studentId)
+                        .with(admin).contentType(MediaType.APPLICATION_JSON).content("""
+                                {"status":"PRESENT"}
+                                """))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40300));
+        mockMvc.perform(put("/api/v1/attendance-sessions/{sessionId}/close", sessionId).with(admin))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40300));
+        org.mockito.Mockito.verifyNoInteractions(attendanceService);
+    }
+
     @Nested
     @DisplayName("1. OTP DTO Contract JSON Alias Deserialization Tests")
     class OtpDtoContractTests {

@@ -144,6 +144,28 @@ class AttendanceLifecyclePostgresIT {
     }
 
     @Test
+    void expiryClosesAtScheduledEndAndFreezesOnlyTheDueRoster() {
+        User student = user(Role.ROLE_STUDENT);
+        members.save(ClassMember.builder().courseClass(course).student(student)
+                .joinedAt(Instant.now().minusSeconds(120)).build());
+        Instant deadline = Instant.now().minusSeconds(10).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var due = sessionEndingAt(deadline);
+        var later = sessionEndingAt(Instant.now().plusSeconds(60));
+
+        new AttendanceExpiryJob(sessions, attendance).closeDueSessions();
+
+        var closed = sessions.findById(due.getId()).orElseThrow();
+        assertThat(closed.getStatus()).isEqualTo(SessionStatus.CLOSED);
+        assertThat(closed.getClosedAt()).isEqualTo(deadline);
+        var report = attendance.getLiveSession(due.getId(), lecturer.getId());
+        assertThat(report.getTotalStudents()).isEqualTo(1);
+        assertThat(report.getAbsentCount()).isEqualTo(1);
+        assertThat(report.getAttendees().getFirst().getStudentId()).isEqualTo(student.getId());
+        assertThat(sessions.findById(later.getId()).orElseThrow().getStatus()).isEqualTo(SessionStatus.OPEN);
+        assertThat(records.findBySessionId(later.getId())).isEmpty();
+    }
+
+    @Test
     void expirySkipsALockedSessionAndRetriesItOnTheNextRun() {
         var blocked = sessionEndingAt(Instant.now().minusSeconds(20));
         var available = sessionEndingAt(Instant.now().minusSeconds(10));

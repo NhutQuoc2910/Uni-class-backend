@@ -62,6 +62,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -109,51 +110,49 @@ class AdminAttendancePostgresIT {
     }
 
     @Test
-    void concurrentAdminAndLecturerClosePreservesOriginalClosedAtAndEmitsOneStompAfterCommitInBothOrders() throws Exception {
-        // Order A: Admin locks & closes first, Lecturer runs concurrently and waits for lock
-        CourseClass c1 = newCourse();
-        AttendanceSession s1 = openSession(c1, "AA:BB:CC:11:22:33", 10.87, 106.80, 45.0);
-        UUID lecturer1 = c1.getLecturer().getId();
+    void legacyAdminCloseLeavesSessionAndRosterUnchangedUntilOwnerCloses() throws Exception {
+        CourseClass course = newCourse();
+        User present = newUser(Role.ROLE_STUDENT);
+        User pending = newUser(Role.ROLE_STUDENT);
+        var joinedAt = Instant.now().minusSeconds(60);
+        for (User student : List.of(present, pending)) {
+            members.save(ClassMember.builder().courseClass(course).student(student).joinedAt(joinedAt).build());
+        }
+        AttendanceSession session = openSession(course, null, 10.87, 106.80, 45.0);
+        presentRecord(session, present, "EXISTING");
+        UUID id = session.getId();
 
-        var secondCloseA = runLockedPair(
-                () -> {
-                    var res = adminAttendance.closeSession(s1.getId());
-                    verifyNoInteractions(messagingTemplate); // Not broadcast before commit!
-                    return res;
-                },
-                () -> attendance.closeSession(s1.getId(), lecturer1)
-        );
+        mvc.perform(put("/api/v1/admin/attendance/sessions/{id}/close", id).with(user("admin").roles("ADMIN")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(ErrorCode.FORBIDDEN.getCode()));
+        var unchanged = sessions.findById(id).orElseThrow();
+        assertThat(unchanged.getStatus()).isEqualTo(SessionStatus.OPEN);
+        assertThat(unchanged.getClosedAt()).isNull();
+        assertThat(unchanged.getRevision()).isEqualTo(session.getRevision());
+        assertThat(records.findBySessionId(id)).singleElement()
+                .satisfies(record -> assertThat(record.getStatus()).isEqualTo(AttendanceStatus.PRESENT));
+        verifyNoInteractions(messagingTemplate);
 
-        AttendanceSession persisted1 = sessions.findById(s1.getId()).orElseThrow();
-        assertThat(persisted1.getStatus()).isEqualTo(SessionStatus.CLOSED);
-        assertThat(persisted1.getClosedAt()).isNotNull();
-        assertThat(secondCloseA.getStatus()).isEqualTo("CLOSED");
+        User otherLecturer = newUser(Role.ROLE_LECTURER);
+        var failure = assertThrows(AppException.class, () -> attendance.closeSession(id, otherLecturer.getId()));
+        assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN);
+        assertThat(sessions.findById(id).orElseThrow().getStatus()).isEqualTo(SessionStatus.OPEN);
+
+        UUID owner = course.getLecturer().getId();
+        var retry = runLockedPair(() -> {
+            var result = attendance.closeSession(id, owner);
+            verifyNoInteractions(messagingTemplate);
+            return result;
+        }, () -> attendance.closeSession(id, owner));
+        assertThat(retry.getStatus()).isEqualTo("CLOSED");
+        assertThat(retry.getPresentCount()).isEqualTo(1);
+        assertThat(retry.getAbsentCount()).isEqualTo(1);
+        var closedAt = sessions.findById(id).orElseThrow().getClosedAt();
+        assertThat(closedAt).isNotNull().isBefore(session.getScheduledEndAt());
+        attendance.closeSession(id, owner);
+        assertThat(sessions.findById(id).orElseThrow().getClosedAt()).isEqualTo(closedAt);
         verify(messagingTemplate, times(1)).convertAndSend(
-                eq("/topic/attendance-sessions/" + s1.getId() + "/live"),
-                any(LiveAttendanceSessionResponse.class));
-
-        clearInvocations(messagingTemplate);
-
-        // Order B: Lecturer locks & closes first, Admin runs concurrently and waits for lock
-        CourseClass c2 = newCourse();
-        AttendanceSession s2 = openSession(c2, "AA:BB:CC:11:22:44", 10.87, 106.80, 45.0);
-        UUID lecturer2 = c2.getLecturer().getId();
-
-        var secondCloseB = runLockedPair(
-                () -> {
-                    var res = attendance.closeSession(s2.getId(), lecturer2);
-                    verifyNoInteractions(messagingTemplate); // Not broadcast before commit!
-                    return res;
-                },
-                () -> adminAttendance.closeSession(s2.getId())
-        );
-
-        AttendanceSession persisted2 = sessions.findById(s2.getId()).orElseThrow();
-        assertThat(persisted2.getStatus()).isEqualTo(SessionStatus.CLOSED);
-        assertThat(secondCloseB.closedAt()).isEqualTo(persisted2.getClosedAt());
-        verify(messagingTemplate, times(1)).convertAndSend(
-                eq("/topic/attendance-sessions/" + s2.getId() + "/live"),
-                any(LiveAttendanceSessionResponse.class));
+                eq("/topic/attendance-sessions/" + id + "/live"), any(LiveAttendanceSessionResponse.class));
     }
 
     @Test
@@ -165,7 +164,7 @@ class AdminAttendancePostgresIT {
                 new AttendanceLocationRequest(10.99, 106.99, 5.0, false, 0L));
 
         var reopened = runLockedPair(
-                () -> adminAttendance.closeSession(original.getId()),
+                () -> attendance.closeSession(original.getId(), lecturerId),
                 () -> attendance.openSession(course.getId(), retry, lecturerId)
         );
 
@@ -272,8 +271,8 @@ class AdminAttendancePostgresIT {
     }
 
     @Test
-    void concurrentAdminCloseAndStudentCheckInSerializeOnSessionRowInBothOrders() throws Exception {
-        // Order A: Admin locks & closes first -> concurrent checkIn returns SESSION_CLOSED and only the finalized absence remains
+    void concurrentLecturerCloseAndStudentCheckInSerializeOnSessionRowInBothOrders() throws Exception {
+        // Order A: Lecturer locks & closes first -> concurrent checkIn returns SESSION_CLOSED and only the finalized absence remains
         CourseClass c1 = newCourse();
         User st1 = newUser(Role.ROLE_STUDENT);
         members.save(ClassMember.builder().courseClass(c1).student(st1).joinedAt(Instant.now().minusSeconds(60)).build());
@@ -282,7 +281,7 @@ class AdminAttendancePostgresIT {
                 .sessionId(s1.getId()).location(new AttendanceLocationRequest(10.87, 106.8031, 5.0, false, 0L)).deviceId("DEV-A1").build();
 
         ErrorCode checkInError = runLockedPair(
-                () -> adminAttendance.closeSession(s1.getId()),
+                () -> attendance.closeSession(s1.getId(), c1.getLecturer().getId()),
                 () -> {
                     try {
                         attendance.checkIn(st1.getId(), req1);
@@ -299,7 +298,7 @@ class AdminAttendancePostgresIT {
             assertThat(record.getDeviceId()).isNull();
         });
 
-        // Order B: checkIn locks session first & commits record before Admin closes -> close reflects the check-in
+        // Order B: checkIn locks session first & commits record before the lecturer closes -> close reflects the check-in
         CourseClass c2 = newCourse();
         User st2 = newUser(Role.ROLE_STUDENT);
         Instant joinedAt = Instant.now().minusSeconds(60);
@@ -310,12 +309,12 @@ class AdminAttendancePostgresIT {
 
         var closedItem = runLockedPair(
                 () -> attendance.checkIn(st2.getId(), req2),
-                () -> adminAttendance.closeSession(s2.getId())
+                () -> attendance.closeSession(s2.getId(), c2.getLecturer().getId())
         );
 
-        assertThat(closedItem.status()).isEqualTo(SessionStatus.CLOSED);
-        assertThat(closedItem.presentCount()).isEqualTo(1L);
-        assertThat(closedItem.expectedCount()).isEqualTo(1L);
+        assertThat(closedItem.getStatus()).isEqualTo("CLOSED");
+        assertThat(closedItem.getPresentCount()).isEqualTo(1);
+        assertThat(closedItem.getTotalStudents()).isEqualTo(1);
     }
 
     @Test
@@ -394,7 +393,7 @@ class AdminAttendancePostgresIT {
 
         // Closing the open session unblocks archive
         assertThrows(AppException.class, () -> archive.archive(UUID.randomUUID(), course.getId()));
-        adminAttendance.closeSession(open.getId());
+        attendance.closeSession(open.getId(), course.getLecturer().getId());
         assertThat(archive.archive(UUID.randomUUID(), course.getId()).status()).isEqualTo(ClassStatus.ARCHIVED);
     }
 

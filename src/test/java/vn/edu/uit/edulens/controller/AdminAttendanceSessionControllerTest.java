@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -61,6 +62,15 @@ class AdminAttendanceSessionControllerTest {
     }
 
     @Test
+    void rejectsLegacyCloseRouteWithoutCallingTheAttendanceService() throws Exception {
+        mvc.perform(put("/api/v1/admin/attendance/sessions/{id}/close", UUID.randomUUID())
+                        .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(ErrorCode.FORBIDDEN.getCode()));
+        verifyNoInteractions(attendanceService);
+    }
+
+    @Test
     void validatesParamsAndMapsSessionNotFound() throws Exception {
         UUID missingId = UUID.randomUUID();
         when(attendanceService.getSessionDetail(missingId)).thenThrow(new AppException(ErrorCode.SESSION_NOT_FOUND));
@@ -81,7 +91,7 @@ class AdminAttendanceSessionControllerTest {
     }
 
     @Test
-    void servesSummarySessionsDetailCloseAndBothAlertLevels() throws Exception {
+    void servesSummarySessionsDetailAndBothAlertLevels() throws Exception {
         UUID classId = UUID.randomUUID();
         UUID sessionId = UUID.randomUUID();
         UUID studentId = UUID.randomUUID();
@@ -104,11 +114,6 @@ class AdminAttendanceSessionControllerTest {
                         studentId, "Nguyễn An", "an@uniclass.app", null,
                         openedAt.minusSeconds(60), "ABSENT", null, null, null, null, null)));
         when(attendanceService.getSessionDetail(sessionId)).thenReturn(detail);
-
-        AdminAttendanceSessionItem closedItem = new AdminAttendanceSessionItem(
-                sessionId, classId, "NT118", "Phát triển ứng dụng", "HK1", "TS. An",
-                SessionStatus.CLOSED, openedAt, openedAt.plusSeconds(3600), 1L, 1L, 100.0, false);
-        when(attendanceService.closeSession(sessionId)).thenReturn(closedItem);
 
         when(attendanceService.listLowAttendanceClasses("HK1", null, 0, 20)).thenReturn(
                 new AdminSemesterPageResponse<>(List.of(new LowAttendanceClassSummary(
@@ -136,11 +141,6 @@ class AdminAttendanceSessionControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.wifiBssid").value("00:11:22:33:44:55"))
                 .andExpect(jsonPath("$.data.attendees[0].studentCode").isEmpty());
-
-        mvc.perform(put("/api/v1/admin/attendance/sessions/{id}/close", sessionId).with(user("admin").roles("ADMIN")))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("CLOSED"))
-                .andExpect(jsonPath("$.data.stale").value(false));
 
         mvc.perform(get("/api/v1/admin/attendance/alerts/classes").param("semester", "HK1").with(user("admin").roles("ADMIN")))
                 .andExpect(status().isOk())

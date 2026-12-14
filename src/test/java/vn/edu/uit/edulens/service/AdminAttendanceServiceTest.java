@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.domain.Specification;
-import vn.edu.uit.edulens.dto.response.LiveAttendanceSessionResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminAttendanceSessionDetailResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminAttendanceSessionItem;
 import vn.edu.uit.edulens.dto.response.admin.AdminAttendanceSummaryResponse;
@@ -20,7 +19,6 @@ import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
-import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.AttendanceRecordRepository;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
@@ -35,14 +33,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class AdminAttendanceServiceTest {
@@ -54,14 +48,12 @@ class AdminAttendanceServiceTest {
     private AttendanceSessionRepository sessions;
     private AttendanceRecordRepository records;
     private ClassMemberRepository members;
-    private AttendanceService attendanceService;
 
     private AdminAttendanceService createService() {
         classes = mock(CourseClassRepository.class);
         sessions = mock(AttendanceSessionRepository.class);
         records = mock(AttendanceRecordRepository.class);
         members = mock(ClassMemberRepository.class);
-        attendanceService = mock(AttendanceService.class);
 
         when(classes.findAvailableSemesters()).thenReturn(List.of("HK1"));
         when(sessions.summarizeClosedAttendance(anyCollection())).thenReturn(List.of());
@@ -69,7 +61,7 @@ class AdminAttendanceServiceTest {
         when(records.countPresentMembersBySessionIds(anyCollection())).thenReturn(List.of());
         when(members.countByClassIds(anyCollection())).thenReturn(List.of());
 
-        return new AdminAttendanceService(classes, sessions, records, members, attendanceService, FIXED_CLOCK);
+        return new AdminAttendanceService(classes, sessions, records, members, FIXED_CLOCK);
     }
 
     @Test
@@ -183,45 +175,6 @@ class AdminAttendanceServiceTest {
     }
 
     @Test
-    void closeSessionUsesLockEmitsOneStompAfterCommitAndIsIdempotent() {
-        AdminAttendanceService service = createService();
-        CourseClass c1 = course(UUID.randomUUID(), "NT118", "HK1", ClassStatus.ACTIVE);
-        AttendanceSession open = AttendanceSession.builder()
-                .id(UUID.randomUUID()).courseClass(c1).status(SessionStatus.OPEN)
-                .createdAt(NOW.minusSeconds(9000))
-                .build();
-        LiveAttendanceSessionResponse livePayload = LiveAttendanceSessionResponse.builder()
-                .sessionId(open.getId()).status("CLOSED").build();
-
-        when(sessions.findForUpdateById(open.getId())).thenReturn(Optional.of(open));
-        when(sessions.saveAndFlush(any(AttendanceSession.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(attendanceService.toLiveSessionResponse(any(AttendanceSession.class))).thenReturn(livePayload);
-        var closedSummary = mock(AttendanceSessionRepository.SessionAttendanceTotals.class);
-        when(closedSummary.getSessionId()).thenReturn(open.getId());
-        when(closedSummary.getExpectedCount()).thenReturn(10L);
-        when(closedSummary.getPresentCount()).thenReturn(8L);
-        when(sessions.summarizeClosedAttendanceBySessionIds(List.of(open.getId()))).thenReturn(List.of(closedSummary));
-
-        AdminAttendanceSessionItem closed = service.closeSession(open.getId());
-        assertThat(closed.status()).isEqualTo(SessionStatus.CLOSED);
-        assertThat(closed.closedAt()).isEqualTo(NOW);
-        assertThat(closed.stale()).isFalse();
-        assertThat(closed.presentCount()).isEqualTo(8L);
-        assertThat(closed.expectedCount()).isEqualTo(10L);
-        verify(attendanceService).broadcastLiveSessionAfterCommit(open.getId(), livePayload);
-
-        // Second call when already CLOSED keeps closedAt and does NOT broadcast again
-        Instant earlierClosed = NOW.minusSeconds(1200);
-        open.setClosedAt(earlierClosed);
-        AdminAttendanceSessionItem secondCall = service.closeSession(open.getId());
-        assertThat(secondCall.closedAt()).isEqualTo(earlierClosed);
-        verify(attendanceService).broadcastLiveSessionAfterCommit(any(), any());
-        verify(sessions, never()).findById(any());
-
-        assertThrows(AppException.class, () -> service.closeSession(UUID.randomUUID()));
-    }
-
-    @Test
     void lowAttendanceClassAndStudentAlertsEnforceStrictUnrounded20PercentBoundary() {
         AdminAttendanceService service = createService();
         CourseClass safeExact = course(UUID.randomUUID(), "IT001", "HK1", ClassStatus.ACTIVE);
@@ -266,7 +219,6 @@ class AdminAttendanceServiceTest {
         AdminSemesterPageResponse<AdminStudentAbsenceAlertItem> emptyArchived =
                 service.listHighAbsenceStudents(null, null, archived.getId(), 0, 20);
         assertThat(emptyArchived.items()).isEmpty();
-        verifyNoInteractions(attendanceService);
     }
 
     private CourseClass course(UUID id, String code, String semester, ClassStatus status) {

@@ -15,6 +15,8 @@ import vn.edu.uit.edulens.dto.response.admin.AdminSemesterPageResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminStudentAbsenceAlertItem;
 import vn.edu.uit.edulens.dto.response.admin.LowAttendanceClassSummary;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
+import vn.edu.uit.edulens.exception.AppException;
+import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.service.AdminAttendanceService;
 
 import java.util.UUID;
@@ -53,8 +55,8 @@ public class AdminAttendanceSessionController {
     }
 
     @PutMapping("/sessions/{id}/close")
-    public ApiResponse<AdminAttendanceSessionItem> closeSession(@PathVariable UUID id) {
-        return ApiResponse.success("Đã đóng phiên điểm danh", attendanceService.closeSession(id));
+    public ApiResponse<Void> rejectLegacyClose() {
+        throw new AppException(ErrorCode.FORBIDDEN);
     }
 
     @GetMapping("/alerts/classes")
