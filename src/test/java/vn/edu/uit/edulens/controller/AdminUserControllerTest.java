@@ -52,6 +52,7 @@ class AdminUserControllerTest {
     @Autowired private MockMvc mvc;
     @Autowired private JwtTokenProvider tokens;
     @Autowired private PasswordEncoder passwords;
+    @MockBean private vn.edu.uit.edulens.service.AdminUserProvisioningService provisioning;
     @MockBean private UserRepository users;
     @MockBean private ClassMemberRepository classMembers;
     @MockBean private CourseClassRepository courseClasses;

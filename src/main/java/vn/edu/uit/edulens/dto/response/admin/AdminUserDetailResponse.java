@@ -1,6 +1,7 @@
 package vn.edu.uit.edulens.dto.response.admin;
 
 import vn.edu.uit.edulens.entity.User;
+import vn.edu.uit.edulens.entity.enums.AdminUserLifecycleStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.UserStatus;
 
@@ -14,6 +15,7 @@ public record AdminUserDetailResponse(
         String phone,
         Role role,
         UserStatus status,
+        AdminUserLifecycleStatus lifecycleStatus,
         String studentId,
         String lecturerId,
         String faculty,
@@ -34,6 +36,7 @@ public record AdminUserDetailResponse(
                 user.getPhone(),
                 user.getRole(),
                 user.getStatus(),
+                AdminUserLifecycleStatus.from(user),
                 user.getStudentId(),
                 user.getLecturerId(),
                 user.getFaculty(),
