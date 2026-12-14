@@ -416,6 +416,8 @@ public class ClassService {
         List<Material> materialEntities = materialRepository.findByCourseClassIdOrderByCreatedAtDesc(classId);
         List<ClassDetailResponse.MaterialItem> materials = new ArrayList<>();
         for (Material m : materialEntities) {
+            String fileType = normalizedMaterialType(m.getFileType());
+            if (isAnnouncementType(fileType)) continue;
             materials.add(new ClassDetailResponse.MaterialItem(
                     m.getId(),
                     m.getTitle(),
@@ -471,9 +473,9 @@ public class ClassService {
         }
 
         for (Material m : materialEntities) {
-            String fileType = m.getFileType() != null ? m.getFileType() : "PDF";
-            boolean isUrgentAnn = "URGENT_ANNOUNCEMENT".equalsIgnoreCase(fileType);
-            boolean isAnn = isUrgentAnn || "ANNOUNCEMENT".equalsIgnoreCase(fileType);
+            String fileType = normalizedMaterialType(m.getFileType());
+            boolean isUrgentAnn = "URGENT_ANNOUNCEMENT".equals(fileType);
+            boolean isAnn = isAnnouncementType(fileType);
             String annTitle = isAnn ? m.getTitle() : "Tài liệu mới: " + m.getTitle();
             String annContent = isAnn
                     ? m.getFileUrl()
@@ -573,6 +575,14 @@ public class ClassService {
         resp.setStatus(cc.getStatus() != null ? cc.getStatus().name() : "ACTIVE");
         resp.setEnrollment(ClassEnrollmentInfo.from(cc, now, role == Role.ROLE_STUDENT));
         return resp;
+    }
+
+    private static String normalizedMaterialType(String fileType) {
+        return fileType == null ? "PDF" : fileType.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static boolean isAnnouncementType(String fileType) {
+        return "ANNOUNCEMENT".equals(fileType) || "URGENT_ANNOUNCEMENT".equals(fileType);
     }
 
     @Transactional(readOnly = true)
