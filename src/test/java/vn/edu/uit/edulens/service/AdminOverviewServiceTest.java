@@ -67,7 +67,7 @@ class AdminOverviewServiceTest {
         records = mock(AttendanceRecordRepository.class);
         schedules = mock(ClassScheduleRepository.class);
 
-        when(users.findCreatedAtByRoleInAndCreatedAtGreaterThanEqual(anyCollection(), any())).thenReturn(List.of());
+        when(users.findUnarchivedCreatedAtByRoleSince(anyCollection(), any())).thenReturn(List.of());
         when(assignments.findSummariesByCourseClassIdIn(anyCollection())).thenReturn(List.of());
         when(members.countByClassIds(anyCollection())).thenReturn(List.of());
         var defaultStats = enrolledStats(0L, 0L);
@@ -86,9 +86,9 @@ class AdminOverviewServiceTest {
     void keepsBackwardCompatibleCountsSeparatesDirectGradesAndHandlesZeroDenominators() {
         AdminOverviewService service = createService();
         CourseClass c1 = course(UUID.randomUUID(), "NT118", "HK1", ClassStatus.ACTIVE);
-        when(users.countByRole(Role.ROLE_STUDENT)).thenReturn(8L);
-        when(users.countByRole(Role.ROLE_LECTURER)).thenReturn(2L);
-        when(users.countByRoleInAndStatus(anyCollection(), eq(UserStatus.LOCKED))).thenReturn(1L);
+        when(users.countByRoleAndArchivedAtIsNull(Role.ROLE_STUDENT)).thenReturn(8L);
+        when(users.countByRoleAndArchivedAtIsNull(Role.ROLE_LECTURER)).thenReturn(2L);
+        when(users.countByRoleInAndStatusAndArchivedAtIsNull(anyCollection(), eq(UserStatus.LOCKED))).thenReturn(1L);
         when(classes.findAllWithLecturer()).thenReturn(List.of(c1));
         var summary1 = assignmentSummary(UUID.randomUUID(), c1.getId(), Instant.parse("2026-12-10T00:00:00Z"), Instant.parse("2026-11-28T00:00:00Z"));
         when(assignments.findSummariesByCourseClassIdIn(anyCollection())).thenReturn(List.of(summary1));

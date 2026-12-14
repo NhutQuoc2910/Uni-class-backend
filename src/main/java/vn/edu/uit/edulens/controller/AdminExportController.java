@@ -15,6 +15,7 @@ import vn.edu.uit.edulens.dto.response.admin.AdminMaterialCategory;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
+import vn.edu.uit.edulens.entity.enums.AdminUserLifecycleStatus;
 import vn.edu.uit.edulens.entity.enums.UserStatus;
 import vn.edu.uit.edulens.service.AdminExportService;
 
@@ -34,9 +35,10 @@ public class AdminExportController {
     public ResponseEntity<byte[]> exportUsers(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) Role role,
-            @RequestParam(required = false) UserStatus status
+            @RequestParam(required = false) UserStatus status,
+            @RequestParam(required = false) AdminUserLifecycleStatus lifecycleStatus
     ) {
-        return csvResponse(exportService.exportUsers(q, role, status));
+        return csvResponse(exportService.exportUsers(q, role, status, lifecycleStatus));
     }
 
     @GetMapping("/classes")

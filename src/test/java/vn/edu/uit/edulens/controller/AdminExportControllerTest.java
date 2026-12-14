@@ -43,7 +43,7 @@ class AdminExportControllerTest {
                 .andExpect(status().isForbidden());
 
         byte[] sampleBytes = "\uFEFFHọ tên\r\nAn\r\n".getBytes(StandardCharsets.UTF_8);
-        when(exportService.exportUsers(null, null, null))
+        when(exportService.exportUsers(null, null, null, null))
                 .thenReturn(new AdminExportService.ExportCsvPayload(sampleBytes, "uniclass-users-20261130-2100.csv", 1));
 
         mvc.perform(get("/api/v1/admin/exports/users").with(user("admin").roles("ADMIN")))

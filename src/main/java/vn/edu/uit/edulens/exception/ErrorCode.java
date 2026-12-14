@@ -40,6 +40,8 @@ public enum ErrorCode {
     ADMIN_USER_PHONE_CONFLICT(40913, "Số điện thoại đã được đăng ký trên hệ thống", HttpStatus.CONFLICT),
     ADMIN_USER_REGISTRATION_PENDING(40914, "Email đang có yêu cầu đăng ký còn hiệu lực", HttpStatus.CONFLICT),
     ADMIN_USER_CODE_CONFLICT(40915, "Không thể cấp mã học vụ do mã đã tồn tại", HttpStatus.CONFLICT),
+    ADMIN_USER_ARCHIVED(40916, "Cần khôi phục tài khoản đã lưu trữ trước", HttpStatus.CONFLICT),
+    ADMIN_USER_ACTIVE_CLASSES(40917, "Cần chuyển giao các lớp đang hoạt động trước khi lưu trữ giảng viên", HttpStatus.CONFLICT),
     ACADEMIC_UNIT_NOT_FOUND(40411, "Không tìm thấy mục danh mục học vụ", HttpStatus.NOT_FOUND),
     ACADEMIC_UNIT_CODE_EXHAUSTED(40910, "Danh mục đã cấp đủ 99 mã cho vai trò này", HttpStatus.CONFLICT),
     ACADEMIC_UNIT_CODE_CONFLICT(40911, "Mã danh mục đã tồn tại. Vui lòng tải lại và thử lại", HttpStatus.CONFLICT),

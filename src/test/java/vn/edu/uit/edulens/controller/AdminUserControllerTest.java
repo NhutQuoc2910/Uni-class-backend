@@ -43,7 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest({AdminUserController.class, AuthController.class, UserController.class})
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtTokenProvider.class,
+@Import({vn.edu.uit.edulens.config.LifecycleClockConfig.class, SecurityConfig.class, JwtAuthenticationFilter.class, JwtTokenProvider.class,
         CustomUserDetailsService.class, AdminUserService.class, UserService.class, AuthService.class})
 class AdminUserControllerTest {
 
@@ -53,6 +53,7 @@ class AdminUserControllerTest {
     @Autowired private JwtTokenProvider tokens;
     @Autowired private PasswordEncoder passwords;
     @MockBean private vn.edu.uit.edulens.service.AdminUserProvisioningService provisioning;
+    @MockBean private vn.edu.uit.edulens.service.AdminAuditService audit;
     @MockBean private UserRepository users;
     @MockBean private ClassMemberRepository classMembers;
     @MockBean private CourseClassRepository courseClasses;
@@ -80,6 +81,7 @@ class AdminUserControllerTest {
         lecturer.setLecturerId("GV009");
         lecturer.setFaculty("Khoa học Máy tính");
         lecturer.setAcademicDegree("Thạc sĩ");
+        when(users.findForUpdateById(any(UUID.class))).thenAnswer(call -> users.findById(call.getArgument(0)));
         when(users.findById(admin.getId())).thenReturn(Optional.of(admin));
         when(users.findById(student.getId())).thenReturn(Optional.of(student));
         when(users.findById(lecturer.getId())).thenReturn(Optional.of(lecturer));

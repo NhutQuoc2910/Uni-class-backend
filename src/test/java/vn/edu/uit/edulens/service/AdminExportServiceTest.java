@@ -51,7 +51,7 @@ class AdminExportServiceTest {
     private final AdminUrlValidator urlValidator = new AdminUrlValidator("https://api.uniclass.example");
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-30T14:15:00Z"), ZoneId.of("Asia/Ho_Chi_Minh"));
 
-    private final AdminUserService userService = new AdminUserService(users, members, classes);
+    private final AdminUserService userService = new AdminUserService(users, members, classes, mock(AdminAuditService.class), java.time.Clock.systemUTC());
     private final AdminClassQueryService classQueryService = new AdminClassQueryService(classes, members, null, assignments, materials, sessions, null, records, clock);
     private final AdminAttendanceService attendanceServiceAdmin = new AdminAttendanceService(classes, sessions, records, members, attendanceService, clock);
     private final AdminAcademicsService academicsService = new AdminAcademicsService(classes, members, assignments, materials, submissions, urlValidator, clock);

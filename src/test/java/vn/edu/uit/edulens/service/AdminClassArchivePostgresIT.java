@@ -197,7 +197,7 @@ class AdminClassArchivePostgresIT {
                 User profile = users.findById(id).orElseThrow();
                 assertThat(profile.getStatus()).isEqualTo(UserStatus.ACTIVE);
                 try {
-                    executor.submit(() -> adminUsers.updateStatus(id, UserStatus.LOCKED)).get(10, TimeUnit.SECONDS);
+                    executor.submit(() -> adminUsers.updateStatus(UUID.randomUUID(), id, UserStatus.LOCKED)).get(10, TimeUnit.SECONDS);
                 } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
                     throw new AssertionError(exception);

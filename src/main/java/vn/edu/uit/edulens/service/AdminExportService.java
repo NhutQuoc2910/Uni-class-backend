@@ -22,6 +22,7 @@ import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
+import vn.edu.uit.edulens.entity.enums.AdminUserLifecycleStatus;
 import vn.edu.uit.edulens.entity.enums.UserStatus;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
@@ -114,21 +115,26 @@ public class AdminExportService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ExportCsvPayload exportUsers(String q, Role role, UserStatus status) {
-        return exportUsersInternal(q, role, status, DEFAULT_BATCH_SIZE, maxExportRows, null);
+        return exportUsers(q, role, status, null);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ExportCsvPayload exportUsers(String q, Role role, UserStatus status, AdminUserLifecycleStatus lifecycle) {
+        return exportUsersInternal(q, role, status, lifecycle, DEFAULT_BATCH_SIZE, maxExportRows, null);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     ExportCsvPayload exportUsersWithOptions(
             String q, Role role, UserStatus status, int batchSize, int maxRows, Runnable afterFirstBatch
     ) {
-        return exportUsersInternal(q, role, status, batchSize, maxRows, afterFirstBatch);
+        return exportUsersInternal(q, role, status, null, batchSize, maxRows, afterFirstBatch);
     }
 
     private ExportCsvPayload exportUsersInternal(
-            String q, Role role, UserStatus status, int batchSize, int maxRows, Runnable afterFirstBatch
+            String q, Role role, UserStatus status, AdminUserLifecycleStatus lifecycle, int batchSize, int maxRows, Runnable afterFirstBatch
     ) {
         Instant now = clock.instant();
-        Specification<User> spec = userService.buildUserSpec(q, role, status);
+        Specification<User> spec = userService.buildUserSpec(q, role, status, lifecycle);
         List<User> list = collectInBatches(batchSize, maxRows, afterFirstBatch,
                 page -> users.findAll(spec, PageRequest.of(page, batchSize, AdminUserService.USER_SORT)));
 
@@ -143,7 +149,7 @@ public class AdminExportService {
                         AdminCsvWriter.formulaSafe(AdminClassQueryService.normalizeCode(u.getStudentId())),
                         AdminCsvWriter.formulaSafe(AdminClassQueryService.normalizeCode(u.getLecturerId())),
                         roleLabel(u.getRole()),
-                        userStatusLabel(u.getStatus())
+                        userStatusLabel(AdminUserLifecycleStatus.from(u))
                 ))
                 .toList();
 
@@ -509,11 +515,15 @@ public class AdminExportService {
         };
     }
 
-    private static String userStatusLabel(UserStatus status) {
+    private static String userStatusLabel(AdminUserLifecycleStatus status) {
         if (status == null) {
             return "";
         }
-        return status == UserStatus.LOCKED ? "Đã khóa" : "Hoạt động";
+        return switch (status) {
+            case ACTIVE -> "Hoạt động";
+            case LOCKED -> "Đã khóa";
+            case ARCHIVED -> "Đã lưu trữ";
+        };
     }
 
     private static String classStatusLabel(ClassStatus status) {
