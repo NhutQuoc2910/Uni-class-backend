@@ -153,6 +153,31 @@ class SchemaBootstrapPostgresIT {
         }
     }
 
+    @Test
+    void applicationCanWriteAllSupportedAccountOtpPurposes() throws SQLException {
+        try (Connection connection = testConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                UUID account = UUID.randomUUID();
+                insertCourse(connection, account, UUID.randomUUID());
+                try (var statement = connection.prepareStatement("UPDATE users SET otp_purpose = ? WHERE id = ?")) {
+                    statement.setObject(2, account);
+                    for (String purpose : new String[]{"REGISTER", "FORGOT_PASSWORD", "CHANGE_PASSWORD"}) {
+                        statement.setString(1, purpose);
+                        assertThat(statement.executeUpdate()).isEqualTo(1);
+                    }
+                    statement.setString(1, "OTHER_PURPOSE");
+                    assertThatThrownBy(statement::executeUpdate).isInstanceOfSatisfying(SQLException.class, error -> {
+                        assertThat(error.getSQLState()).isEqualTo("23514");
+                        assertThat(error.getMessage()).contains("users_otp_purpose_check");
+                    });
+                }
+            } finally {
+                connection.rollback();
+            }
+        }
+    }
+
     private Connection testConnection() throws SQLException {
         String url = System.getenv("ADMIN_TEST_DB_URL");
         if (url == null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/uniclass_admin_test")) {

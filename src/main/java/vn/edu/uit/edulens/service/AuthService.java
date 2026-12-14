@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.dto.request.*;
 import vn.edu.uit.edulens.dto.response.AuthResponse;
+import vn.edu.uit.edulens.dto.response.ChangePasswordOtpResponse;
 import vn.edu.uit.edulens.dto.response.UserResponse;
 import vn.edu.uit.edulens.entity.User;
 import vn.edu.uit.edulens.entity.enums.UserStatus;
@@ -29,6 +30,7 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import vn.edu.uit.edulens.dto.response.AcademicUnitResponse;
 import java.time.Duration;
@@ -40,6 +42,9 @@ import java.time.Instant;
 public class AuthService {
 
     private static final long REGISTRATION_OTP_COOLDOWN_SECONDS = 30;
+    private static final long ACCOUNT_OTP_COOLDOWN_SECONDS = 60;
+    private static final long ACCOUNT_OTP_LIFETIME_SECONDS = 300;
+    private static final int ACCOUNT_OTP_MAX_ATTEMPTS = 5;
 
     private final UserRepository userRepository;
     private final PendingRegistrationRepository pendingRegistrationRepository;
@@ -86,58 +91,80 @@ public class AuthService {
 
     @Transactional
     public String forgotPassword(ForgotPasswordRequest request) {
-
         String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
+        User user = lockedAccount(email);
+        String code = prepareAccountOtp(user, OtpPurpose.FORGOT_PASSWORD);
+        startAccountOtpWindow(user);
+        emailService.sendOtpEmail(user.getEmail(), code, OtpPurpose.FORGOT_PASSWORD);
+        return "Mã OTP gồm 6 chữ số đã được gửi tới email của bạn";
+    }
 
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() ->
-                        new AppException(ErrorCode.USER_NOT_FOUND)
-                );
+    @Transactional
+    public ChangePasswordOtpResponse requestChangePasswordOtp(UUID userId, RequestChangePasswordOtpRequest request) {
+        User user = verifyCurrentPassword(userId, request.currentPassword());
+        String code = prepareAccountOtp(user, OtpPurpose.CHANGE_PASSWORD);
+        emailService.sendChangePasswordOtp(user.getEmail(), code);
+        startAccountOtpWindow(user);
 
+        String email = user.getEmail();
+        String masked = email.substring(0, email.offsetByCodePoints(0, 1)) + "***"
+                + email.substring(email.lastIndexOf('@'));
+        return new ChangePasswordOtpResponse(ACCOUNT_OTP_LIFETIME_SECONDS, ACCOUNT_OTP_COOLDOWN_SECONDS, masked);
+    }
+
+    @Transactional(noRollbackFor = OtpStateChanged.class)
+    public void changePassword(UUID userId, ChangePasswordRequest request) {
+        User user = verifyCurrentPassword(userId, request.getCurrentPassword());
+        if (passwordEncoder.matches(request.getNewPassword(), user.getPasswordHash())) {
+            throw new AppException(ErrorCode.SAME_AS_OLD_PASSWORD);
+        }
+        validateOtp(user, request.getOtpCode(), OtpPurpose.CHANGE_PASSWORD);
+        updatePassword(user, request.getNewPassword());
+    }
+
+    private User verifyCurrentPassword(UUID userId, String currentPassword) {
+        User user = userRepository.findForUpdateById(userId)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new AppException(ErrorCode.ACCOUNT_LOCKED);
+        }
+        if (!passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+            throw new AppException(ErrorCode.WRONG_CURRENT_PASSWORD);
+        }
+        return user;
+    }
+
+    private User lockedAccount(String email) {
+        return userRepository.findForUpdateByEmail(email)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+    }
+
+    private String prepareAccountOtp(User user, OtpPurpose purpose) {
         Instant now = clock.instant();
-
-        // Giới hạn thời gian gửi lại OTP: tối thiểu 60 giây
-        if (user.getOtpLastSentAt() != null &&
-                now.isBefore(user.getOtpLastSentAt().plusSeconds(60))) {
-
+        if (user.getOtpLastSentAt() != null
+                && now.isBefore(user.getOtpLastSentAt().plusSeconds(ACCOUNT_OTP_COOLDOWN_SECONDS))) {
             throw new AppException(ErrorCode.OTP_RESEND_TOO_SOON);
         }
 
-        // Tạo OTP ngẫu nhiên gồm 6 chữ số
-        String otpCode = String.format(
-                Locale.ROOT, "%06d",
-                secureRandom.nextInt(1_000_000)
-        );
+        String code;
+        do {
+            code = String.format(Locale.ROOT, "%06d", secureRandom.nextInt(1_000_000));
+        } while (user.getOtpPurpose() != null
+                && matchesOtp(user.getEmail(), user.getOtpPurpose(), code, user.getOtpCode()));
 
-        // Lưu HMAC thay vì OTP gốc
-        user.setOtpCode(
-                hashOtp(email, OtpPurpose.FORGOT_PASSWORD, otpCode)
-        );
-
-        // Thiết lập mục đích và thời hạn OTP
-        user.setOtpPurpose(OtpPurpose.FORGOT_PASSWORD);
-        user.setOtpExpiresAt(
-                now.plus(Duration.ofMinutes(5))
-        );
-
-        // Reset số lần nhập OTP sai khi cấp mã mới
+        user.setOtpCode(hashOtp(user.getEmail(), purpose, code));
+        user.setOtpPurpose(purpose);
         user.setOtpFailedAttempts(0);
-
-        // Lưu thời điểm gửi OTP để giới hạn gửi lại
-        user.setOtpLastSentAt(now);
-
-        userRepository.save(user);
-
-        // Gửi OTP qua email
-        emailService.sendOtpEmail(
-                email,
-                otpCode,
-                OtpPurpose.FORGOT_PASSWORD
-        );
-
-        return "Mã OTP gồm 6 chữ số đã được gửi tới email của bạn";
+        return code;
     }
-    // Only pre-issuance OTP failures need their attempt count or cleanup committed.
+
+    private void startAccountOtpWindow(User user) {
+        Instant now = clock.instant();
+        user.setOtpExpiresAt(now.plusSeconds(ACCOUNT_OTP_LIFETIME_SECONDS));
+        user.setOtpLastSentAt(now);
+    }
+
+    // Only OTP failures that change the attempt count or clear stale state need to commit.
     private static final class OtpStateChanged extends AppException {
         private OtpStateChanged(ErrorCode errorCode) {
             super(errorCode);
@@ -234,132 +261,65 @@ public class AuthService {
             return true;
         }
 
-        // LUỒNG 2: QUÊN MẬT KHẨU (tạm giữ logic cũ)
         if (request.getPurpose() == OtpPurpose.FORGOT_PASSWORD) {
-
-            User user = userRepository.findByEmail(email)
-                    .orElseThrow(() ->
-                            new AppException(ErrorCode.USER_NOT_FOUND)
-                    );
-
-            validateOtp(
-                user,
-                inputOtp,
-                OtpPurpose.FORGOT_PASSWORD
-            );
-
+            validateOtp(lockedAccount(email), inputOtp, OtpPurpose.FORGOT_PASSWORD);
             return true;
         }
 
         throw new AppException(ErrorCode.INVALID_OTP_PURPOSE);
     }
-    @Transactional(noRollbackFor = AppException.class)
+
+    @Transactional(noRollbackFor = OtpStateChanged.class)
     public String resetPassword(ResetPasswordRequest request) {
-
         String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
-
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() ->
-                        new AppException(ErrorCode.USER_NOT_FOUND)
-                );
-
-        // Xác thực OTP dành riêng cho chức năng quên mật khẩu
-        validateOtp(
-                user,
-                request.getOtpCode().trim(),
-                OtpPurpose.FORGOT_PASSWORD
-        );
+        User user = lockedAccount(email);
+        validateOtp(user, request.getOtpCode().trim(), OtpPurpose.FORGOT_PASSWORD);
 
         if (passwordEncoder.matches(request.getNewPassword(), user.getPasswordHash())) {
             throw new AppException(ErrorCode.SAME_AS_OLD_PASSWORD);
         }
-
-        // Cập nhật mật khẩu mới bằng BCrypt
-        user.setPasswordHash(
-                passwordEncoder.encode(request.getNewPassword())
-        );
-
-        // Xóa thông tin OTP sau khi đặt lại mật khẩu thành công
-        user.setOtpCode(null);
-        user.setOtpExpiresAt(null);
-        user.setOtpPurpose(null);
-
-        // Reset số lần nhập OTP sai
-        user.setOtpFailedAttempts(0);
-
-        // Lưu thay đổi
-        userRepository.save(user);
-
-        log.info("Password reset successfully for user: {}", email);
-
+        updatePassword(user, request.getNewPassword());
         return "Đặt lại mật khẩu thành công";
     }
-    private boolean validateOtp(User user, String inputOtp, OtpPurpose expectedPurpose) {
 
-        // 1. Kiểm tra OTP có tồn tại và đủ thông tin không
-        if (user.getOtpCode() == null
-                || user.getOtpExpiresAt() == null
-                || user.getOtpPurpose() == null) {
+    private void updatePassword(User user, String password) {
+        user.setPasswordHash(passwordEncoder.encode(password));
+        clearAccountOtp(user);
+    }
+
+    private void validateOtp(User user, String inputOtp, OtpPurpose expectedPurpose) {
+        if (user.getOtpCode() == null || user.getOtpExpiresAt() == null || user.getOtpPurpose() == null) {
             throw new AppException(ErrorCode.OTP_NOT_FOUND);
         }
-
-        // 2. Kiểm tra OTP có đúng mục đích không
         if (user.getOtpPurpose() != expectedPurpose) {
             throw new AppException(ErrorCode.INVALID_OTP_PURPOSE);
         }
-
-        // 3. Kiểm tra OTP đã hết hạn chưa
         if (!clock.instant().isBefore(user.getOtpExpiresAt())) {
-
-            // Xóa OTP hết hạn
-            user.setOtpCode(null);
-            user.setOtpExpiresAt(null);
-            user.setOtpPurpose(null);
-            user.setOtpFailedAttempts(0);
-
+            clearAccountOtp(user);
             throw new OtpStateChanged(ErrorCode.OTP_EXPIRED);
         }
-
-        // 4. Kiểm tra số lần nhập sai đã đạt giới hạn chưa
-        if (user.getOtpFailedAttempts() >= 5) {
-
-            // Vô hiệu hóa OTP
-            user.setOtpCode(null);
-            user.setOtpExpiresAt(null);
-            user.setOtpPurpose(null);
-            user.setOtpFailedAttempts(0);
-
+        if (user.getOtpFailedAttempts() >= ACCOUNT_OTP_MAX_ATTEMPTS) {
+            clearAccountOtp(user);
             throw new OtpStateChanged(ErrorCode.OTP_MAX_ATTEMPTS_EXCEEDED);
         }
-
-        // 5. So sánh OTP nhập vào với HMAC đã lưu trong database
-       if (!matchesOtp(
-            user.getEmail(),
-            expectedPurpose,
-            inputOtp,
-            user.getOtpCode()
-        )) {
-
-            // Tăng số lần nhập sai
+        if (!matchesOtp(user.getEmail(), expectedPurpose, inputOtp, user.getOtpCode())) {
             int failedAttempts = user.getOtpFailedAttempts() + 1;
             user.setOtpFailedAttempts(failedAttempts);
-
-            // Nếu đã sai đủ 5 lần thì vô hiệu hóa OTP
-            if (failedAttempts >= 5) {
-                user.setOtpCode(null);
-                user.setOtpExpiresAt(null);
-                user.setOtpPurpose(null);
-                user.setOtpFailedAttempts(0);
-
+            if (failedAttempts >= ACCOUNT_OTP_MAX_ATTEMPTS) {
+                clearAccountOtp(user);
                 throw new OtpStateChanged(ErrorCode.OTP_MAX_ATTEMPTS_EXCEEDED);
             }
-
             throw new OtpStateChanged(ErrorCode.INVALID_OTP);
         }
-
-        // 6. OTP hợp lệ
-        return true;
     }
+
+    private void clearAccountOtp(User user) {
+        user.setOtpCode(null);
+        user.setOtpExpiresAt(null);
+        user.setOtpPurpose(null);
+        user.setOtpFailedAttempts(0);
+    }
+
     private String hashOtp(
             String email,
             OtpPurpose purpose,
