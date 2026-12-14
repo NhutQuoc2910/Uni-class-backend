@@ -416,6 +416,8 @@ public class ClassService {
         List<Material> materialEntities = materialRepository.findByCourseClassIdOrderByCreatedAtDesc(classId);
         List<ClassDetailResponse.MaterialItem> materials = new ArrayList<>();
         for (Material m : materialEntities) {
+            if ("ANNOUNCEMENT".equalsIgnoreCase(m.getFileType())
+                    || "URGENT_ANNOUNCEMENT".equalsIgnoreCase(m.getFileType())) continue;
             materials.add(new ClassDetailResponse.MaterialItem(
                     m.getId(),
                     m.getTitle(),

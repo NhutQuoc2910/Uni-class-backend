@@ -25,6 +25,9 @@ public class AssignmentSubmissionListResponse {
     private int notSubmittedCount;
     private List<SubmissionItem> submissions;
 
+    /** Lets updated Android clients refuse draft actions against older servers. */
+    public boolean isDraftActionsSupported() { return true; }
+
     @Data
     @NoArgsConstructor
     @AllArgsConstructor

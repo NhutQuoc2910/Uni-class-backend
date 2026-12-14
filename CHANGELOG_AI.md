@@ -60,3 +60,10 @@ SMTP retries are limited to ten attempts. Delivery can fail or produce duplicate
 - Isolate globally drained intent and pending email queues before and after each NotificationDeliveryPostgresIT case; cleanup is restricted to the disposable localhost uniclass_admin_test database. Preserve all existing access checks and mock assertions.
 - Delay automatic intent dispatch for all PostgreSQL CI test contexts and run test cases serially; explicitly disable SMTP for notification integration tests. No changes to runtime services, production deploy jobs or migrations.
 - CI reported 116/117 passing before this fix; full Maven/PostgreSQL rerun is required to verify it.
+
+## Backend V4.2 — Android regression follow-up
+- Based on V4.1 (V4 ZIP + CI isolation patch). Expose draftActionsSupported via additive getter on AssignmentSubmissionListResponse; Android V2 refuses writes against old server.
+- Exclude ANNOUNCEMENT and URGENT_ANNOUNCEMENT from class detail materials; retain existing announcements and permissions.
+- Durable notification read state is authoritative on authorized/live matching rows; retain existing access/grade/material/transient filters.
+- Extend class detail and notification read-state regression tests. Preserve 15 SQL migrations byte-for-byte, no new migration. Keep V4.1 draft, SMTP, schedule and Admin functionality.
+- Maven blocked by DNS; no deployment or production changes. See TEST_REPORT.md.

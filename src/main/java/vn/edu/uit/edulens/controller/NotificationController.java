@@ -62,7 +62,7 @@ public class NotificationController {
                 if (live == null || (grade && !"GRADE".equals(live.getCategory())) || !matched.add(legacyId)) continue;
                 result.add(new NotificationItemResponse(saved.getId(), live.getTitle(), live.getBody(),
                         live.getCourseCode(), grade ? saved.getCreatedAt() : live.getCreatedAt(), live.getCategory(),
-                        saved.isUnread() && live.isUnread()));
+                        saved.isUnread()));
             } else {
                 if (legacyId != null) matched.add(legacyId);
                 result.add(saved);

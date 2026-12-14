@@ -162,6 +162,14 @@ class NotificationDeliveryPostgresIT {
         String id = "evt-" + jdbc.queryForObject("select id from notification_event where recipient = ?", UUID.class, student.getEmail());
         mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(id));
+        mvc.perform(patch("/api/v1/notifications/{id}/read", id).with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").value(true));
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].unread").value(false));
+        mvc.perform(patch("/api/v1/notifications/{id}/read", id).param("unread", "true").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").value(true));
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].unread").value(true));
 
         notifications.notifyUser(student.getEmail(), course.getId(), "New notice", "Private", Map.of("type", "GENERAL"));
         members.delete(membership);

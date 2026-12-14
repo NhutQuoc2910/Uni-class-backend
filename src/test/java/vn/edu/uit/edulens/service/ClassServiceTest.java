@@ -245,7 +245,11 @@ class ClassServiceTest {
 
         when(courseClassRepository.findById(classId)).thenReturn(Optional.of(sampleClass));
         when(classMemberRepository.countByCourseClassId(classId)).thenReturn(40L);
-        when(materialRepository.findByCourseClassIdOrderByCreatedAtDesc(classId)).thenReturn(List.of(mat));
+        Material notice = Material.builder().id(UUID.randomUUID()).courseClass(sampleClass)
+                .title("Notice").fileType("ANNOUNCEMENT").fileUrl("Message").createdAt(Instant.now()).build();
+        Material urgent = Material.builder().id(UUID.randomUUID()).courseClass(sampleClass)
+                .title("Urgent").fileType("URGENT_ANNOUNCEMENT").fileUrl("Urgent message").createdAt(Instant.now()).build();
+        when(materialRepository.findByCourseClassIdOrderByCreatedAtDesc(classId)).thenReturn(List.of(mat, notice, urgent));
         when(assignmentRepository.findByCourseClassIdOrderByDeadlineAsc(classId)).thenReturn(List.of(assign));
         when(submissionRepository.findByAssignmentIdAndStudentId(assign.getId(), studentId)).thenReturn(Optional.of(sub));
         when(attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(classId)).thenReturn(List.of(session1, session2));
@@ -264,7 +268,7 @@ class ClassServiceTest {
         assertEquals(1, detail.getAssignments().size());
         assertTrue(detail.getAssignments().get(0).isSubmitted());
         assertEquals(9.5, detail.getAssignments().get(0).getScore());
-        assertEquals(2, detail.getAnnouncements().size());
+        assertEquals(4, detail.getAnnouncements().size());
         assertEquals(2, detail.getAttendanceRecords().size());
         assertEquals("PRESENT", detail.getAttendanceRecords().get(0).getStatus());
         assertEquals("ABSENT", detail.getAttendanceRecords().get(1).getStatus());
