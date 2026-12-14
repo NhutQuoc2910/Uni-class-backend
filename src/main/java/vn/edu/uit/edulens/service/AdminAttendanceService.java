@@ -11,7 +11,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import vn.edu.uit.edulens.dto.response.LiveAttendanceSessionResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminAttendanceSessionDetailResponse;
 import vn.edu.uit.edulens.dto.response.admin.AdminAttendanceSessionItem;
 import vn.edu.uit.edulens.dto.response.admin.AdminAttendanceSummaryResponse;
@@ -56,7 +55,6 @@ public class AdminAttendanceService {
     private final AttendanceSessionRepository sessions;
     private final AttendanceRecordRepository records;
     private final ClassMemberRepository members;
-    private final AttendanceService attendanceService;
     private final Clock clock;
 
     @Autowired
@@ -64,10 +62,9 @@ public class AdminAttendanceService {
             CourseClassRepository classes,
             AttendanceSessionRepository sessions,
             AttendanceRecordRepository records,
-            ClassMemberRepository members,
-            AttendanceService attendanceService
+            ClassMemberRepository members
     ) {
-        this(classes, sessions, records, members, attendanceService, Clock.system(ZoneId.of("Asia/Ho_Chi_Minh")));
+        this(classes, sessions, records, members, Clock.system(ZoneId.of("Asia/Ho_Chi_Minh")));
     }
 
     AdminAttendanceService(
@@ -75,14 +72,12 @@ public class AdminAttendanceService {
             AttendanceSessionRepository sessions,
             AttendanceRecordRepository records,
             ClassMemberRepository members,
-            AttendanceService attendanceService,
             Clock clock
     ) {
         this.classes = classes;
         this.sessions = sessions;
         this.records = records;
         this.members = members;
-        this.attendanceService = attendanceService;
         this.clock = clock;
     }
 
@@ -284,27 +279,6 @@ public class AdminAttendanceService {
                 session.getRadiusMeters(),
                 attendees
         );
-    }
-
-    @Transactional
-    public AdminAttendanceSessionItem closeSession(UUID sessionId) {
-        AttendanceSession session = sessions.findForUpdateById(sessionId)
-                .orElseThrow(() -> new AppException(ErrorCode.SESSION_NOT_FOUND));
-
-        if (session.getStatus() != SessionStatus.CLOSED) {
-            AttendanceService.markClosed(session, clock.instant());
-            attendanceService.freezeRoster(session);
-            AttendanceSession saved = sessions.saveAndFlush(session);
-            session = saved != null ? saved : session;
-            LiveAttendanceSessionResponse payload = attendanceService.toLiveSessionResponse(session);
-            attendanceService.broadcastLiveSessionAfterCommit(session.getId(), payload);
-        }
-
-        var totals = sessions.summarizeClosedAttendanceBySessionIds(List.of(session.getId()))
-                .stream().findFirst().orElse(null);
-        long present = totals != null ? totals.getPresentCount() : 0L;
-        long expected = totals != null ? totals.getExpectedCount() : 0L;
-        return toSessionItem(session, present, expected, false);
     }
 
     @Transactional(readOnly = true)

@@ -30,12 +30,18 @@ public class SemesterArchiveService {
     private final AttendanceSessionRepository sessions;
     private final AttendanceService attendance;
     private final Clock clock;
+    private final AdminAuditService audit;
 
     @Transactional
-    public AdminSemesterArchiveResponse archiveNow(UUID id) {
+    public AdminSemesterArchiveResponse archiveNow(UUID actorId, UUID id) {
         Semester semester = semesters.findForUpdateById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.SEMESTER_NOT_FOUND));
-        return semester.getStatus() == SemesterStatus.ARCHIVED ? NO_CHANGES : archiveLocked(semester);
+        if (semester.getStatus() == SemesterStatus.ARCHIVED) {
+            return NO_CHANGES;
+        }
+        var result = archiveLocked(semester);
+        audit.record(actorId, "SEMESTER", id.toString(), "ARCHIVE", List.of("status", "archivedAt"));
+        return result;
     }
 
     @Transactional

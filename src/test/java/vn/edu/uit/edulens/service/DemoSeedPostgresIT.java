@@ -1,8 +1,11 @@
 package vn.edu.uit.edulens.service;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -28,6 +31,7 @@ class DemoSeedPostgresIT {
     @Autowired private UserRepository users;
     @Autowired private CourseClassRepository classes;
     @Autowired private PasswordEncoder passwordEncoder;
+    @Autowired private JdbcTemplate jdbc;
 
     @DynamicPropertySource
     static void useDisposableDatabase(DynamicPropertyRegistry registry) {
@@ -60,6 +64,20 @@ class DemoSeedPostgresIT {
 
             assertThat(classes.findByLecturerId(lecturer.getId())).hasSameElementsAs(originalClasses)
                     .allSatisfy(course -> assertThat(course.getAcademicSemester().getId()).isEqualTo(semesterId));
+        } finally {
+            seeder.setSeedEnabled(false);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"major-information-systems", "faculty-information-systems"})
+    void skipsDemoSeedWhenARequiredUnitIsArchived(String archivedKey) {
+        jdbc.update("UPDATE academic_units SET archived_at = now() WHERE unit_key = ?", archivedKey);
+        seeder.setSeedEnabled(true);
+        try {
+            seeder.seed();
+            assertThat(users.findByEmail("lecturer@uit.edu.vn")).isEmpty();
+            assertThat(users.findByEmail("student1@uit.edu.vn")).isEmpty();
         } finally {
             seeder.setSeedEnabled(false);
         }

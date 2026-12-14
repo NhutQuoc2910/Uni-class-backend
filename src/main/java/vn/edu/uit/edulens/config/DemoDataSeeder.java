@@ -32,6 +32,7 @@ public class DemoDataSeeder {
     private final AttendanceSessionRepository attendanceSessionRepository;
     private final AttendanceRecordRepository attendanceRecordRepository;
     private final AcademicCodeIssuer academicCodeIssuer;
+    private final AcademicUnitRepository academicUnits;
     private final PasswordEncoder passwordEncoder;
 
     @Value("${app.demo.seed-enabled:false}")
@@ -47,10 +48,12 @@ public class DemoDataSeeder {
         this.seedEnabled = seedEnabled;
     }
 
+    private static final String STUDENT_UNIT = "major-information-systems";
+    private static final String LECTURER_UNIT = "faculty-information-systems";
     private static final String DEMO_PDF_URL = "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf";
 
     private User saveAcademicUser(User user) {
-        String unitKey = user.getRole() == Role.ROLE_STUDENT ? "major-information-systems" : "faculty-information-systems";
+        String unitKey = user.getRole() == Role.ROLE_STUDENT ? STUDENT_UNIT : LECTURER_UNIT;
         academicCodeIssuer.issue(user, unitKey, Instant.now());
         return userRepository.save(user);
     }
@@ -69,6 +72,11 @@ public class DemoDataSeeder {
 
         if (requireConfiguredPasswords && demoAccountPassword.isBlank()) {
             throw new IllegalStateException("Set DEMO_ACCOUNT_PASSWORD before seeding demo accounts");
+        }
+        if (academicUnits.findActive(Role.ROLE_LECTURER, LECTURER_UNIT, true).isEmpty()
+                || academicUnits.findActive(Role.ROLE_STUDENT, STUDENT_UNIT, true).isEmpty()) {
+            log.warn("Skipping demo data seeding because a required academic unit is unavailable.");
+            return;
         }
         log.info("Starting demo data seeding...");
         String encodedPassword = passwordEncoder.encode(demoAccountPassword.isBlank() ? "Demo@123" : demoAccountPassword);

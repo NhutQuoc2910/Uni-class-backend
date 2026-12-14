@@ -74,6 +74,14 @@ Chạy Web Admin hoặc build Android trỏ về backend này theo README của 
 
 CD dùng project `uni-class-backend` và tệp `$HOME/.config/uniclass/backend-self-hosted.env`. [Workflow CI/CD](.github/workflows/ci-cd.yml) xác minh cấu hình, volume, Flyway và HTTPS. CI bổ sung `compose.postgres-test.yml` để Maven truy cập PostgreSQL thử qua localhost.
 
+### Phát hành quản trị dữ liệu nghiệp vụ (V13)
+
+Trong cửa sổ phát hành đã duyệt, áp dụng V13 bằng Flyway, xác nhận `validate` và `info`, rồi cập nhật Backend trước Web Admin. Web Admin mới dùng V13 để cấp và lưu trữ tài khoản, quản lý danh mục và đọc nhật ký. Tài khoản do admin cấp có thể đăng nhập Android bằng Gmail và mật khẩu đã cấp. Tự đăng ký và đặt lại mật khẩu tiếp tục dùng OTP.
+
+Kiểm tra một trang quản trị và APK sau khi cập nhật. Backend mới trả `403` cho thao tác chốt phiên điểm danh từ tab Admin cũ. Giảng viên phụ trách vẫn chốt sớm được và job tiếp tục tự chốt phiên đến hạn.
+
+Khi cần quay lui riêng giao diện, giữ Backend và V13 đang chạy rồi chuyển Web Admin về bản trước. Đối chiếu dữ liệu mới tạo và nhật ký trước khi mở lại thao tác ghi. Nếu Backend đã ghi dữ liệu mới, sửa tiếp trên bản hiểu V13 để giữ các thay đổi. Chỉ khôi phục đồng bộ PostgreSQL, uploads và image khi cần phục hồi từ bản sao lưu.
+
 ### Phát hành học kỳ và ghi danh công khai (V9–V9.2)
 
 Đối chiếu SHA Backend, Web Admin và APK đã nghiệm thu trước khi mở cửa sổ bảo trì. Giữ nguyên `V7` và `V8` của thông báo đã được ghi nhận trên VPS. Triển khai Backend thông báo với `V8.1` trước, sau đó là Backend học kỳ với `V9–V9.2`, rồi cập nhật Web Admin và APK. Bản `main` dùng cho đợt học kỳ phải chứa cả tiến trình xử lý thông báo từ PR #11. Workflow của bản phát hành dùng `FLYWAY_DEPLOY_MODE=migrate` trước khi thay container Backend. Kỳ được backfill có trạng thái cần xác nhận lịch. Admin xem lại các kỳ này trước khi bật tự lưu trữ.

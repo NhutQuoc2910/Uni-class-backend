@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 
+import static vn.edu.uit.edulens.AdminPrincipalFixture.adminPrincipal;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -64,8 +65,8 @@ class SemesterCatalogPostgresIT {
 
     @Test
     void defaultPicksCurrentBeforeNearestUpcomingAtVietnamMidnight() {
-        var upcoming = service.create(input("Next", TODAY.plusDays(1), ARCHIVE));
-        var current = service.create(input("Current", TODAY, ARCHIVE));
+        var upcoming = service.create(UUID.randomUUID(), input("Next", TODAY.plusDays(1), ARCHIVE));
+        var current = service.create(UUID.randomUUID(), input("Current", TODAY, ARCHIVE));
         var legacy = semesters.saveAndFlush(Semester.builder().name("Unconfigured").status(SemesterStatus.ACTIVE).build());
 
         assertThat(service.listAdmin(null, true)).extracting(view -> view.id())
@@ -80,8 +81,8 @@ class SemesterCatalogPostgresIT {
 
     @Test
     void normalizationAndDuplicateRejectionShareTheDatabaseKey() {
-        assertThat(service.create(input("  HKXX(2032-2033)\t", TODAY, ARCHIVE)).name()).isEqualTo("HKXX 2032-2033");
-        assertThatThrownBy(() -> service.create(input("hkxx 2032-2033", TODAY, ARCHIVE)))
+        assertThat(service.create(UUID.randomUUID(), input("  HKXX(2032-2033)\t", TODAY, ARCHIVE)).name()).isEqualTo("HKXX 2032-2033");
+        assertThatThrownBy(() -> service.create(UUID.randomUUID(), input("hkxx 2032-2033", TODAY, ARCHIVE)))
                 .isInstanceOfSatisfying(AppException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.SEMESTER_ALREADY_EXISTS));
     }
@@ -90,7 +91,7 @@ class SemesterCatalogPostgresIT {
     void legacyConfirmationRequiresFutureArchive() {
         var legacy = semesters.saveAndFlush(Semester.builder().name("Legacy").status(SemesterStatus.ACTIVE).build());
         var request = new AdminSemesterRequest("Legacy", TODAY.minusDays(1), TODAY, OPEN.minusSeconds(3600), OPEN, NOW);
-        assertThatThrownBy(() -> service.update(legacy.getId(), request))
+        assertThatThrownBy(() -> service.update(UUID.randomUUID(), legacy.getId(), request))
                 .isInstanceOfSatisfying(AppException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
     }
@@ -100,7 +101,7 @@ class SemesterCatalogPostgresIT {
         var semester = createSemester("Before rename");
         var active = course(semester, "RENAME-A", ClassStatus.ACTIVE, null, null);
         var archived = course(semester, "RENAME-B", ClassStatus.ARCHIVED, null, null);
-        var updated = service.update(semester.getId(), input("After rename", TODAY, ARCHIVE));
+        var updated = service.update(UUID.randomUUID(), semester.getId(), input("After rename", TODAY, ARCHIVE));
 
         assertThat(updated.id()).isEqualTo(semester.getId());
         assertThat(updated.classCount()).isEqualTo(2);
@@ -113,7 +114,7 @@ class SemesterCatalogPostgresIT {
     void shorterArchiveRejectsConflictingClassWindow() {
         var semester = createSemester("Semester with own window");
         course(semester, "WINDOW", ClassStatus.ACTIVE, CLOSE, ARCHIVE);
-        assertThatThrownBy(() -> service.update(semester.getId(), input(semester.getName(), TODAY, ARCHIVE.minusSeconds(1))))
+        assertThatThrownBy(() -> service.update(UUID.randomUUID(), semester.getId(), input(semester.getName(), TODAY, ARCHIVE.minusSeconds(1))))
                 .isInstanceOfSatisfying(AppException.class, error -> {
                     assertThat(error.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
                     assertThat(error.getMessage()).contains("WINDOW");
@@ -125,15 +126,15 @@ class SemesterCatalogPostgresIT {
         var empty = createSemester("Empty");
         var used = createSemester("Used");
         course(used, "STILL-USED", ClassStatus.ACTIVE, null, null);
-        mvc.perform(delete("/api/v1/admin/semesters/{id}", empty.getId()).with(user("admin").roles("ADMIN")))
+        mvc.perform(delete("/api/v1/admin/semesters/{id}", empty.getId()).with(adminPrincipal()))
                 .andExpect(status().isOk());
         assertThat(semesters.existsById(empty.getId())).isFalse();
-        mvc.perform(delete("/api/v1/admin/semesters/{id}", used.getId()).with(user("admin").roles("ADMIN")))
+        mvc.perform(delete("/api/v1/admin/semesters/{id}", used.getId()).with(adminPrincipal()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(40903));
     }
 
     private Semester createSemester(String name) {
-        var response = service.create(input(name, TODAY, ARCHIVE));
+        var response = service.create(UUID.randomUUID(), input(name, TODAY, ARCHIVE));
         return semesters.findById(response.id()).orElseThrow();
     }
 

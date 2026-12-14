@@ -45,6 +45,9 @@ public class User {
     @Builder.Default
     private UserStatus status = UserStatus.ACTIVE;
 
+    @Column(name = "archived_at")
+    private Instant archivedAt;
+
     @Column(name = "avatar_url")
     private String avatarUrl;
 

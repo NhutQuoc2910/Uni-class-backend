@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.edu.uit.edulens.dto.response.admin.AdminClassResponse;
 import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
+import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.SemesterStatus;
 import vn.edu.uit.edulens.entity.enums.SessionStatus;
 import vn.edu.uit.edulens.entity.enums.VisibilityOverride;
@@ -14,8 +15,11 @@ import vn.edu.uit.edulens.exception.ErrorCode;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
+import vn.edu.uit.edulens.repository.UserRepository;
 
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -26,9 +30,11 @@ public class AdminClassArchiveService {
     private final ClassMemberRepository members;
     private final AttendanceSessionRepository sessions;
     private final Clock clock;
+    private final UserRepository users;
+    private final AdminAuditService audit;
 
     @Transactional
-    public AdminClassResponse archive(UUID classId) {
+    public AdminClassResponse archive(UUID actorId, UUID classId) {
         CourseClass course = classes.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         if (course.getStatus() != ClassStatus.ARCHIVED) {
@@ -36,20 +42,38 @@ public class AdminClassArchiveService {
                 throw new AppException(ErrorCode.ATTENDANCE_SESSION_OPEN);
             }
             course.setStatus(ClassStatus.ARCHIVED);
+            audit.record(actorId, "CLASS", classId.toString(), "ARCHIVE", List.of("status"));
         }
         return AdminClassResponse.from(course, members.countByCourseClassId(classId), clock.instant());
     }
 
     @Transactional
-    public AdminClassResponse restore(UUID classId) {
+    public AdminClassResponse restore(UUID actorId, UUID classId, UUID replacementId) {
         CourseClass course = classes.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-        if (course.getStatus() != ClassStatus.ACTIVE) {
+        if (course.getStatus() == ClassStatus.ARCHIVED) {
+            var changed = new ArrayList<String>();
+            UUID currentId = course.getLecturer().getId();
+            if (replacementId == null) {
+                users.lockUnarchivedLecturer(currentId)
+                        .orElseThrow(() -> new AppException(ErrorCode.ARCHIVED_LECTURER_REQUIRES_REPLACEMENT));
+            } else {
+                users.lockActiveClassAccount(replacementId, Role.ROLE_LECTURER.name())
+                        .orElseThrow(() -> new AppException(ErrorCode.INVALID_INPUT, "Vui lòng chọn giảng viên đang hoạt động"));
+                if (!currentId.equals(replacementId)) {
+                    course.setLecturer(users.getReferenceById(replacementId));
+                    changed.add("lecturerId");
+                }
+            }
             course.setStatus(ClassStatus.ACTIVE);
-        }
-        var semester = course.getAcademicSemester();
-        if (semester != null && semester.getStatus() == SemesterStatus.ARCHIVED) {
-            course.setVisibilityOverride(VisibilityOverride.FORCE_PRIVATE);
+            changed.add("status");
+            var semester = course.getAcademicSemester();
+            if (semester != null && semester.getStatus() == SemesterStatus.ARCHIVED
+                    && course.getVisibilityOverride() != VisibilityOverride.FORCE_PRIVATE) {
+                course.setVisibilityOverride(VisibilityOverride.FORCE_PRIVATE);
+                changed.add("visibilityOverride");
+            }
+            audit.record(actorId, "CLASS", classId.toString(), "RESTORE", changed);
         }
         return AdminClassResponse.from(course, members.countByCourseClassId(classId), clock.instant());
     }

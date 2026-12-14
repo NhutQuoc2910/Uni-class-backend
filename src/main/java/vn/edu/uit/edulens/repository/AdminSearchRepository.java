@@ -23,7 +23,7 @@ public class AdminSearchRepository {
             candidates(kind, id, title, subtitle, codes, name, class_code, class_name, opened) as (
                 select 'USER', id, full_name, email, array[email, student_id, lecturer_id],
                        full_name, null::text, null::text, null::timestamptz
-                from users where role in ('ROLE_STUDENT', 'ROLE_LECTURER')
+                from users where role in ('ROLE_STUDENT', 'ROLE_LECTURER') and archived_at is null
                 union all
                 select 'CLASS', id, name, concat_ws(' · ', code, semester), array[code],
                        name, null, null, null

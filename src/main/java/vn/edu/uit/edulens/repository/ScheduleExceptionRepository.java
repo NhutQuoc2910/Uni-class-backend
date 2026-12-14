@@ -1,5 +1,8 @@
 package vn.edu.uit.edulens.repository;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -34,6 +37,9 @@ public interface ScheduleExceptionRepository
             ScheduleExceptionType type,
             ScheduleExceptionStatus status
     );
+
+    @EntityGraph(attributePaths = "courseClass")
+    Page<ScheduleException> findByCourseClassIdAndStatus(UUID classId, ScheduleExceptionStatus status, Pageable page);
 
     List<ScheduleException> findByCourseClassIdOrderByOriginalDateDesc(UUID classId);
 

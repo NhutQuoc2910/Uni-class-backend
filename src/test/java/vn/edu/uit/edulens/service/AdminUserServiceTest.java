@@ -43,7 +43,7 @@ class AdminUserServiceTest {
         CourseClassRepository courseClasses = mock(CourseClassRepository.class);
         when(users.findAll(any(Specification.class), any(Pageable.class))).thenReturn(Page.empty());
 
-        AdminUserService service = new AdminUserService(users, classMembers, courseClasses);
+        AdminUserService service = new AdminUserService(users, classMembers, courseClasses, mock(AdminAuditService.class), java.time.Clock.systemUTC());
         service.listUsers(" GV009 ", null, null, 0, 20);
 
         ArgumentCaptor<Specification<User>> specCaptor = ArgumentCaptor.forClass(Specification.class);
@@ -106,7 +106,7 @@ class AdminUserServiceTest {
         when(users.findById(adminUuid)).thenReturn(Optional.of(admin));
         when(courseClasses.countByLecturerId(lecturerUuid)).thenReturn(4L);
 
-        AdminUserService service = new AdminUserService(users, classMembers, courseClasses);
+        AdminUserService service = new AdminUserService(users, classMembers, courseClasses, mock(AdminAuditService.class), java.time.Clock.systemUTC());
         AdminUserDetailResponse detail = service.getUserDetail(lecturerUuid);
 
         assertThat(detail.id()).isEqualTo(lecturerUuid);

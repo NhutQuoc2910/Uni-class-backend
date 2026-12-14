@@ -20,11 +20,14 @@ import vn.edu.uit.edulens.repository.SemesterRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+
+import static vn.edu.uit.edulens.service.AdminAuditService.addChangedField;
 
 @Service
 @RequiredArgsConstructor
@@ -38,6 +41,7 @@ public class SemesterService {
     private final SemesterRepository semesters;
     private final CourseClassRepository classes;
     private final Clock clock;
+    private final AdminAuditService audit;
 
     @Transactional(readOnly = true)
     public List<AdminSemesterResponse> listAdmin(SemesterStatus status, boolean selectableOnly) {
@@ -68,15 +72,17 @@ public class SemesterService {
     }
 
     @Transactional
-    public AdminSemesterResponse create(AdminSemesterRequest request) {
+    public AdminSemesterResponse create(UUID actorId, AdminSemesterRequest request) {
         Instant now = clock.instant();
         Semester semester = Semester.builder().createdAt(now).build();
         applyConfiguration(semester, request, now);
-        return response(save(semester), now, 0, 0, false);
+        Semester created = save(semester);
+        audit.record(actorId, "SEMESTER", created.getId().toString(), "CREATE", List.of());
+        return response(created, now, 0, 0, false);
     }
 
     @Transactional
-    public AdminSemesterResponse update(UUID id, AdminSemesterRequest request) {
+    public AdminSemesterResponse update(UUID actorId, UUID id, AdminSemesterRequest request) {
         Semester semester = findForUpdate(id);
         if (semester.getStatus() == SemesterStatus.ARCHIVED) {
             throw new AppException(ErrorCode.SEMESTER_ARCHIVED);
@@ -86,6 +92,7 @@ public class SemesterService {
         if (!ClassEnrollmentPolicy.isConfigured(semester) && !request.autoArchiveAt().isAfter(now)) {
             throw new AppException(ErrorCode.INVALID_INPUT, "Mốc lưu trữ khi xác nhận kỳ cũ phải ở tương lai");
         }
+        var previous = response(semester, now, 0, 0, false);
         applyConfiguration(semester, request, now);
         long activeClassCount = 0;
         for (CourseClass course : courses) {
@@ -102,16 +109,29 @@ public class SemesterService {
                 course.setSemester(semester.getName());
             }
         }
-        return response(save(semester), now, courses.size(), activeClassCount, false);
+        var updated = response(save(semester), now, courses.size(), activeClassCount, false);
+        var changed = new ArrayList<String>();
+        addChangedField(changed, "name", previous.name(), updated.name());
+        addChangedField(changed, "startDate", previous.startDate(), updated.startDate());
+        addChangedField(changed, "endDate", previous.endDate(), updated.endDate());
+        addChangedField(changed, "enrollmentOpenAt", previous.enrollmentOpenAt(), updated.enrollmentOpenAt());
+        addChangedField(changed, "enrollmentCloseAt", previous.enrollmentCloseAt(), updated.enrollmentCloseAt());
+        addChangedField(changed, "autoArchiveAt", previous.autoArchiveAt(), updated.autoArchiveAt());
+        addChangedField(changed, "status", previous.status(), updated.status());
+        if (!changed.isEmpty()) {
+            audit.record(actorId, "SEMESTER", id.toString(), "UPDATE", changed);
+        }
+        return updated;
     }
 
     @Transactional
-    public void delete(UUID id) {
+    public void delete(UUID actorId, UUID id) {
         Semester semester = findForUpdate(id);
         if (classes.existsByAcademicSemesterId(id)) {
             throw new AppException(ErrorCode.SEMESTER_IN_USE);
         }
         semesters.delete(semester);
+        audit.record(actorId, "SEMESTER", id.toString(), "DELETE", List.of());
     }
 
     @Transactional

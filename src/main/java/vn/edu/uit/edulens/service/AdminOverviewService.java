@@ -127,13 +127,13 @@ public class AdminOverviewService {
         LocalDate firstWeekStart = currentWeekStart.minusWeeks(SPARKLINE_WEEKS - 1L);
         Instant firstWeekInstant = firstWeekStart.atStartOfDay(VN_ZONE).toInstant();
 
-        long studentCount = users.countByRole(Role.ROLE_STUDENT);
-        long lecturerCount = users.countByRole(Role.ROLE_LECTURER);
+        long studentCount = users.countByRoleAndArchivedAtIsNull(Role.ROLE_STUDENT);
+        long lecturerCount = users.countByRoleAndArchivedAtIsNull(Role.ROLE_LECTURER);
         long userCount = studentCount + lecturerCount;
-        long lockedUserCount = users.countByRoleInAndStatus(MANAGED_ROLES, UserStatus.LOCKED);
+        long lockedUserCount = users.countByRoleInAndStatusAndArchivedAtIsNull(MANAGED_ROLES, UserStatus.LOCKED);
         long activeUserCount = Math.max(0L, userCount - lockedUserCount);
         List<WeeklyCountPoint> weeklyNewUsers = bucketByWeek(
-                users.findCreatedAtByRoleInAndCreatedAtGreaterThanEqual(MANAGED_ROLES, firstWeekInstant),
+                users.findUnarchivedCreatedAtByRoleSince(MANAGED_ROLES, firstWeekInstant),
                 firstWeekStart
         );
 

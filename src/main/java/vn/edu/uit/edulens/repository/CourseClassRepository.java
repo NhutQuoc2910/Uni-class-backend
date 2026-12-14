@@ -37,6 +37,7 @@ public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>,
     List<CourseClass> findEnrollmentCandidates(UUID semesterId, String pattern);
 
     long countByLecturerId(UUID lecturerId);
+    boolean existsByLecturerIdAndStatus(UUID lecturerId, ClassStatus status);
     boolean existsByInviteCode(String inviteCode);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from CourseClass c where c.id = :id")

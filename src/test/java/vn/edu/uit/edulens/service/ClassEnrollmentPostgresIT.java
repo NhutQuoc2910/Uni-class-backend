@@ -31,6 +31,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static vn.edu.uit.edulens.AdminPrincipalFixture.adminPrincipal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -129,7 +130,7 @@ class ClassEnrollmentPostgresIT {
         var active = course("FORCE", "Force open", 2, VisibilityOverride.FORCE_PUBLIC);
         var archived = course("ARC", "Archived", 2, VisibilityOverride.AUTO);
         add(archived, student, false).andExpect(status().isOk());
-        mvc.perform(put(ADMIN_CLASSES + "/{id}/archive", archived.getId()).with(user("admin").roles("ADMIN")))
+        mvc.perform(put(ADMIN_CLASSES + "/{id}/archive", archived.getId()).with(adminPrincipal()))
                 .andExpect(status().isOk());
         now.set(CLOSE);
         catalog(student, "force").andExpect(jsonPath("$.data.length()").value(1));
@@ -288,7 +289,7 @@ class ClassEnrollmentPostgresIT {
                 {"semesterId":"%s","lecturerId":"%s","code":"CAP","name":"Change capacity","maxStudents":1}
                 """.formatted(semester.getId(), lecturer.getId());
         whileRequestIsBlocked(() -> mvc.perform(put(ADMIN_CLASSES + "/{id}", change.getId())
-                        .with(user("admin").roles("ADMIN")).contentType(MediaType.APPLICATION_JSON).content(capacity))
+                        .with(adminPrincipal()).contentType(MediaType.APPLICATION_JSON).content(capacity))
                         .andExpect(status().isOk()),
                 () -> enroll(change, student), () -> {})
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(40904));
@@ -296,7 +297,7 @@ class ClassEnrollmentPostgresIT {
 
         var deleted = course("DELETE", "Delete empty", 1, VisibilityOverride.AUTO);
         whileRequestIsBlocked(() -> mvc.perform(delete(ADMIN_CLASSES + "/{id}", deleted.getId())
-                        .with(user("admin").roles("ADMIN"))).andExpect(status().isOk()),
+                        .with(adminPrincipal())).andExpect(status().isOk()),
                 () -> enroll(deleted, student), () -> {})
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value(40402));
         assertThat(classes.existsById(deleted.getId())).isFalse();
@@ -313,7 +314,7 @@ class ClassEnrollmentPostgresIT {
                 """.formatted(semester.getId(), replacement.getId());
 
         whileRequestIsBlocked(() -> mvc.perform(put(ADMIN_CLASSES + "/{id}", course.getId())
-                        .with(user("admin").roles("ADMIN")).contentType(MediaType.APPLICATION_JSON).content(updatedClass))
+                        .with(adminPrincipal()).contentType(MediaType.APPLICATION_JSON).content(updatedClass))
                         .andExpect(status().isOk()),
                 () -> asAccount(delete(CLASSES + "/{classId}/assignments/{assignmentId}", course.getId(), assignment.getId()), lecturer),
                 () -> {}).andExpect(status().isForbidden());
@@ -458,7 +459,7 @@ class ClassEnrollmentPostgresIT {
         enroll(course, student).andExpect(status().isOk()).andExpect(jsonPath("$.data.progress").value(100));
         remove(course, student).andExpect(status().isOk());
         detail(course, student).andExpect(status().isForbidden());
-        mvc.perform(delete(ADMIN_CLASSES + "/{id}", course.getId()).with(user("admin").roles("ADMIN")))
+        mvc.perform(delete(ADMIN_CLASSES + "/{id}", course.getId()).with(adminPrincipal()))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40000));
         enroll(course, student).andExpect(status().isOk());
         detail(course, student).andExpect(status().isOk())
@@ -539,7 +540,7 @@ class ClassEnrollmentPostgresIT {
         String updated = """
                 {"semesterId":"%s","lecturerId":"%s","code":"%s","name":"%s","maxStudents":%d}
                 """.formatted(semester.getId(), replacement.getId(), course.getCode(), course.getName(), course.getMaxStudents());
-        mvc.perform(put(ADMIN_CLASSES + "/{id}", course.getId()).with(user("admin").roles("ADMIN"))
+        mvc.perform(put(ADMIN_CLASSES + "/{id}", course.getId()).with(adminPrincipal())
                         .contentType(MediaType.APPLICATION_JSON).content(updated))
                 .andExpect(status().isOk());
     }
@@ -574,7 +575,7 @@ class ClassEnrollmentPostgresIT {
     }
 
     private ResultActions add(CourseClass course, User account, boolean overCapacity) throws Exception {
-        return mvc.perform(post(ADMIN_CLASSES + "/{id}/members", course.getId()).with(user("admin").roles("ADMIN"))
+        return mvc.perform(post(ADMIN_CLASSES + "/{id}/members", course.getId()).with(adminPrincipal())
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"studentId":"%s","allowOverCapacity":%s}
                         """.formatted(account.getId(), overCapacity)));
@@ -582,7 +583,7 @@ class ClassEnrollmentPostgresIT {
 
     private ResultActions remove(CourseClass course, User account) throws Exception {
         return mvc.perform(delete(ADMIN_CLASSES + "/{id}/members/{studentId}", course.getId(), account.getId())
-                .with(user("admin").roles("ADMIN")));
+                .with(adminPrincipal()));
     }
 
     private ResultActions asAccount(MockHttpServletRequestBuilder request, User account) throws Exception {

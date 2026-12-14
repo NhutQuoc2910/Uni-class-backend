@@ -70,7 +70,7 @@ class ClassServiceTest {
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
                 attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
         enrollment = new ClassEnrollmentService(courseClassRepository, classMemberRepository, null, userRepository,
-                new ClassRosterService(courseClassRepository, classMemberRepository, attendance), classService,
+                new ClassRosterService(courseClassRepository, classMemberRepository, attendance, userRepository), classService,
                 Clock.fixed(ClassEnrollmentPolicyTest.OPEN, java.time.ZoneOffset.UTC));
         studentId = UUID.randomUUID();
         classId = UUID.randomUUID();
@@ -157,6 +157,7 @@ class ClassServiceTest {
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(sampleClass));
         when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(false);
         when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
+        when(userRepository.lockActiveClassAccount(studentId, Role.ROLE_STUDENT.name())).thenReturn(Optional.of(studentId));
         when(classMemberRepository.countByCourseClassId(classId)).thenReturn(10L);
         when(attendanceSessionRepository.countEligibleClosedSessions(classId, studentId)).thenReturn(0L);
         when(attendance.lockSessionsForRosterChange(classId))
@@ -185,6 +186,7 @@ class ClassServiceTest {
         sampleClass.setAcademicSemester(ClassEnrollmentPolicyTest.configuredSemester());
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(sampleClass));
         when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
+        when(userRepository.lockActiveClassAccount(studentId, Role.ROLE_STUDENT.name())).thenReturn(Optional.of(studentId));
         when(classMemberRepository.existsByCourseClassIdAndStudentId(classId, studentId)).thenReturn(true);
 
         AppException ex = assertThrows(AppException.class, () -> enrollment.enroll(studentId, classId));

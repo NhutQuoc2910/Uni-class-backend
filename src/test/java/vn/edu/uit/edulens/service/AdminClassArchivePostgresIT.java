@@ -109,11 +109,11 @@ class AdminClassArchivePostgresIT {
         UUID archivesLecturer = archivesCourse.getLecturer().getId();
 
         assertThat(runConcurrently(() -> attendance.openSession(opensFirst, opensRequest, opensLecturer),
-                () -> archive.archive(opensFirst))).isEqualTo(ErrorCode.ATTENDANCE_SESSION_OPEN);
+                () -> archive.archive(UUID.randomUUID(), opensFirst))).isEqualTo(ErrorCode.ATTENDANCE_SESSION_OPEN);
         assertThat(classes.findById(opensFirst).orElseThrow().getStatus()).isEqualTo(ClassStatus.ACTIVE);
         assertThat(sessions.countByCourseClassIdAndStatus(opensFirst, SessionStatus.OPEN)).isEqualTo(1);
 
-        assertThat(runConcurrently(() -> archive.archive(archivesFirst),
+        assertThat(runConcurrently(() -> archive.archive(UUID.randomUUID(), archivesFirst),
                 () -> attendance.openSession(archivesFirst, null, archivesLecturer))).isEqualTo(ErrorCode.CLASS_ARCHIVED);
         assertThat(classes.findById(archivesFirst).orElseThrow().getStatus()).isEqualTo(ClassStatus.ARCHIVED);
         assertThat(sessions.countByCourseClassIdAndStatus(archivesFirst, SessionStatus.OPEN)).isZero();
@@ -178,8 +178,8 @@ class AdminClassArchivePostgresIT {
         assertThat(enrolledStats.getOnTimeCount()).isGreaterThanOrEqualTo(0L);
 
         attendance.closeSession(open.getId(), course.getLecturer().getId());
-        archive.archive(course.getId());
-        archive.archive(course.getId());
+        archive.archive(UUID.randomUUID(), course.getId());
+        archive.archive(UUID.randomUUID(), course.getId());
         assertThat(records.findBySessionId(first.getId())).hasSize(3);
         assertThat(submissions.findByAssignmentId(assignment.getId())).hasSize(2);
         assertThat(queries.listClasses(" " + course.getCode().toLowerCase() + " ",
@@ -197,7 +197,7 @@ class AdminClassArchivePostgresIT {
                 User profile = users.findById(id).orElseThrow();
                 assertThat(profile.getStatus()).isEqualTo(UserStatus.ACTIVE);
                 try {
-                    executor.submit(() -> adminUsers.updateStatus(id, UserStatus.LOCKED)).get(10, TimeUnit.SECONDS);
+                    executor.submit(() -> adminUsers.updateStatus(UUID.randomUUID(), id, UserStatus.LOCKED)).get(10, TimeUnit.SECONDS);
                 } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
                     throw new AssertionError(exception);
@@ -233,13 +233,13 @@ class AdminClassArchivePostgresIT {
         AttendanceSession closed = newSession(course, Instant.parse("2026-11-01T08:00:00Z"), SessionStatus.CLOSED);
         record(closed, enrolled);
 
-        archive.archive(course.getId());
+        archive.archive(UUID.randomUUID(), course.getId());
         assertThrows(AppException.class, () -> enrollment.enroll(newcomer.getId(), course.getId()));
         assertThrows(AppException.class, () -> attendance.openSession(course.getId(), null, course.getLecturer().getId()));
 
-        var restored = archive.restore(course.getId());
+        var restored = archive.restore(UUID.randomUUID(), course.getId(), null);
         assertThat(restored.status()).isEqualTo(ClassStatus.ACTIVE);
-        assertThat(archive.restore(course.getId()).status()).isEqualTo(ClassStatus.ACTIVE);
+        assertThat(archive.restore(UUID.randomUUID(), course.getId(), null).status()).isEqualTo(ClassStatus.ACTIVE);
 
         enrollment.enroll(newcomer.getId(), course.getId());
         var live = attendance.openSession(course.getId(), currentOccurrence(course), course.getLecturer().getId());

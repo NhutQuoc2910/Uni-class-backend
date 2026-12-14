@@ -17,6 +17,7 @@ import vn.edu.uit.edulens.service.SemesterService;
 
 import java.util.UUID;
 
+import static vn.edu.uit.edulens.AdminPrincipalFixture.adminPrincipal;
 import static org.mockito.Mockito.when;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -36,7 +37,7 @@ class AdminSemesterControllerTest {
     void catalogRoleAndAuthenticationRules() throws Exception {
         mvc.perform(get("/api/v1/admin/semesters").with(user("lecturer").roles("LECTURER")))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/admin/semesters").with(user("admin").roles("ADMIN")))
+        mvc.perform(get("/api/v1/admin/semesters").with(adminPrincipal()))
                 .andExpect(status().isOk());
         mvc.perform(get("/api/v1/semesters")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/semesters").with(user("student").roles("STUDENT")))
@@ -45,7 +46,7 @@ class AdminSemesterControllerTest {
 
     @Test
     void malformedUuidEnumAndDateReturnInvalidInputEnvelope() throws Exception {
-        var admin = user("admin").roles("ADMIN");
+        var admin = adminPrincipal();
         mvc.perform(get("/api/v1/admin/semesters").param("status", "invalid").with(admin))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40000));
         mvc.perform(delete("/api/v1/admin/semesters/not-a-uuid").with(admin))
@@ -58,13 +59,13 @@ class AdminSemesterControllerTest {
     void archiveRequiresAdminAndReturnsBothCounts() throws Exception {
         UUID id = UUID.randomUUID();
         String url = "/api/v1/admin/semesters/{id}/archive";
-        when(archive.archiveNow(id)).thenReturn(new AdminSemesterArchiveResponse(2, 3));
+        when(archive.archiveNow(vn.edu.uit.edulens.AdminPrincipalFixture.ADMIN_ID, id)).thenReturn(new AdminSemesterArchiveResponse(2, 3));
         mvc.perform(post(url, id)).andExpect(status().isUnauthorized());
         mvc.perform(post(url, id).with(user("lecturer").roles("LECTURER")))
                 .andExpect(status().isForbidden());
         mvc.perform(post(url, id).with(user("student").roles("STUDENT")))
                 .andExpect(status().isForbidden());
-        mvc.perform(post(url, id).with(user("admin").roles("ADMIN")))
+        mvc.perform(post(url, id).with(adminPrincipal()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.archivedClassCount").value(2))
                 .andExpect(jsonPath("$.data.closedSessionCount").value(3));

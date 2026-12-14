@@ -626,7 +626,7 @@ public class ScheduleService {
         }
     }
 
-    private ScheduleExceptionResponse toExceptionResponse(
+    static ScheduleExceptionResponse toExceptionResponse(
             ScheduleException exception
     ) {
         CourseClass cc = exception.getCourseClass();
@@ -874,7 +874,7 @@ public class ScheduleService {
         List<ScheduleException> exceptions = scheduleExceptionRepository
                 .findByCourseClassIdInAndStatusOrderByOriginalDateDesc(classIds, ScheduleExceptionStatus.PUBLISHED);
         List<ScheduleExceptionResponse> scheduleExceptions = exceptions.stream()
-                .map(this::toExceptionResponse)
+                .map(ScheduleService::toExceptionResponse)
                 .collect(Collectors.toList());
 
         return SemesterScheduleResponse.builder()

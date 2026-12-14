@@ -95,6 +95,64 @@ class SchemaBootstrapPostgresIT {
         }
     }
 
+    @Test
+    void adminBusinessColumnsAndAuditGrantsAreAvailable() throws SQLException {
+        try (Connection connection = testConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                UUID lecturer = UUID.randomUUID();
+                insertCourse(connection, lecturer, UUID.randomUUID());
+                try (var statement = connection.prepareStatement("SELECT archived_at FROM users WHERE id = ?")) {
+                    statement.setObject(1, lecturer);
+                    try (var rows = statement.executeQuery()) {
+                        assertThat(rows.next()).isTrue();
+                        assertThat(rows.getObject(1)).isNull();
+                    }
+                }
+                try (var statement = connection.createStatement()) {
+                    assertThat(statement.executeUpdate("""
+                            UPDATE academic_units SET archived_at = now() WHERE unit_key = 'major-information-systems'
+                            """)).isOne();
+                    assertThat(statement.executeUpdate("""
+                            INSERT INTO academic_units (unit_key, role, unit_number, name)
+                            VALUES ('schema-probe-faculty', 'ROLE_LECTURER', 98, 'Schema probe')
+                            """)).isOne();
+                }
+                try (var insert = connection.prepareStatement("""
+                        INSERT INTO admin_audit_events (id, actor_id, target_id, resource_type, action, occurred_at, changed_fields)
+                        VALUES (gen_random_uuid(), ?, 'schema-probe-faculty', 'ACADEMIC_UNIT', 'CREATE', now(), ARRAY['name'])
+                        """)) {
+                    insert.setObject(1, lecturer);
+                    assertThat(insert.executeUpdate()).isOne();
+                }
+                try (var statement = connection.createStatement();
+                     var rows = statement.executeQuery("""
+                             SELECT has_table_privilege(current_user, 'admin_audit_events', 'UPDATE'),
+                                    has_table_privilege(current_user, 'admin_audit_events', 'DELETE'),
+                                    has_table_privilege(current_user, 'academic_units', 'DELETE'),
+                                    has_schema_privilege(current_user, 'public', 'CREATE'),
+                                    EXISTS (SELECT 1 FROM admin_audit_events WHERE target_id = 'schema-probe-faculty')
+                             """)) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getBoolean(1)).isFalse();
+                    assertThat(rows.getBoolean(2)).isFalse();
+                    assertThat(rows.getBoolean(3)).isFalse();
+                    assertThat(rows.getBoolean(4)).isFalse();
+                    assertThat(rows.getBoolean(5)).isTrue();
+                }
+                try (var statement = connection.prepareStatement("UPDATE users SET archived_at = now() WHERE id = ?")) {
+                    statement.setObject(1, lecturer);
+                    assertThatThrownBy(statement::executeUpdate).isInstanceOfSatisfying(SQLException.class, error -> {
+                        assertThat(error.getSQLState()).isEqualTo("23514");
+                        assertThat(error.getMessage()).contains("users_archived_must_be_locked");
+                    });
+                }
+            } finally {
+                connection.rollback();
+            }
+        }
+    }
+
     private Connection testConnection() throws SQLException {
         String url = System.getenv("ADMIN_TEST_DB_URL");
         if (url == null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/uniclass_admin_test")) {
