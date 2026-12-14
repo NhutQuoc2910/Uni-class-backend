@@ -122,15 +122,19 @@ class SemesterCatalogPostgresIT {
     }
 
     @Test
-    void deleteUsedSemesterReturns409AndEmptySemesterCanBeDeleted() throws Exception {
+    void deletesBothEmptyAndUsedSemesters() throws Exception {
         var empty = createSemester("Empty");
         var used = createSemester("Used");
-        course(used, "STILL-USED", ClassStatus.ACTIVE, null, null);
+        var active = course(used, "STILL-USED", ClassStatus.ACTIVE, null, null);
+        var archived = course(used, "ARCHIVED", ClassStatus.ARCHIVED, null, null);
         mvc.perform(delete("/api/v1/admin/semesters/{id}", empty.getId()).with(adminPrincipal()))
                 .andExpect(status().isOk());
         assertThat(semesters.existsById(empty.getId())).isFalse();
         mvc.perform(delete("/api/v1/admin/semesters/{id}", used.getId()).with(adminPrincipal()))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(40903));
+                .andExpect(status().isOk());
+        classes.flush();
+        assertThat(classes.existsByAcademicSemesterId(used.getId())).isFalse();
+        assertThat(semesters.existsById(used.getId())).isFalse();
     }
 
     private Semester createSemester(String name) {

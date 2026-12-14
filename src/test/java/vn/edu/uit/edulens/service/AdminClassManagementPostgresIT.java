@@ -57,6 +57,9 @@ class AdminClassManagementPostgresIT {
     @Autowired ClassMemberRepository members;
     @Autowired AcademicCodeIssuer academicCodes;
     @Autowired ScheduleExceptionRepository exceptions;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired vn.edu.uit.edulens.security.JwtTokenProvider tokens;
+    @Autowired FileAccessService files;
     @MockBean Clock clock;
 
     @BeforeEach
@@ -124,6 +127,142 @@ class AdminClassManagementPostgresIT {
         mvc.perform(delete(url).with(adminPrincipal()))
                 .andExpect(status().isOk());
         assertThat(classes.existsById(course.getId())).isFalse();
+    }
+
+    @Test
+    void deletesLecturerAndKeepsClassAvailableForReassignment() throws Exception {
+        var semester = saveConfiguredSemester();
+        var lecturer = lecturer(UserStatus.ACTIVE);
+        var course = classes.saveAndFlush(CourseClass.builder().code("REASSIGN").name("Keep this class")
+                .academicSemester(semester).semester(semester.getName()).lecturer(lecturer)
+                .inviteCode("KEEP-042").build());
+        String url = "/api/v1/admin/classes/" + course.getId();
+        String token = tokens.generateToken(lecturer);
+        var enrolled = student();
+        jdbc.update("insert into class_members (id, class_id, student_id, joined_at) values (?, ?, ?, now())",
+                UUID.randomUUID(), course.getId(), enrolled.getId());
+        var storedKey = "materials/" + UUID.randomUUID() + ".pdf";
+        jdbc.update("""
+                insert into stored_files (storage_key, uploaded_by, content_type, size_bytes, created_at, first_attached_at)
+                values (?, ?, ?, ?, now(), now())
+                """,
+                storedKey, lecturer.getId(), "application/pdf", 10);
+        jdbc.update("""
+                insert into materials (id, class_id, title, file_url, file_type, created_at)
+                values (?, ?, 'Handout', ?, 'PDF', now())
+                """, UUID.randomUUID(), course.getId(), "/api/v1/storage/files/" + storedKey);
+        mvc.perform(delete("/api/v1/admin/users/{id}", lecturer.getId()).with(adminPrincipal()))
+                .andExpect(status().isOk());
+        classes.flush();
+        assertThat(jdbc.queryForObject("select lecturer_id from classes where id = ?", UUID.class, course.getId())).isNull();
+        mvc.perform(get(url).with(adminPrincipal())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.lecturerName").value("Chưa phân công"));
+        mvc.perform(get("/api/v1/admin/users/{id}", lecturer.getId()).with(adminPrincipal()))
+                .andExpect(status().isNotFound());
+        var studentPrincipal = new vn.edu.uit.edulens.security.CustomUserDetails(enrolled);
+        mvc.perform(get("/api/v1/classes/{id}", course.getId()).with(user(studentPrincipal)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.lecturerName").value("Chưa phân công"));
+        mvc.perform(get("/api/v1/home/summary").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+        assertThat(jdbc.queryForObject("select uploaded_by from stored_files where storage_key = ?", UUID.class, storedKey)).isNull();
+        assertThat(files.requireDownload("materials", storedKey.substring("materials/".length()), studentPrincipal)).isNotNull();
+        assertThat(members.countByCourseClassId(course.getId())).isEqualTo(1);
+        var replacement = lecturer(UserStatus.ACTIVE);
+        mvc.perform(put(url).with(adminPrincipal()).contentType(MediaType.APPLICATION_JSON)
+                        .content(payload(semester.getId(), replacement.getId(), "REASSIGN", "")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.lecturerId").value(replacement.getId().toString()));
+    }
+
+    @Test
+    void deletesClassWithMembersAndAcademicContent() throws Exception {
+        var semester = saveConfiguredSemester();
+        var lecturer = lecturer(UserStatus.ACTIVE);
+        var course = classes.saveAndFlush(CourseClass.builder().code("DELETE").name("Delete this class")
+                .academicSemester(semester).semester(semester.getName()).lecturer(lecturer)
+                .inviteCode("DEL-133").build());
+        var student = student();
+        jdbc.update("insert into class_members (id, class_id, student_id, joined_at) values (?, ?, ?, now())",
+                UUID.randomUUID(), course.getId(), student.getId());
+        var announcement = UUID.randomUUID();
+        var otherContent = UUID.randomUUID();
+        jdbc.update("insert into materials (id, class_id, title, file_url, file_type, created_at) values (?, ?, ?, ?, ?, now())",
+                announcement, course.getId(), "News", "Message", "ANNOUNCEMENT");
+        jdbc.update("insert into materials (id, class_id, title, file_url, file_type, created_at) values (?, ?, ?, ?, ?, now())",
+                otherContent, course.getId(), "Urgent", "Message", "URGENT_ANNOUNCEMENT");
+        jdbc.update("""
+                insert into notification_intent (id, recipient, class_id, title, body, category, legacy_id, created_at, queue_email)
+                values (?, ?, ?, 'Message', '', 'GENERAL', ?, now(), false)
+                """, UUID.randomUUID(), student.getEmail(), course.getId(), "mat-" + announcement);
+        var assignmentId = UUID.randomUUID();
+        var submissionId = UUID.randomUUID();
+        var sessionId = UUID.randomUUID();
+        jdbc.update("insert into assignments (id, class_id, title, deadline, created_at) values (?, ?, 'Assignment', now(), now())",
+                assignmentId, course.getId());
+        jdbc.update("""
+                insert into submissions (id, assignment_id, student_id, score, file_url, submitted_at)
+                values (?, ?, ?, 9, 'graded-by-lecturer', now())
+                """,
+                submissionId, assignmentId, student.getId());
+        jdbc.update("""
+                insert into attendance_sessions (id, class_id, status, occurrence_key, scheduled_end_at, created_at)
+                values (?, ?, 'OPEN', ?, now() + interval '30 minutes', now())
+                """, sessionId, course.getId(), "fixture/" + sessionId);
+        jdbc.update("""
+                insert into attendance_records (id, session_id, student_id, status, scanned_at)
+                values (?, ?, ?, 'PRESENT', now())
+                """, UUID.randomUUID(), sessionId, student.getId());
+        mvc.perform(delete("/api/v1/admin/academics/assignments/{id}", assignmentId).with(user("student").roles("STUDENT")))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/api/v1/admin/academics/assignments/{id}", assignmentId).with(adminPrincipal()))
+                .andExpect(status().isOk());
+        classes.flush();
+        assertThat(jdbc.queryForObject("select count(*) from submissions where id = ?", Integer.class, submissionId)).isZero();
+        mvc.perform(delete("/api/v1/admin/academics/materials/{id}", announcement).with(adminPrincipal()))
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select count(*) from notification_intent where legacy_id = ?", Integer.class,
+                "mat-" + announcement)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from materials where id = ?", Integer.class, otherContent)).isEqualTo(1);
+        mvc.perform(delete("/api/v1/admin/classes/{id}", course.getId()).with(adminPrincipal()))
+                .andExpect(status().isOk());
+        classes.flush();
+        assertThat(jdbc.queryForObject("select count(*) from class_members where class_id = ?", Integer.class, course.getId())).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from attendance_records where session_id = ?", Integer.class, sessionId)).isZero();
+        assertThat(users.existsById(student.getId())).isTrue();
+    }
+
+    @Test
+    void deletesStudentDataFromTheRosterWithoutDeletingOtherStudents() throws Exception {
+        var semester = saveConfiguredSemester();
+        var lecturer = lecturer(UserStatus.ACTIVE);
+        var course = classes.saveAndFlush(CourseClass.builder().code("ROSTER").name("Keep the roster")
+                .academicSemester(semester).semester(semester.getName()).lecturer(lecturer)
+                .inviteCode("KEEP-133").build());
+        var removed = student();
+        var kept = student();
+        UUID assignment = UUID.randomUUID();
+        jdbc.update("insert into assignments (id, class_id, title, deadline, created_at) values (?, ?, 'Assignment', now(), now())",
+                assignment, course.getId());
+        for (var student : java.util.List.of(removed, kept)) {
+            jdbc.update("insert into class_members (id, class_id, student_id, joined_at) values (?, ?, ?, now())",
+                    UUID.randomUUID(), course.getId(), student.getId());
+            jdbc.update("""
+                    insert into submissions (id, assignment_id, student_id, score, file_url, submitted_at)
+                    values (?, ?, ?, 8, 'graded-by-lecturer', now())
+                    """,
+                    UUID.randomUUID(), assignment, student.getId());
+        }
+        var admin = adminPrincipal();
+        mvc.perform(delete("/api/v1/admin/users/{id}", removed.getId()).with(admin)).andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/admin/users/{id}", removed.getId()).with(admin)).andExpect(status().isNotFound());
+        users.flush();
+        assertThat(jdbc.queryForList("select student_id from submissions where assignment_id = ?", UUID.class, assignment))
+                .containsExactly(kept.getId());
+        assertThat(jdbc.queryForList("select student_id from class_members where class_id = ?", UUID.class, course.getId()))
+                .containsExactly(kept.getId());
+        assertThat(jdbc.queryForObject("""
+                select count(*) from admin_audit_events where resource_type = 'USER' and action = 'DELETE' and target_id = ?
+                """, Integer.class, removed.getId().toString())).isEqualTo(1);
     }
 
     @Test

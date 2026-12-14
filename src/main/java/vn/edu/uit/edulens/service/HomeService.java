@@ -59,7 +59,7 @@ public class HomeService {
                 totalPossibleAttendance += closedSessions;
                 totalPresentAttendance += presentSessions;
 
-                String lecturerName = cc.getLecturer() != null ? cc.getLecturer().getFullName() : "";
+                String lecturerName = cc.lecturerDisplayName();
                 String statusStr = cc.getStatus() != null ? cc.getStatus().name() : "ACTIVE";
                 courses.add(new CourseClassItem(
                         cc.getId(),
@@ -99,7 +99,7 @@ public class HomeService {
                     totalPresentAttendance += totals.get().getPresentCount();
                 }
 
-                String lecturerName = cc.getLecturer() != null ? cc.getLecturer().getFullName() : "";
+                String lecturerName = cc.lecturerDisplayName();
                 String statusStr = cc.getStatus() != null ? cc.getStatus().name() : "ACTIVE";
                 courses.add(new CourseClassItem(
                         cc.getId(),

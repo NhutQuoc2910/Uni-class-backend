@@ -607,7 +607,7 @@ public class AssignmentService {
         UUID classId = cc != null ? cc.getId() : null;
         String classCode = cc != null ? cc.getCode() : "";
         String className = cc != null ? cc.getName() : "";
-        String lecturerName = (cc != null && cc.getLecturer() != null) ? cc.getLecturer().getFullName() : "";
+        String lecturerName = cc == null ? "" : cc.lecturerDisplayName();
         String deadlineStr = assignment.getDeadline() != null ? assignment.getDeadline().toString() : "";
 
         boolean submitted = subOpt.isPresent();

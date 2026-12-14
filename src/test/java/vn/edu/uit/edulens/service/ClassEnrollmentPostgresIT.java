@@ -459,8 +459,6 @@ class ClassEnrollmentPostgresIT {
         enroll(course, student).andExpect(status().isOk()).andExpect(jsonPath("$.data.progress").value(100));
         remove(course, student).andExpect(status().isOk());
         detail(course, student).andExpect(status().isForbidden());
-        mvc.perform(delete(ADMIN_CLASSES + "/{id}", course.getId()).with(adminPrincipal()))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40000));
         enroll(course, student).andExpect(status().isOk());
         detail(course, student).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.attendanceRecords[0].status").value("PRESENT"))

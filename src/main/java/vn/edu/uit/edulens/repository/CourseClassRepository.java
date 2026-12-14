@@ -25,7 +25,7 @@ public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>,
 
     @Query("""
             select c from CourseClass c
-            join fetch c.lecturer lecturer
+            left join fetch c.lecturer lecturer
             join fetch c.academicSemester semester
             where c.status = vn.edu.uit.edulens.entity.enums.ClassStatus.ACTIVE
               and (cast(:semesterId as uuid) is null or semester.id = :semesterId)
@@ -46,6 +46,21 @@ public interface CourseClassRepository extends JpaRepository<CourseClass, UUID>,
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from CourseClass c where c.academicSemester.id = :semesterId order by c.id")
     List<CourseClass> findForUpdateBySemesterId(UUID semesterId);
+
+    @Query(value = """
+            select c.id from classes c
+            where c.lecturer_id = :userId
+               or exists (select 1 from class_members m where m.class_id = c.id and m.student_id = :userId)
+               or exists (select 1 from submissions s join assignments a on a.id = s.assignment_id
+                          where a.class_id = c.id and s.student_id = :userId)
+               or exists (select 1 from attendance_records r join attendance_sessions s on s.id = r.session_id
+                          where s.class_id = c.id and r.student_id = :userId)
+            order by c.id
+            """, nativeQuery = true)
+    List<UUID> findClassIdsForAccountDeletion(UUID userId);
+
+    @Query(value = "select id from classes where id in (:classIds) order by id for update", nativeQuery = true)
+    List<UUID> lockClassIdsForAccountDeletion(List<UUID> classIds);
 
     @Query("select c.academicSemester.id from CourseClass c where c.id = :classId")
     Optional<UUID> findSemesterIdByClassId(UUID classId);

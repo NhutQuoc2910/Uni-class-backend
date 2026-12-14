@@ -16,12 +16,7 @@ import vn.edu.uit.edulens.entity.enums.SemesterStatus;
 import vn.edu.uit.edulens.entity.enums.VisibilityOverride;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
-import vn.edu.uit.edulens.repository.AssignmentRepository;
-import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
-import vn.edu.uit.edulens.repository.ClassScheduleRepository;
-import vn.edu.uit.edulens.repository.MaterialRepository;
-import vn.edu.uit.edulens.repository.ScheduleExceptionRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.SemesterRepository;
 import vn.edu.uit.edulens.repository.UserRepository;
@@ -48,12 +43,8 @@ public class AdminClassManagementService {
     private final UserRepository users;
     private final Clock clock;
     private final ClassMemberRepository members;
-    private final AssignmentRepository assignments;
-    private final MaterialRepository materials;
-    private final AttendanceSessionRepository sessions;
-    private final ClassScheduleRepository schedules;
-    private final ScheduleExceptionRepository scheduleExceptions;
     private final AdminAuditService audit;
+    private final vn.edu.uit.edulens.repository.NotificationEventStore notifications;
 
     @Transactional
     public AdminClassResponse create(UUID actorId, AdminClassUpsertRequest request) {
@@ -141,7 +132,7 @@ public class AdminClassManagementService {
         addChangedField(changed, "enrollmentOpenAt", course.getEnrollmentOpenAt(), request.enrollmentOpenAt());
         addChangedField(changed, "enrollmentCloseAt", course.getEnrollmentCloseAt(), request.enrollmentCloseAt());
         addChangedField(changed, "visibilityOverride", course.getVisibilityOverride(), override);
-        if (!request.lecturerId().equals(course.getLecturer().getId())) {
+        if (course.getLecturer() == null || !request.lecturerId().equals(course.getLecturer().getId())) {
             course.setLecturer(requireActiveLecturer(request.lecturerId()));
             changed.add("lecturerId");
         }
@@ -164,13 +155,7 @@ public class AdminClassManagementService {
     public void delete(UUID actorId, UUID classId) {
         CourseClass course = classes.findForUpdateById(classId)
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
-        if (members.countByCourseClassId(classId) > 0 || assignments.countByCourseClassId(classId) > 0
-                || materials.countByCourseClassId(classId) > 0 || sessions.existsByCourseClassId(classId)) {
-            throw new AppException(ErrorCode.INVALID_INPUT,
-                    "Không thể xóa lớp đã có thành viên hoặc dữ liệu học tập. Vui lòng sử dụng tính năng Lưu trữ lớp.");
-        }
-        scheduleExceptions.deleteAllForClass(classId);
-        schedules.deleteAllByCourseClassId(classId);
+        notifications.deleteForClass(classId);
         classes.delete(course);
         audit.record(actorId, "CLASS", classId.toString(), "DELETE", List.of());
     }

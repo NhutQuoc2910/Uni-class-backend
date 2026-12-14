@@ -53,7 +53,7 @@ public class CourseClass {
     private String inviteCode;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "lecturer_id", nullable = false)
+    @JoinColumn(name = "lecturer_id")
     private User lecturer;
 
     @Enumerated(EnumType.STRING)
@@ -64,4 +64,7 @@ public class CourseClass {
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();
+    public String lecturerDisplayName() {
+        return lecturer == null ? "Chưa phân công" : lecturer.getFullName();
+    }
 }

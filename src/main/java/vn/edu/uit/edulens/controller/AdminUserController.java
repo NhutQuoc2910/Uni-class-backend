@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -67,6 +68,18 @@ public class AdminUserController {
     @GetMapping("/{id}")
     public ApiResponse<AdminUserDetailResponse> getUserDetail(@PathVariable UUID id) {
         return ApiResponse.success(userService.getUserDetail(id));
+    }
+
+    @DeleteMapping("/{id}")
+    public ApiResponse<Void> delete(@AuthenticationPrincipal CustomUserDetails admin, @PathVariable UUID id) {
+        UUID actor = actorId(admin);
+        try {
+            userService.delete(actor, id);
+        } catch (AppException error) {
+            if (error.getErrorCode() != ErrorCode.ADMIN_USER_DELETE_CONFLICT) throw error;
+            userService.delete(actor, id);
+        }
+        return ApiResponse.success("Đã xóa tài khoản", null);
     }
 
     @PatchMapping("/{id}")

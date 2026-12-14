@@ -18,10 +18,11 @@ public record AdminClassResponse(
 ) {
     public static AdminClassResponse from(CourseClass course, long memberCount, Instant now) {
         var semester = course.getAcademicSemester();
+        var lecturer = course.getLecturer();
         var window = ClassEnrollmentPolicy.window(course);
         return new AdminClassResponse(course.getId(), course.getCode(), course.getName(), course.getSemester(),
-                course.getLecturer().getFullName(), course.getStatus(), memberCount,
-                semester == null ? null : semester.getId(), course.getLecturer().getId(), course.getRoom(),
+                course.lecturerDisplayName(), course.getStatus(), memberCount,
+                semester == null ? null : semester.getId(), lecturer == null ? null : lecturer.getId(), course.getRoom(),
                 course.getMaxStudents(), ClassEnrollmentPolicy.visibility(course, now), course.getVisibilityOverride(),
                 window.openAt(), window.closeAt(), window.inherited());
     }

@@ -22,7 +22,7 @@ public class StoredFile {
     @Column(name = "storage_key", length = 140)
     private String storageKey;
 
-    @Column(name = "uploaded_by", nullable = false, updatable = false)
+    @Column(name = "uploaded_by", updatable = false)
     private UUID uploadedBy;
 
     @Column(name = "content_type", nullable = false, updatable = false, length = 120)

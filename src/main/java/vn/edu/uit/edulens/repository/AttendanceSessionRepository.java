@@ -23,6 +23,12 @@ import java.util.UUID;
 
 @Repository
 public interface AttendanceSessionRepository extends JpaRepository<AttendanceSession, UUID>, JpaSpecificationExecutor<AttendanceSession> {
+    @Query(value = """
+            select id from attendance_sessions
+            where class_id in (:classIds) and status = 'OPEN' order by id for update
+            """, nativeQuery = true)
+    List<UUID> lockOpenSessionIdsForAccountDeletion(List<UUID> classIds);
+
     @Override
     @EntityGraph(attributePaths = {"courseClass", "courseClass.lecturer"})
     Page<AttendanceSession> findAll(Specification<AttendanceSession> specification, Pageable pageable);

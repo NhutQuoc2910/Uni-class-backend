@@ -1,6 +1,8 @@
 package vn.edu.uit.edulens.controller;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -14,6 +16,8 @@ import vn.edu.uit.edulens.dto.response.admin.AdminAssignmentStatus;
 import vn.edu.uit.edulens.dto.response.admin.AdminMaterialCategory;
 import vn.edu.uit.edulens.dto.response.admin.AdminMaterialItem;
 import vn.edu.uit.edulens.dto.response.admin.AdminSemesterPageResponse;
+import vn.edu.uit.edulens.security.CustomUserDetails;
+import vn.edu.uit.edulens.service.AdminAcademicDeletionService;
 import vn.edu.uit.edulens.service.AdminAcademicsService;
 
 import java.util.UUID;
@@ -24,6 +28,20 @@ import java.util.UUID;
 public class AdminAcademicsController {
 
     private final AdminAcademicsService academicsService;
+
+    private final AdminAcademicDeletionService deletion;
+
+    @DeleteMapping("/assignments/{id}")
+    public ApiResponse<Void> deleteAssignment(@PathVariable UUID id, @AuthenticationPrincipal CustomUserDetails admin) {
+        deletion.deleteAssignment(admin.getId(), id);
+        return ApiResponse.success("Đã xóa bài tập", null);
+    }
+
+    @DeleteMapping("/materials/{id}")
+    public ApiResponse<Void> deleteMaterial(@PathVariable UUID id, @AuthenticationPrincipal CustomUserDetails admin) {
+        deletion.deleteMaterial(admin.getId(), id);
+        return ApiResponse.success("Đã xóa học liệu hoặc thông báo", null);
+    }
 
     @GetMapping("/summary")
     public ApiResponse<AdminAcademicsSummaryResponse> summary(

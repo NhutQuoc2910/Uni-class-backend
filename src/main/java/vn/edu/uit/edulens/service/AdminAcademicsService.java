@@ -399,7 +399,7 @@ public class AdminAcademicsService {
 
     AdminMaterialItem toMaterialItem(Material material) {
         CourseClass course = material.getCourseClass();
-        String lecturerName = course.getLecturer() != null ? course.getLecturer().getFullName() : "";
+        String lecturerName = course.lecturerDisplayName();
         String rawType = material.getFileType();
         String normalizedType = rawType == null ? "" : rawType.trim().toUpperCase(Locale.ROOT);
 
@@ -451,7 +451,7 @@ public class AdminAcademicsService {
             SubmissionRepository.AssignmentSubmissionAgg agg
     ) {
         CourseClass course = assignment.getCourseClass();
-        String lecturerName = course.getLecturer() != null ? course.getLecturer().getFullName() : "";
+        String lecturerName = course.lecturerDisplayName();
         AdminAssignmentStatus status = assignment.getDeadline() != null && assignment.getDeadline().isAfter(now)
                 ? AdminAssignmentStatus.OPEN
                 : AdminAssignmentStatus.OVERDUE;

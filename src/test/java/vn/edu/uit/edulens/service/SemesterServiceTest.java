@@ -27,7 +27,8 @@ class SemesterServiceTest {
     private final SemesterRepository semesters = mock(SemesterRepository.class);
     private final CourseClassRepository classes = mock(CourseClassRepository.class);
     private final Clock clock = Clock.fixed(ClassEnrollmentPolicyTest.OPEN, ZoneOffset.UTC);
-    private final SemesterService service = new SemesterService(semesters, classes, clock, mock(AdminAuditService.class));
+    private final SemesterService service = new SemesterService(semesters, classes, clock, mock(AdminAuditService.class),
+            mock(vn.edu.uit.edulens.repository.NotificationEventStore.class));
 
     @Test
     void mapsDatabaseUniqueViolationToSemesterConflictAfterSuccessfulNamePrecheck() {

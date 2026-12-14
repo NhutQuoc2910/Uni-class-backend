@@ -323,7 +323,7 @@ public class AdminOverviewService {
             UUID classId = course != null ? course.getId() : null;
             String classCode = course != null ? course.getCode() : "";
             String className = course != null ? course.getName() : "";
-            String lecturerName = course != null && course.getLecturer() != null ? course.getLecturer().getFullName() : "";
+            String lecturerName = course == null ? "" : course.lecturerDisplayName();
 
             long present;
             long expected;

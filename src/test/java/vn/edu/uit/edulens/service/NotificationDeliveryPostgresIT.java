@@ -313,10 +313,11 @@ class NotificationDeliveryPostgresIT {
 
     @Test
     void committedBusinessChangeRetainsIntentForRetryWithoutDuplicateEvents() {
+        UUID assignmentId = assignment().getId();
         transaction.executeWithoutResult(status -> {
             jdbc.update("update classes set room='A01' where id=?", course.getId());
             notifications.notifyUser(student.getEmail(), course.getId(), "Routed notification", "Test",
-                    Map.of("type", "NEW_ASSIGNMENT", "assignmentId", UUID.randomUUID().toString()));
+                    Map.of("type", "NEW_ASSIGNMENT", "assignmentId", assignmentId.toString()));
         });
         UUID intentId = jdbc.queryForObject("select id from notification_intent where recipient = ?", UUID.class,
                 student.getEmail());

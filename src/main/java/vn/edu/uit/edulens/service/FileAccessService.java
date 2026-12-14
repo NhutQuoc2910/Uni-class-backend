@@ -59,7 +59,7 @@ public class FileAccessService {
 
         StoredFile stored = storedFiles.findForUpdate(path.key())
                 .orElseThrow(() -> new AppException(ErrorCode.FILE_NOT_FOUND));
-        if (!stored.getUploadedBy().equals(actorId)) {
+        if (!actorId.equals(stored.getUploadedBy())) {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
         AdminUrlValidator.UrlInspection previous = urlValidator.inspect(previousUrl);
@@ -108,7 +108,7 @@ public class FileAccessService {
             throw new AppException(ErrorCode.UNAUTHORIZED);
         }
         if (refs.hasAny() ? canReadLinkedFile(refs, actor)
-                : stored.getFirstAttachedAt() == null && stored.getUploadedBy().equals(actor.getId())) {
+                : stored.getFirstAttachedAt() == null && actor.getId().equals(stored.getUploadedBy())) {
             return new Download(stored, false);
         }
         throw new AppException(ErrorCode.FORBIDDEN);

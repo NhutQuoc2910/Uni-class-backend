@@ -42,6 +42,7 @@ public class SemesterService {
     private final CourseClassRepository classes;
     private final Clock clock;
     private final AdminAuditService audit;
+    private final vn.edu.uit.edulens.repository.NotificationEventStore notifications;
 
     @Transactional(readOnly = true)
     public List<AdminSemesterResponse> listAdmin(SemesterStatus status, boolean selectableOnly) {
@@ -127,8 +128,8 @@ public class SemesterService {
     @Transactional
     public void delete(UUID actorId, UUID id) {
         Semester semester = findForUpdate(id);
-        if (classes.existsByAcademicSemesterId(id)) {
-            throw new AppException(ErrorCode.SEMESTER_IN_USE);
+        for (CourseClass course : classes.findForUpdateBySemesterId(id)) {
+            notifications.deleteForClass(course.getId());
         }
         semesters.delete(semester);
         audit.record(actorId, "SEMESTER", id.toString(), "DELETE", List.of());

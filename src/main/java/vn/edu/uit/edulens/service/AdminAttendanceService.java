@@ -253,7 +253,7 @@ public class AdminAttendanceService {
                 course.getName(),
                 course.getSemester(),
                 course.getRoom(),
-                course.getLecturer() != null ? course.getLecturer().getFullName() : "",
+                course.lecturerDisplayName(),
                 session.getStatus(),
                 session.getCreatedAt(),
                 session.getClosedAt(),
@@ -410,7 +410,7 @@ public class AdminAttendanceService {
                 course.getCode(),
                 course.getName(),
                 course.getSemester(),
-                course.getLecturer() != null ? course.getLecturer().getFullName() : "",
+                course.lecturerDisplayName(),
                 session.getStatus(),
                 session.getCreatedAt(),
                 session.getClosedAt(),
@@ -449,7 +449,7 @@ public class AdminAttendanceService {
             var summary = snapshot.forClass(course.getId());
             if (!summary.exceedsAbsenceThreshold()) continue;
             alerts.add(new LowAttendanceClassSummary(course.getId(), course.getCode(), course.getName(),
-                    course.getLecturer() == null ? "" : course.getLecturer().getFullName(),
+                    course.lecturerDisplayName(),
                     summary.closedSessionCount(), summary.presentCount(), summary.expectedCount(), summary.rate(),
                     summary.absenceRate(), summary));
         }

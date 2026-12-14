@@ -97,9 +97,15 @@ public ApiResponse<Void> deleteAssignment(@PathVariable UUID id,
 
 ## Nhiệm vụ 5 · Xác minh hai repo
 
-- [ ] Chạy `./mvnw -B test`, sau đó chạy bộ `*PostgresIT` trên PostgreSQL 16 mới, dùng cùng role ứng dụng và migration Flyway theo `.github/workflows/ci-cd.yml`. Chạy `./docker/deploy/check-backend.sh verify-surefire-it`. Xác nhận các ca từng yêu cầu chặn xóa đã được đổi sang yêu cầu trong đặc tả.
+- [x] Chạy `./mvnw -B test`, sau đó chạy bộ `*PostgresIT` trên PostgreSQL 16 mới, dùng cùng role ứng dụng và migration Flyway theo `.github/workflows/ci-cd.yml`. Chạy `./docker/deploy/check-backend.sh verify-surefire-it`. Xác nhận các ca từng yêu cầu chặn xóa đã được đổi sang yêu cầu trong đặc tả.
 - [ ] Chạy lại Web Admin trên dữ liệu cục bộ. Tạo một kỳ và hai lớp thử, thêm sinh viên và bài tập, xóa giảng viên, kiểm tra trạng thái lớp và phân công lại. Sau đó xóa lớp có phiên đang mở rồi xóa kỳ, kiểm tra dữ liệu của lớp ngoài phạm vi còn nguyên. Dùng tài khoản sinh viên thử với hợp đồng Retrofit hiện có để đọc lớp đã gỡ phân công.
 - [ ] Review một lượt theo đặc tả. Kiểm tra quyền admin, giới hạn đối tượng bị xóa, dữ liệu mồ côi, rollback giao dịch, log xóa lặp, xử lý null, cache và tương thích khi nâng phiên bản. Chốt kết quả từng repo và các phép kiểm tra cần trên môi trường triển khai.
 
 > [!RISK]
 > Backend cũ giả định mọi lớp có giảng viên. Khi phát hành, triển khai backend hỗ trợ đọc lớp chưa phân công trước Web Admin. Sau khi có bản ghi chưa phân công trên môi trường thật, chỉ quay về bản backend đọc được trạng thái đó.
+
+## Kết quả xác minh
+
+- [x] Backend đạt 202 kiểm thử thường và 190 kiểm thử tích hợp PostgreSQL 16 trên cơ sở dữ liệu mới. Các ca hồi quy xóa nằm trong `AdminClassManagementPostgresIT` và `SemesterCatalogPostgresIT`. Chạy lại 9 ca quản lý lớp sau khi bổ sung kiểm tra phân công lại và quyền tải tệp.
+- [x] Web Admin đạt 165 kiểm thử Vitest và build production.
+- [x] Trên Chrome với cơ sở dữ liệu thử, xác nhận Hủy giữ tài khoản, sau đó xóa giảng viên và đọc lớp **Chưa phân công** bằng trang quản trị và API sinh viên. Token cũ mất quyền. Xóa lớp có thành viên từ Web Admin và xác nhận tài khoản sinh viên vẫn tồn tại.

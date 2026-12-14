@@ -64,7 +64,7 @@ public class ClassEnrollmentService {
             long count = counts.getOrDefault(id, 0L);
             var window = ClassEnrollmentPolicy.window(course);
             return new OpenCourseClassItem(id, course.getCode(), course.getName(), course.getAcademicSemester().getId(),
-                    course.getSemester(), course.getRoom(), course.getLecturer().getFullName(), count,
+                    course.getSemester(), course.getRoom(), course.lecturerDisplayName(), count,
                     course.getMaxStudents(), count >= course.getMaxStudents(), enrolled.contains(id),
                     window.openAt(), window.closeAt(), course.getVisibilityOverride(), summarize(weeklySchedules.get(id)));
         }).toList();

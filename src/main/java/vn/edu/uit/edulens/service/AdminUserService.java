@@ -43,6 +43,9 @@ public class AdminUserService {
     private final CourseClassRepository courseClasses;
     private final AdminAuditService audit;
     private final Clock clock;
+    private final vn.edu.uit.edulens.repository.PendingRegistrationRepository registrations;
+    private final vn.edu.uit.edulens.repository.NotificationEventStore notifications;
+    private final vn.edu.uit.edulens.repository.AttendanceSessionRepository attendanceSessions;
 
     @Transactional(readOnly = true)
     public AdminPageResponse<AdminUserResponse> listUsers(String q, Role role, UserStatus status, int page, int size) {
@@ -169,6 +172,32 @@ public class AdminUserService {
         changed.add("archivedAt");
         audit.record(actorId, "USER", id.toString(), archive ? "ARCHIVE" : "RESTORE", changed);
         return AdminUserResponse.from(user);
+    }
+
+    @Transactional
+    public void delete(UUID actorId, UUID id) {
+        String email = users.findById(id).orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND)).getEmail();
+        registrations.lockRegistrationEmail(email);
+        List<UUID> involved = courseClasses.findClassIdsForAccountDeletion(id);
+        if (!involved.isEmpty()) {
+            courseClasses.lockClassIdsForAccountDeletion(involved);
+            attendanceSessions.lockOpenSessionIdsForAccountDeletion(involved);
+        }
+        User user = lockManagedUser(id);
+        if (!involved.containsAll(courseClasses.findClassIdsForAccountDeletion(id))) {
+            // Assignment and enrollment take the class lock before the user lock.
+            throw new AppException(ErrorCode.ADMIN_USER_DELETE_CONFLICT);
+        }
+        if (user.getRole() == Role.ROLE_LECTURER) {
+            for (var course : courseClasses.findByLecturerId(id)) {
+                course.setLecturer(null);
+                audit.record(actorId, "CLASS", course.getId().toString(), "UPDATE", List.of("lecturerId"));
+            }
+        }
+        notifications.deleteForAccount(id, email);
+        registrations.deleteByEmail(email);
+        users.delete(user);
+        audit.record(actorId, "USER", id.toString(), "DELETE", List.of());
     }
 
     private User lockManagedUser(UUID id) {

@@ -188,7 +188,7 @@ public class AdminExportService {
                         AdminCsvWriter.formulaSafe(c.getCode()),
                         AdminCsvWriter.formulaSafe(c.getName()),
                         AdminCsvWriter.formulaSafe(c.getSemester()),
-                        AdminCsvWriter.formulaSafe(c.getLecturer() != null ? c.getLecturer().getFullName() : ""),
+                        AdminCsvWriter.formulaSafe(c.lecturerDisplayName()),
                         String.valueOf(counts.getOrDefault(c.getId(), 0L)),
                         classStatusLabel(c.getStatus())
                 ))

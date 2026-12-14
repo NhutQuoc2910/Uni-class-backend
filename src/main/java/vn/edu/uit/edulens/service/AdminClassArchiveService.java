@@ -53,14 +53,15 @@ public class AdminClassArchiveService {
                 .orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         if (course.getStatus() == ClassStatus.ARCHIVED) {
             var changed = new ArrayList<String>();
-            UUID currentId = course.getLecturer().getId();
+            UUID currentId = course.getLecturer() == null ? null : course.getLecturer().getId();
             if (replacementId == null) {
-                users.lockUnarchivedLecturer(currentId)
-                        .orElseThrow(() -> new AppException(ErrorCode.ARCHIVED_LECTURER_REQUIRES_REPLACEMENT));
+                if (currentId == null || users.lockUnarchivedLecturer(currentId).isEmpty()) {
+                    throw new AppException(ErrorCode.ARCHIVED_LECTURER_REQUIRES_REPLACEMENT);
+                }
             } else {
                 users.lockActiveClassAccount(replacementId, Role.ROLE_LECTURER.name())
                         .orElseThrow(() -> new AppException(ErrorCode.INVALID_INPUT, "Vui lòng chọn giảng viên đang hoạt động"));
-                if (!currentId.equals(replacementId)) {
+                if (!replacementId.equals(currentId)) {
                     course.setLecturer(users.getReferenceById(replacementId));
                     changed.add("lecturerId");
                 }

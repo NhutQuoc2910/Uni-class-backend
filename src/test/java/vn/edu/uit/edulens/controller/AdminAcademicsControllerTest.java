@@ -34,6 +34,7 @@ class AdminAcademicsControllerTest {
 
     @Autowired private MockMvc mvc;
     @MockBean private AdminAcademicsService academicsService;
+    @MockBean private vn.edu.uit.edulens.service.AdminAcademicDeletionService deletion;
     @MockBean private CustomUserDetailsService users;
     @MockBean private JwtTokenProvider tokens;
 

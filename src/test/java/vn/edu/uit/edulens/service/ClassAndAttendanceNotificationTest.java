@@ -476,42 +476,14 @@ class ClassAndAttendanceNotificationTest {
     }
 
     @Test
-    void deletesEmptyClassAfterItsSchedules() {
-        var admin = new AdminClassManagementService(courseClassRepository, null, userRepository, null,
-                classMemberRepository, assignmentRepository, materialRepository, attendanceSessionRepository,
-                classScheduleRepository, scheduleExceptionRepository, mock(AdminAuditService.class));
-        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
-
-        admin.delete(UUID.randomUUID(), classId);
-
-        var order = inOrder(scheduleExceptionRepository, classScheduleRepository, courseClassRepository);
-        order.verify(scheduleExceptionRepository).deleteAllForClass(classId);
-        order.verify(classScheduleRepository).deleteAllByCourseClassId(classId);
-        order.verify(courseClassRepository).delete(courseClass);
-    }
-
-    @Test
-    void refusesToDeleteClassWithMembers() {
-        var admin = new AdminClassManagementService(courseClassRepository, null, userRepository, null,
-                classMemberRepository, assignmentRepository, materialRepository, attendanceSessionRepository,
-                classScheduleRepository, scheduleExceptionRepository, mock(AdminAuditService.class));
-        when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));
-        when(classMemberRepository.countByCourseClassId(classId)).thenReturn(5L);
-
-        AppException error = assertThrows(AppException.class, () -> admin.delete(UUID.randomUUID(), classId));
-        assertEquals(ErrorCode.INVALID_INPUT, error.getErrorCode());
-        verify(courseClassRepository, never()).delete(any(CourseClass.class));
-        verifyNoInteractions(scheduleExceptionRepository, classScheduleRepository);
-    }
-    @Test
     void keepsExistingCapacityOfOverCapacityClassButRejectsAnotherCapacityBelowItsRoster() {
         var semesters = mock(SemesterRepository.class);
         var semester = Semester.builder().id(UUID.randomUUID()).name("Legacy term").build();
         courseClass.setAcademicSemester(semester);
         courseClass.setMaxStudents(3);
         var admin = new AdminClassManagementService(courseClassRepository, semesters, userRepository, Clock.systemUTC(),
-                classMemberRepository, assignmentRepository, materialRepository, attendanceSessionRepository,
-                classScheduleRepository, scheduleExceptionRepository, mock(AdminAuditService.class));
+                classMemberRepository, mock(AdminAuditService.class),
+                mock(vn.edu.uit.edulens.repository.NotificationEventStore.class));
         when(courseClassRepository.findSemesterIdByClassId(classId)).thenReturn(Optional.of(semester.getId()));
         when(semesters.findForUpdateById(semester.getId())).thenReturn(Optional.of(semester));
         when(courseClassRepository.findForUpdateById(classId)).thenReturn(Optional.of(courseClass));

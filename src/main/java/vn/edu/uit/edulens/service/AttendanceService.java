@@ -393,7 +393,7 @@ public class AttendanceService {
         return AttendanceCheckInResponse.builder()
                 .recordId(record.getId()).sessionId(session.getId())
                 .classCode(course.getCode()).className(course.getName()).room(course.getRoom())
-                .lecturerName(course.getLecturer().getFullName())
+                .lecturerName(course.lecturerDisplayName())
                 .scannedAt(record.getScannedAt().toString()).deviceId(record.getDeviceId())
                 .status(record.getStatus().name()).source(record.getSource()).distanceMeters(distance)
                 .build();

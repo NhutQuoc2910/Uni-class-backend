@@ -23,6 +23,7 @@ public class DeadlineReminderService {
             and not exists (select 1 from submissions s where s.assignment_id=a.id and s.student_id=u.id)
             and not exists (select 1 from notification_deadline_claims existing
                             where existing.assignment_id=a.id and existing.student_id=u.id)
+            for share of c, a, m, u skip locked
             """, rs -> {
             UUID assignment=rs.getObject("id",UUID.class), student=rs.getObject("student_id",UUID.class);
             int claimed=jdbc.update("insert into notification_deadline_claims(assignment_id,student_id) values (?,?) on conflict do nothing",assignment,student);

@@ -25,6 +25,9 @@ public interface MaterialRepository extends JpaRepository<Material, UUID>, JpaSp
             """, nativeQuery = true)
     List<Material> findManagedFilesByUrl(@Param("url") String url);
 
+    @Query("select m.courseClass.id from Material m where m.id = :id")
+    java.util.Optional<UUID> findClassId(UUID id);
+
     List<Material> findByCourseClassIdOrderByCreatedAtDesc(UUID classId);
     long countByCourseClassId(UUID classId);
     long countByCourseClassIdIn(Collection<UUID> classIds);

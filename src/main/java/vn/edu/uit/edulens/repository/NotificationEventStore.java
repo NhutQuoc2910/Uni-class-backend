@@ -58,10 +58,43 @@ public class NotificationEventStore {
                 where n.legacy_id = 'join-' || m.id and m.class_id = n.class_id and u.email = n.recipient
             ))
             """;
+    private static final String ASSIGNMENT_SOURCE = """
+            (n.legacy_id is null or (
+                n.legacy_id not like 'assign-%' and n.legacy_id not like 'urgent-%'
+                and n.legacy_id not like 'submission-%'
+            ) or exists (
+                select 1 from assignments a where a.class_id = n.class_id
+                and n.legacy_id in ('assign-' || a.id, 'urgent-' || a.id, 'submission-' || a.id)
+            ))
+            """;
     private static final String ELIGIBLE = ACCESS + " and " + GRADE_SOURCE + " and "
-            + MATERIAL_SOURCE + " and " + ENROLLMENT_SOURCE;
+            + MATERIAL_SOURCE + " and " + ENROLLMENT_SOURCE + " and " + ASSIGNMENT_SOURCE;
 
     private final JdbcTemplate jdbc;
+
+    public void deleteForClass(UUID classId) {
+        jdbc.update("delete from notification_intent where class_id = ?", classId);
+        jdbc.update("delete from notification_event where class_id = ?", classId);
+    }
+
+    public void deleteForSources(UUID classId, List<String> references) {
+        var sources = new SqlArrayValue("text", references.toArray());
+        jdbc.update("delete from notification_intent where class_id = ? and legacy_id = any (?)", classId, sources);
+        jdbc.update("delete from notification_event where class_id = ? and legacy_id = any (?)",
+                classId, new SqlArrayValue("text", references.toArray()));
+    }
+
+    public void deleteForAccount(UUID userId, String email) {
+        String affected = """
+                where recipient = ? or legacy_id in (
+                    select 'grade-' || id from submissions where student_id = ?
+                    union all
+                    select 'join-' || id from class_members where student_id = ?
+                )
+                """;
+        jdbc.update("delete from notification_intent " + affected, email, userId, userId);
+        jdbc.update("delete from notification_event " + affected, email, userId, userId);
+    }
 
     public record StoredNotification(NotificationItemResponse item, String legacyId) {}
 
@@ -206,12 +239,16 @@ public class NotificationEventStore {
     }
 
     public boolean lockDetailedEmailAccess(PendingEmail pending) {
+        return lockRecipientAndClass(pending.classId(), pending.recipient());
+    }
+
+    public boolean lockRecipientAndClass(UUID classId, String recipient) {
         // Roster and material changes take the class write lock. The user lock covers account changes.
         try {
             return withSavepoint(() -> jdbc.query("""
                     select 1 from classes c cross join users u
                     where c.id = ? and u.email = ? for share of c, u nowait
-                    """, (ResultSetExtractor<Boolean>) ResultSet::next, pending.classId(), pending.recipient()));
+                    """, (ResultSetExtractor<Boolean>) ResultSet::next, classId, recipient));
         } catch (DataAccessException error) {
             if (error.getMostSpecificCause() instanceof SQLException sql && "55P03".equals(sql.getSQLState())) {
                 throw new CannotAcquireLockException("Detailed notification email access is being updated", error);

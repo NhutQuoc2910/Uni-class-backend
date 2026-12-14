@@ -160,7 +160,7 @@ class AdminClassArchivePostgresIT {
         assertThat(detail.attendance().expectedCount()).isEqualTo(3);
         assertThat(detail.attendance().presentCount()).isEqualTo(2);
         assertThat(detail.attendance().attendanceRate()).isEqualTo(66.7);
-        assertThat(queries.listAttendance(course.getSemester(), 0, 10).items())
+        assertThat(queries.listAttendance(course.getSemester(), 0, 100).items())
                 .contains(detail.attendance());
         assertThat(queries.getClassDetail(empty.getId()).attendance().attendanceRate()).isNull();
 

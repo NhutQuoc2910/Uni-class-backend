@@ -383,7 +383,7 @@ public class ClassService {
 
         Instant now = clock.instant();
         int enrolledCount = (int) classMemberRepository.countByCourseClassId(classId);
-        String lecturerName = cc.getLecturer() != null ? cc.getLecturer().getFullName() : "";
+        String lecturerName = cc.lecturerDisplayName();
 
         // 1. Materials
         List<Material> materialEntities = materialRepository.findByCourseClassIdOrderByCreatedAtDesc(classId);
@@ -552,11 +552,11 @@ public class ClassService {
         return resp;
     }
 
-    private static String normalizedMaterialType(String fileType) {
+    static String normalizedMaterialType(String fileType) {
         return fileType == null ? "PDF" : fileType.trim().toUpperCase(Locale.ROOT);
     }
 
-    private static boolean isAnnouncementType(String fileType) {
+    static boolean isAnnouncementType(String fileType) {
         return "ANNOUNCEMENT".equals(fileType) || "URGENT_ANNOUNCEMENT".equals(fileType);
     }
 
@@ -567,7 +567,7 @@ public class ClassService {
         classAccess.requireClassRead(cc, userId, role);
         UUID studentId = role == Role.ROLE_STUDENT ? userId : null;
 
-        String lecturerName = cc.getLecturer() != null ? cc.getLecturer().getFullName() : "";
+        String lecturerName = cc.lecturerDisplayName();
         String lecturerInitial = extractLecturerInitial(lecturerName);
 
         List<Assignment> assignments = assignmentRepository.findByCourseClassIdOrderByDeadlineAsc(classId);
@@ -777,7 +777,7 @@ public class ClassService {
             progress = closedClassAttendanceRate(cc.getId());
         }
 
-        String lecturerName = cc.getLecturer() != null ? cc.getLecturer().getFullName() : "";
+        String lecturerName = cc.lecturerDisplayName();
         String statusStr = cc.getStatus() != null ? cc.getStatus().name() : ClassStatus.ACTIVE.name();
         var item = new CourseClassItem(
                 cc.getId(),

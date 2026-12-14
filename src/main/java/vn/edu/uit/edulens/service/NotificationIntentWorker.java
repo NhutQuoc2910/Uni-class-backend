@@ -40,7 +40,8 @@ public class NotificationIntentWorker {
     private PendingIntent materialize(PendingIntent intent) {
         boolean enrollment = intent.legacyId() != null && intent.legacyId().startsWith(NotificationService.ENROLLMENT_PREFIX);
         // Serialize materialization against removal of this specific membership.
-        boolean permitted = (!enrollment || events.lockEnrollmentForMaterialization(intent))
+        boolean permitted = events.lockRecipientAndClass(intent.classId(), intent.recipient())
+                && (!enrollment || events.lockEnrollmentForMaterialization(intent))
                 && events.mayMaterialize(intent.id());
         if (permitted) {
             events.insert(intent.id(), intent.recipient(), intent.classId(), intent.title(), intent.body(),
