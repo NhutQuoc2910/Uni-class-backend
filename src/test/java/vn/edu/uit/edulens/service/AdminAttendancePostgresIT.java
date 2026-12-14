@@ -180,6 +180,45 @@ class AdminAttendancePostgresIT {
     }
 
     @Test
+    void reloadingTodaysScheduleReportsTheStudentsOwnSuccessfulCheckIn() throws Exception {
+        CourseClass course = newCourse();
+        LocalDate today = LocalDate.now(ScheduleService.SCHOOL_ZONE);
+        var schedule = schedules.save(ClassSchedule.builder().courseClass(course)
+                .dayOfWeek(today.getDayOfWeek().getValue()).startDate(today).endDate(today)
+                .startTime(LocalTime.MIN).endTime(LocalTime.of(23, 59)).build());
+        User student = newUser(Role.ROLE_STUDENT);
+        User classmate = newUser(Role.ROLE_STUDENT);
+        for (User member : List.of(student, classmate)) {
+            members.save(ClassMember.builder().courseClass(course).student(member).build());
+        }
+        var session = sessions.save(AttendanceSession.builder().courseClass(course)
+                .occurrenceKey("schedule/" + schedule.getId() + "/" + today)
+                .scheduledEndAt(Instant.now().plusSeconds(120))
+                .latitude(10.87).longitude(106.80).radiusMeters(50.0).build());
+        String scheduleUrl = "/api/v1/home/today-schedule";
+        var principal = new vn.edu.uit.edulens.security.CustomUserDetails(student);
+
+        var failedAttempt = new AttendanceCheckInRequest(session.getId(), "student-device",
+                new AttendanceLocationRequest(11.0, 106.80, 5.0, false, 0L));
+        assertThat(assertThrows(AppException.class, () -> attendance.checkIn(student.getId(), failedAttempt))
+                .getErrorCode()).isEqualTo(ErrorCode.GPS_OUT_OF_RANGE);
+        mvc.perform(get(scheduleUrl).with(user(principal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].studentAttendanceStatus").doesNotExist());
+
+        attendance.checkIn(student.getId(), new AttendanceCheckInRequest(session.getId(), "student-device",
+                new AttendanceLocationRequest(10.87, 106.80, 5.0, false, 0L)));
+        mvc.perform(get(scheduleUrl).with(user(principal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].attendanceSessionId").value(session.getId().toString()))
+                .andExpect(jsonPath("$.data[0].attendanceSessionStatus").value("OPEN"))
+                .andExpect(jsonPath("$.data[0].studentAttendanceStatus").value("PRESENT"));
+        mvc.perform(get(scheduleUrl).with(user(new vn.edu.uit.edulens.security.CustomUserDetails(classmate))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].studentAttendanceStatus").doesNotExist());
+    }
+
+    @Test
     void legacyAdminCloseLeavesSessionAndRosterUnchangedUntilOwnerCloses() throws Exception {
         CourseClass course = newCourse();
         User present = newUser(Role.ROLE_STUDENT);

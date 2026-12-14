@@ -9,17 +9,20 @@ import vn.edu.uit.edulens.dto.response.ClassScheduleResponse;
 import vn.edu.uit.edulens.dto.response.ScheduleExceptionResponse;
 import vn.edu.uit.edulens.dto.response.SemesterScheduleResponse;
 import vn.edu.uit.edulens.dto.response.TodayScheduleItem;
+import vn.edu.uit.edulens.entity.AttendanceRecord;
 import vn.edu.uit.edulens.entity.AttendanceSession;
 import vn.edu.uit.edulens.entity.ClassMember;
 import vn.edu.uit.edulens.entity.ClassSchedule;
 import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.ScheduleException;
+import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
 import vn.edu.uit.edulens.entity.enums.ClassStatus;
 import vn.edu.uit.edulens.entity.enums.Role;
 import vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus;
 import vn.edu.uit.edulens.entity.enums.ScheduleExceptionType;
 import vn.edu.uit.edulens.exception.AppException;
 import vn.edu.uit.edulens.exception.ErrorCode;
+import vn.edu.uit.edulens.repository.AttendanceRecordRepository;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
 import vn.edu.uit.edulens.repository.ClassScheduleRepository;
@@ -59,6 +62,7 @@ public class ScheduleService {
     private final ScheduleExceptionRepository scheduleExceptionRepository;
     private final ClassMemberRepository classMemberRepository;
     private final AttendanceSessionRepository attendanceSessions;
+    private final AttendanceRecordRepository attendanceRecords;
 
     @Transactional
     public ClassScheduleResponse createSchedule(
@@ -714,11 +718,18 @@ public class ScheduleService {
         if (!keys.isEmpty()) {
             Map<String, AttendanceSession> byOccurrence = attendanceSessions.findByCourseClassIdInAndOccurrenceKeyIn(classIds, keys).stream()
                     .collect(Collectors.toMap(AttendanceSession::getOccurrenceKey, session -> session));
+            Map<UUID, AttendanceStatus> studentMarks = Collections.emptyMap();
+            if (role == Role.ROLE_STUDENT && !byOccurrence.isEmpty()) {
+                List<UUID> sessionIds = byOccurrence.values().stream().map(AttendanceSession::getId).toList();
+                studentMarks = attendanceRecords.findByStudentIdAndSessionIdIn(userId, sessionIds).stream()
+                        .collect(Collectors.toMap(record -> record.getSession().getId(), AttendanceRecord::getStatus));
+            }
             for (TodayScheduleItem item : result) {
                 AttendanceSession session = byOccurrence.get(item.getOccurrenceKey());
                 if (session != null && item.getClassId().equals(session.getCourseClass().getId())) {
                     item.setAttendanceSessionId(session.getId());
                     item.setAttendanceSessionStatus(session.isOpenAt(now) ? "OPEN" : "CLOSED");
+                    item.setStudentAttendanceStatus(studentMarks.get(session.getId()));
                 }
             }
         }

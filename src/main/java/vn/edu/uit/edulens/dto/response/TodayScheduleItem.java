@@ -1,6 +1,8 @@
 package vn.edu.uit.edulens.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.*;
+import vn.edu.uit.edulens.entity.enums.AttendanceStatus;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -34,4 +36,6 @@ public class TodayScheduleItem {
     private String occurrenceKey;
     private UUID attendanceSessionId;
     private String attendanceSessionStatus;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private AttendanceStatus studentAttendanceStatus;
 }

@@ -104,7 +104,8 @@ class ClassAndAttendanceNotificationTest {
                 classScheduleRepository,
                 scheduleExceptionRepository,
                 classMemberRepository,
-                attendanceSessionRepository
+                attendanceSessionRepository,
+                attendanceRecordRepository
         );
 
         homeService = new HomeService(

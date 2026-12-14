@@ -20,6 +20,7 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     @EntityGraph(attributePaths = "student")
     List<AttendanceRecord> findWithStudentBySessionId(UUID sessionId);
     List<AttendanceRecord> findByStudentId(UUID studentId);
+    List<AttendanceRecord> findByStudentIdAndSessionIdIn(UUID studentId, Collection<UUID> sessionIds);
     Optional<AttendanceRecord> findBySessionIdAndStudentId(UUID sessionId, UUID studentId);
     Optional<AttendanceRecord> findBySessionIdAndDeviceId(UUID sessionId, String deviceId);
     boolean existsBySessionIdAndStudentId(UUID sessionId, UUID studentId);
