@@ -78,7 +78,7 @@ class AssignmentAndAttendanceServiceTest {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
         classService = new ClassService(courseClassRepository, classMemberRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
+                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC(), AttendanceSummaryFixtures.emptyService());
         assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
                 courseClassRepository, classMemberRepository, classAccess, fileAccess);
         studentId = UUID.randomUUID();

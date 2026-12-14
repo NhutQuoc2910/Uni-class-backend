@@ -644,10 +644,55 @@ END $$;
 SQL
 pass "V12 retains the V11 draft without a revision and is idempotent on retry"
 
-# 3k. Broken V13 migration fails in Wave 2 and leaves Postgres container untouched
-BROKEN_MIGRATIONS="$TMP_ROOT/migrations-v13-bad"
+# Rehearse upgrade from the deployed V13 schema with a pending account OTP.
+cp "$MIGRATION_SOURCE"/V13__web_admin_business_data.sql "$PROBE_MIGRATIONS/"
+env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  MIGRATIONS_DIR="$PROBE_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
+
+docker exec -i "$PG_CID_BEFORE" psql -U postgres -d uniclass -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+SET ROLE uniclass_app;
+UPDATE users
+SET otp_code = repeat('a', 64), otp_purpose = 'FORGOT_PASSWORD', otp_expires_at = now() + interval '5 minutes'
+WHERE id = '70000000-0000-0000-0000-000000000002';
+SQL
+
+cp "$MIGRATION_SOURCE"/V14__change_password_otp_purpose.sql "$PROBE_MIGRATIONS/"
+expect_nonzero env \
+  BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
+  BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+  MIGRATIONS_DIR="$PROBE_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode validate-only
+
+for attempt in 1 2; do
+  env BACKEND_REPO_DIR="$CLEAN_REPO" BACKEND_PROJECT_NAME="$PG_PROJ" \
+    BACKEND_ENV_FILE="$TMP_ROOT/valid.env" EXPECTED_EDGE_NETWORK="$EDGE_NET" \
+    MIGRATIONS_DIR="$PROBE_MIGRATIONS" "$CHECK_SCRIPT" flyway --mode migrate >/dev/null
+done
+
+V14_ROWS=$(docker exec "$PG_CID_BEFORE" psql -U postgres -d uniclass -tAc \
+  "SELECT count(*) FROM flyway_schema_history WHERE version = '14' AND success")
+[ "$V14_ROWS" = "1" ] || fail "expected exactly one successful V14 row"
+
+docker exec -i "$PG_CID_BEFORE" psql -U postgres -d uniclass -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+SET ROLE uniclass_app;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM users WHERE id = '70000000-0000-0000-0000-000000000002'
+          AND otp_purpose = 'FORGOT_PASSWORD' AND otp_code = repeat('a', 64)
+    ) THEN
+        RAISE EXCEPTION 'V14 must preserve a pending account OTP';
+    END IF;
+END $$;
+UPDATE users SET otp_purpose = 'CHANGE_PASSWORD'
+WHERE id = '70000000-0000-0000-0000-000000000002';
+SQL
+pass "V14 upgrades V13, preserves pending OTP, and is idempotent"
+
+# 3k. Broken V15 migration fails in Wave 2 and leaves Postgres container untouched
+BROKEN_MIGRATIONS="$TMP_ROOT/migrations-v15-bad"
 cp -R "$PROBE_MIGRATIONS" "$BROKEN_MIGRATIONS"
-cat > "$BROKEN_MIGRATIONS/V13__broken_migration.sql" <<'SQL'
+cat > "$BROKEN_MIGRATIONS/V15__broken_migration.sql" <<'SQL'
 CREATE TABLE broken_syntax_here ( id INVALID_TYPE_XYZ );
 SQL
 
@@ -663,7 +708,7 @@ env \
   BACKEND_PROJECT_NAME="$PG_PROJ" \
   EXPECTED_POSTGRES_VOLUME="$PG_VOL" \
   "$CHECK_SCRIPT" verify-postgres-unchanged "$PG_CID_BEFORE" "$PG_STARTED_BEFORE" >/dev/null
-pass "broken V13 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
+pass "broken V15 migration stops Wave 2 and Postgres keeps exact container ID and StartedAt"
 
 # 3l. preserve-rollback tags the exact running container Image ID and verifies resolution
 ROLLBACK_OUT=$(env \

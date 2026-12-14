@@ -83,8 +83,10 @@ public class AdminClassQueryService {
     public AdminClassDetailResponse getClassDetail(UUID id) {
         CourseClass course = classes.findById(id).orElseThrow(() -> new AppException(ErrorCode.CLASS_NOT_FOUND));
         List<ClassMember> memberEntities = members.findWithStudentByCourseClassId(id);
-        AdminClassResponse row = AdminClassResponse.from(course, memberEntities.size(), clock.instant());
-        AdminAttendanceResponse stats = attendance.summarize(List.of(course)).get(id);
+        var now = clock.instant();
+        AdminClassResponse row = AdminClassResponse.from(course, memberEntities.size(), now);
+        var summary = attendance.loadSummary(List.of(id), now);
+        AdminAttendanceResponse stats = attendance.summarize(List.of(course), summary).get(id);
 
         long assignmentCount = assignments.countByCourseClassId(id);
         long materialCount = materials.countByCourseClassId(id);
@@ -123,7 +125,8 @@ public class AdminClassQueryService {
                 .sorted(Comparator.comparing((ClassMember m) -> m.getStudent().getFullName(),
                                 Comparator.nullsLast(String::compareToIgnoreCase))
                         .thenComparing(m -> m.getStudent().getId()))
-                .map(member -> toMemberItem(member, closedSessions, presentByStudent, sealedByStudent))
+                .map(member -> toMemberItem(member, closedSessions, presentByStudent, sealedByStudent,
+                        summary.forStudent(id, member.getStudent().getId())))
                 .toList();
 
         return AdminClassDetailResponse.from(
@@ -159,7 +162,8 @@ public class AdminClassQueryService {
             ClassMember member,
             List<AttendanceSession> closedSessions,
             Map<UUID, Set<UUID>> presentByStudent,
-            Map<UUID, Set<UUID>> sealedByStudent
+            Map<UUID, Set<UUID>> sealedByStudent,
+            vn.edu.uit.edulens.dto.response.AttendanceSummaryResponse summary
     ) {
         User student = member.getStudent();
         Set<UUID> presentSessionIds = presentByStudent.getOrDefault(student.getId(), Set.of());
@@ -178,9 +182,6 @@ public class AdminClassQueryService {
                 }
             }
         }
-        long absent = eligible - present;
-        Double absenceRate = eligible == 0 ? null : roundOneDecimal(absent, eligible);
-        boolean warning = isAbsenceWarning(absent, eligible);
         return new AdminClassMemberItem(
                 student.getId(),
                 student.getFullName(),
@@ -189,17 +190,14 @@ public class AdminClassQueryService {
                 member.getJoinedAt(),
                 present,
                 eligible,
-                absenceRate,
-                warning
+                summary.absenceRate(),
+                summary.exceedsAbsenceThreshold(),
+                summary
         );
     }
 
     static String normalizeCode(String value) {
         return value == null || value.isBlank() ? null : value.trim();
-    }
-
-    static boolean isAbsenceWarning(long absentCount, long expectedCount) {
-        return expectedCount > 0 && 5L * absentCount > expectedCount;
     }
 
     static double roundOneDecimal(long numerator, long denominator) {

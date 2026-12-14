@@ -13,6 +13,7 @@ import java.util.UUID;
 @AllArgsConstructor
 @Builder
 public class ClassStatisticsResponse {
+    private AttendanceSummaryResponse attendanceSummary;
     private UUID classId;
     private String classCode;
     private String className;

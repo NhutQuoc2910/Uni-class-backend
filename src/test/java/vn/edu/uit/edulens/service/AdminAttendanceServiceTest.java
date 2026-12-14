@@ -61,7 +61,7 @@ class AdminAttendanceServiceTest {
         when(records.countPresentMembersBySessionIds(anyCollection())).thenReturn(List.of());
         when(members.countByClassIds(anyCollection())).thenReturn(List.of());
 
-        return new AdminAttendanceService(classes, sessions, records, members, FIXED_CLOCK);
+        return new AdminAttendanceService(classes, sessions, records, members, FIXED_CLOCK, AttendanceSummaryFixtures.emptyService());
     }
 
     @Test
@@ -73,7 +73,6 @@ class AdminAttendanceServiceTest {
         when(sessions.countByCourseClassIdInAndStatusAndCreatedAtLessThanEqual(
                 List.of(c1.getId()), SessionStatus.OPEN, NOW.minusSeconds(7200)))
                 .thenReturn(1L);
-        when(members.countHighAbsenceStudentsByActiveClassIds(List.of(c1.getId()))).thenReturn(3L);
 
         AdminAttendanceSummaryResponse summary = service.getSummary(" HK1 ");
 
@@ -82,7 +81,8 @@ class AdminAttendanceServiceTest {
         assertThat(summary.closedSessionCount()).isZero();
         assertThat(summary.overallAttendanceRate()).isNull();
         assertThat(summary.lowAttendanceClassCount()).isZero();
-        assertThat(summary.highAbsenceStudentCount()).isEqualTo(3L);
+        assertThat(summary.highAbsenceStudentCount()).isZero();
+        assertThat(summary.attendanceSummary().rate()).isNull();
         assertThat(summary.availableSemesters()).containsExactly("HK1");
     }
 
@@ -175,50 +175,15 @@ class AdminAttendanceServiceTest {
     }
 
     @Test
-    void lowAttendanceClassAndStudentAlertsEnforceStrictUnrounded20PercentBoundary() {
-        AdminAttendanceService service = createService();
-        CourseClass safeExact = course(UUID.randomUUID(), "IT001", "HK1", ClassStatus.ACTIVE);
-        CourseClass borderWarning = course(UUID.randomUUID(), "SE104", "HK1", ClassStatus.ACTIVE);
-        CourseClass archived = course(UUID.randomUUID(), "CS112", "HK1", ClassStatus.ARCHIVED);
+    void alertsRequirePlannedLessonsAndDoNotInferAbsenceFromMissingMarks() {
+        var service = createService();
+        var active = course(UUID.randomUUID(), "IT001", "HK1", ClassStatus.ACTIVE);
+        var archived = course(UUID.randomUUID(), "CS112", "HK1", ClassStatus.ARCHIVED);
+        when(classes.findAllWithLecturer()).thenReturn(List.of(active, archived));
 
-        var tSafe = closedClassTotals(safeExact.getId(), 5L, 100L, 80L);           // 20.00% -> excluded
-        var tWarn = closedClassTotals(borderWarning.getId(), 10L, 10000L, 7999L); // 20.01% -> warning
-        var tArch = closedClassTotals(archived.getId(), 3L, 10L, 0L);             // archived -> excluded
-
-        when(classes.findAllWithLecturer()).thenReturn(List.of(safeExact, borderWarning, archived));
-        when(sessions.summarizeClosedAttendance(anyCollection())).thenReturn(List.of(tSafe, tWarn, tArch));
-
-        AdminSemesterPageResponse<LowAttendanceClassSummary> classAlerts = service.listLowAttendanceClasses(null, 0, 20);
-        assertThat(classAlerts.items()).hasSize(1);
-        assertThat(classAlerts.items().get(0).classCode()).isEqualTo("SE104");
-        assertThat(classAlerts.items().get(0).absenceRate()).isEqualTo(20.0);
-
-        var proj = mock(ClassMemberRepository.HighAbsenceStudentProjection.class);
-        when(proj.getStudentId()).thenReturn(UUID.randomUUID());
-        when(proj.getFullName()).thenReturn("Trần Bình");
-        when(proj.getEmail()).thenReturn("binh@uniclass.app");
-        when(proj.getStudentCode()).thenReturn(" 24520002 ");
-        when(proj.getClassId()).thenReturn(borderWarning.getId());
-        when(proj.getClassCode()).thenReturn("SE104");
-        when(proj.getClassName()).thenReturn("Môn SE104");
-        when(proj.getSemester()).thenReturn("HK1");
-        when(proj.getPresentCount()).thenReturn(7999L);
-        when(proj.getEligibleSessionCount()).thenReturn(10000L);
-
-        when(members.findHighAbsenceStudents(List.of(safeExact.getId(), borderWarning.getId()), "%binh%", PageRequest.of(0, 20)))
-                .thenReturn(new PageImpl<>(List.of(proj), PageRequest.of(0, 20), 1));
-
-        AdminSemesterPageResponse<AdminStudentAbsenceAlertItem> studentAlerts =
-                service.listHighAbsenceStudents(" Binh ", null, null, 0, 20);
-        assertThat(studentAlerts.items()).hasSize(1);
-        assertThat(studentAlerts.items().get(0).studentCode()).isEqualTo("24520002");
-        assertThat(studentAlerts.items().get(0).absentCount()).isEqualTo(2001L);
-        assertThat(studentAlerts.items().get(0).absenceRate()).isEqualTo(20.0);
-
-        // Archived class filtered out -> empty result without touching members repository
-        AdminSemesterPageResponse<AdminStudentAbsenceAlertItem> emptyArchived =
-                service.listHighAbsenceStudents(null, null, archived.getId(), 0, 20);
-        assertThat(emptyArchived.items()).isEmpty();
+        assertThat(service.listLowAttendanceClasses(null, 0, 20).items()).isEmpty();
+        assertThat(service.listHighAbsenceStudents(" Binh ", null, null, 0, 20).items()).isEmpty();
+        assertThat(service.listHighAbsenceStudents(null, null, archived.getId(), 0, 20).items()).isEmpty();
     }
 
     private CourseClass course(UUID id, String code, String semester, ClassStatus status) {
@@ -227,16 +192,5 @@ class AdminAttendanceServiceTest {
                 .inviteCode(code)
                 .lecturer(User.builder().id(UUID.randomUUID()).fullName("GV " + code).build())
                 .build();
-    }
-
-    private AttendanceSessionRepository.ClosedAttendanceTotals closedClassTotals(
-            UUID classId, long closedSessions, long expected, long present
-    ) {
-        var row = mock(AttendanceSessionRepository.ClosedAttendanceTotals.class);
-        when(row.getClassId()).thenReturn(classId);
-        when(row.getClosedSessionCount()).thenReturn(closedSessions);
-        when(row.getExpectedCount()).thenReturn(expected);
-        when(row.getPresentCount()).thenReturn(present);
-        return row;
     }
 }

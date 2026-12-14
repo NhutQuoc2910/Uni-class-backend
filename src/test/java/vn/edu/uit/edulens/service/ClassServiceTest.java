@@ -68,7 +68,7 @@ class ClassServiceTest {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
         classService = new ClassService(courseClassRepository, classMemberRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
+                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC(), AttendanceSummaryFixtures.emptyService());
         enrollment = new ClassEnrollmentService(courseClassRepository, classMemberRepository, null, userRepository,
                 new ClassRosterService(courseClassRepository, classMemberRepository, attendance, userRepository), classService,
                 Clock.fixed(ClassEnrollmentPolicyTest.OPEN, java.time.ZoneOffset.UTC));
@@ -247,7 +247,11 @@ class ClassServiceTest {
 
         when(courseClassRepository.findById(classId)).thenReturn(Optional.of(sampleClass));
         when(classMemberRepository.countByCourseClassId(classId)).thenReturn(40L);
-        when(materialRepository.findByCourseClassIdOrderByCreatedAtDesc(classId)).thenReturn(List.of(mat));
+        Material notice = Material.builder().id(UUID.randomUUID()).courseClass(sampleClass)
+                .title("Notice").fileType(" ANNOUNCEMENT ").fileUrl("Message").createdAt(Instant.now()).build();
+        Material urgent = Material.builder().id(UUID.randomUUID()).courseClass(sampleClass)
+                .title("Urgent").fileType(" urgent_announcement ").fileUrl("Urgent message").createdAt(Instant.now()).build();
+        when(materialRepository.findByCourseClassIdOrderByCreatedAtDesc(classId)).thenReturn(List.of(mat, notice, urgent));
         when(assignmentRepository.findByCourseClassIdOrderByDeadlineAsc(classId)).thenReturn(List.of(assign));
         when(submissionRepository.findByAssignmentIdAndStudentId(assign.getId(), studentId)).thenReturn(Optional.of(sub));
         when(attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(classId)).thenReturn(List.of(session1, session2));
@@ -266,7 +270,9 @@ class ClassServiceTest {
         assertEquals(1, detail.getAssignments().size());
         assertTrue(detail.getAssignments().get(0).isSubmitted());
         assertEquals(9.5, detail.getAssignments().get(0).getScore());
-        assertEquals(2, detail.getAnnouncements().size());
+        assertEquals(4, detail.getAnnouncements().size());
+        assertEquals("Message", detail.getAnnouncements().get(2).getContent());
+        assertEquals("Urgent message", detail.getAnnouncements().get(3).getContent());
         assertEquals(2, detail.getAttendanceRecords().size());
         assertEquals("PRESENT", detail.getAttendanceRecords().get(0).getStatus());
         assertEquals("ABSENT", detail.getAttendanceRecords().get(1).getStatus());

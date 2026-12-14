@@ -79,7 +79,7 @@ class AdminOverviewServiceTest {
         when(schedules.findByCourseClassIdIn(anyList())).thenReturn(List.of());
 
         return new AdminOverviewService(
-                users, classes, assignments, materials, submissions, members, sessions, records, schedules, FIXED_CLOCK);
+                users, classes, assignments, materials, submissions, members, sessions, records, schedules, FIXED_CLOCK, AttendanceSummaryFixtures.emptyService());
     }
 
     @Test
@@ -163,7 +163,7 @@ class AdminOverviewServiceTest {
     }
 
     @Test
-    void lowAttendanceAlertUsesUnroundedThresholdAndExcludesArchivedClasses() {
+    void archivedAndLegacySessionTotalsDoNotCreateScheduleBasedWarnings() {
         AdminOverviewService service = createService();
         CourseClass safeExact = course(UUID.randomUUID(), "IT001", "HK1", ClassStatus.ACTIVE);
         CourseClass borderWarning = course(UUID.randomUUID(), "SE104", "HK1", ClassStatus.ACTIVE);
@@ -178,13 +178,9 @@ class AdminOverviewServiceTest {
 
         AdminOverviewResponse result = service.getOverview();
 
-        assertThat(result.lowAttendanceClassCount()).isEqualTo(1L);
-        assertThat(result.lowAttendanceClasses()).hasSize(1);
-        LowAttendanceClassSummary alert = result.lowAttendanceClasses().get(0);
-        assertThat(alert.classCode()).isEqualTo("SE104");
-        assertThat(alert.absenceRate()).isEqualTo(20.0);
-        assertThat(alert.presentCount()).isEqualTo(7999L);
-        assertThat(alert.expectedCount()).isEqualTo(10000L);
+        assertThat(result.lowAttendanceClassCount()).isZero();
+        assertThat(result.lowAttendanceClasses()).isEmpty();
+        assertThat(result.attendanceSummary().rate()).isNull();
     }
 
     @Test

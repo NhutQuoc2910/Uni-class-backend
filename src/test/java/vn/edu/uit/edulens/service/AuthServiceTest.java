@@ -13,6 +13,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import vn.edu.uit.edulens.dto.request.LoginRequest;
+import vn.edu.uit.edulens.dto.request.RequestChangePasswordOtpRequest;
 import vn.edu.uit.edulens.dto.request.ResetPasswordRequest;
 import vn.edu.uit.edulens.dto.request.SendOtpRequest;
 import vn.edu.uit.edulens.entity.User;
@@ -32,6 +33,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -113,7 +115,7 @@ class AuthServiceTest {
                 .newPassword("OldPass@123")
                 .build();
 
-        when(userRepository.findByEmail(email)).thenReturn(Optional.of(user));
+        when(userRepository.findForUpdateByEmail(email)).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("OldPass@123", "hashed_old")).thenReturn(true);
 
         AppException ex = assertThrows(AppException.class, () -> authService.resetPassword(req));
@@ -146,6 +148,31 @@ class AuthServiceTest {
         AppException error = assertThrows(AppException.class, () -> authService.sendOtp(request));
         assertEquals(ErrorCode.INVALID_INPUT, error.getErrorCode());
         verifyNoInteractions(emailService);
+    }
+
+    @Test
+    void requestChangePasswordOtpRequiresTheAccountToStillExist() {
+        UUID id = UUID.randomUUID();
+        when(userRepository.findForUpdateById(id)).thenReturn(Optional.empty());
+
+        AppException error = assertThrows(AppException.class,
+                () -> authService.requestChangePasswordOtp(id, new RequestChangePasswordOtpRequest("OldPass@123")));
+
+        assertEquals(ErrorCode.USER_NOT_FOUND, error.getErrorCode());
+        verifyNoInteractions(emailService, passwordEncoder);
+    }
+
+    @Test
+    void requestChangePasswordOtpRejectsAnAccountLockedAfterLogin() {
+        UUID id = UUID.randomUUID();
+        when(userRepository.findForUpdateById(id))
+                .thenReturn(Optional.of(User.builder().status(UserStatus.LOCKED).build()));
+
+        AppException error = assertThrows(AppException.class,
+                () -> authService.requestChangePasswordOtp(id, new RequestChangePasswordOtpRequest("OldPass@123")));
+
+        assertEquals(ErrorCode.ACCOUNT_LOCKED, error.getErrorCode());
+        verifyNoInteractions(emailService, passwordEncoder);
     }
 
     private String computeHmac(String email, OtpPurpose purpose, String otp) throws Exception {

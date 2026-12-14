@@ -25,6 +25,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
+import vn.edu.uit.edulens.dto.request.AttendanceCheckInRequest;
 import vn.edu.uit.edulens.dto.request.AttendanceLocationRequest;
 import vn.edu.uit.edulens.dto.request.CreateMaterialRequest;
 import vn.edu.uit.edulens.dto.request.GradeSubmissionRequest;
@@ -164,6 +165,14 @@ class NotificationDeliveryPostgresIT {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(id))
                 .andExpect(jsonPath("$.data[0].target.type").value("CLASS"))
                 .andExpect(jsonPath("$.data[0].target.classId").value(course.getId().toString()));
+        mvc.perform(patch("/api/v1/notifications/{id}/read", id).with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").value(true));
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].unread").value(false));
+        mvc.perform(patch("/api/v1/notifications/{id}/read", id).param("unread", "true").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").value(true));
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].unread").value(true));
 
         notifications.notifyUser(student.getEmail(), course.getId(), "New notice", "Private", Map.of("type", "GENERAL"));
         members.delete(membership);
@@ -348,6 +357,27 @@ class NotificationDeliveryPostgresIT {
         verify(messages).convertAndSendToUser(student.getEmail(), "/queue/notifications", Map.of("type", "NOTIFICATIONS_UPDATED"));
         assertThat(jdbc.queryForObject("select count(*) from notification_intent where class_id = ?", Integer.class,
                 course.getId())).isZero();
+    }
+
+    @Test
+    void savedAttendanceCanBeMarkedUnreadAfterCheckIn() throws Exception {
+        var session = attendance.openSession(course.getId(), currentOccurrence(), lecturer.getId());
+        intents.dispatch();
+        String id = "evt-" + jdbc.queryForObject("select id from notification_event where recipient = ?",
+                UUID.class, student.getEmail());
+        attendance.checkIn(student.getId(), new AttendanceCheckInRequest(session.getSessionId(), "fixture-device",
+                new AttendanceLocationRequest(10.87, 106.80, 5.0, false, 0L)));
+
+        mvc.perform(patch("/api/v1/notifications/{id}/read", id).with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").value(true));
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].unread").value(false));
+        mvc.perform(patch("/api/v1/notifications/{id}/read", id).param("unread", "true")
+                        .with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").value(true));
+        mvc.perform(get("/api/v1/notifications").with(user(new CustomUserDetails(student))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(id))
+                .andExpect(jsonPath("$.data[0].unread").value(true));
     }
 
     @Test
@@ -1008,7 +1038,8 @@ class NotificationDeliveryPostgresIT {
     private JsonNode gradingRow(Assignment assignment, User graded) throws Exception {
         var response = mvc.perform(get("/api/v1/assignments/{assignmentId}/submissions", assignment.getId())
                         .with(user(new CustomUserDetails(lecturer))))
-                .andExpect(status().isOk()).andReturn().getResponse();
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.draftActionsSupported").value(true))
+                .andReturn().getResponse();
         for (var row : json.readTree(response.getContentAsByteArray()).path("data").path("submissions")) {
             if (row.path("studentId").asText().equals(graded.getId().toString())) {
                 return row;

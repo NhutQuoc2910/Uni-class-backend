@@ -1,5 +1,6 @@
 package vn.edu.uit.edulens.repository;
 
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import vn.edu.uit.edulens.entity.ClassSchedule;
 
@@ -20,6 +21,7 @@ public interface ClassScheduleRepository
 
     List<ClassSchedule> findByCourseClassId(UUID classId);
 
+    @EntityGraph(attributePaths = "courseClass")
     List<ClassSchedule> findByCourseClassIdIn(List<UUID> classIds);
 
     void deleteAllByCourseClassId(UUID classId);

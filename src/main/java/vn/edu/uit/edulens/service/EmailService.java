@@ -1,7 +1,7 @@
 
 package vn.edu.uit.edulens.service;
 
-import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.MessagingException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -10,6 +10,10 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import vn.edu.uit.edulens.entity.enums.OtpPurpose;
+import vn.edu.uit.edulens.exception.AppException;
+import vn.edu.uit.edulens.exception.ErrorCode;
+
+import java.io.UnsupportedEncodingException;
 
 @Slf4j
 @Service
@@ -47,12 +51,49 @@ public class EmailService {
             String otpCode,
             OtpPurpose purpose
     ) {
+        if (purpose == OtpPurpose.CHANGE_PASSWORD) {
+            throw new IllegalArgumentException("Dùng đường gửi đồng bộ cho OTP đổi mật khẩu");
+        }
         if (fromEmail == null || fromEmail.isBlank()) {
             log.warn("Chưa cấu hình spring.mail.username. [DEVELOPMENT ONLY] OTP ({}) của {}: {}",
                     purpose, toEmail, otpCode);
             return;
         }
 
+        try {
+            deliverOtp(toEmail, otpCode, purpose);
+            log.info("Đã gửi email OTP thành công tới: {}", toEmail);
+
+            if (logOtpCode) {
+                log.warn("[DEVELOPMENT ONLY] OTP của {}: {}",
+                        toEmail, otpCode);
+            }
+
+        } catch (Exception e) {
+            log.error("Không thể gửi email OTP tới {}: {}",
+                    toEmail, e.getMessage());
+            if (logOtpCode) {
+                log.warn("[DEVELOPMENT ONLY - SMTP FALLBACK] OTP ({}) của {}: {}",
+                        purpose, toEmail, otpCode);
+            }
+        }
+    }
+
+    public void sendChangePasswordOtp(String toEmail, String otpCode) {
+        if (fromEmail == null || fromEmail.isBlank()) {
+            log.warn("SMTP chưa được cấu hình để gửi OTP đổi mật khẩu");
+            throw new AppException(ErrorCode.PASSWORD_CHANGE_OTP_DELIVERY_FAILED);
+        }
+        try {
+            deliverOtp(toEmail, otpCode, OtpPurpose.CHANGE_PASSWORD);
+        } catch (Exception failure) {
+            log.warn("Gửi email OTP đổi mật khẩu thất bại ({})", failure.getClass().getSimpleName());
+            throw new AppException(ErrorCode.PASSWORD_CHANGE_OTP_DELIVERY_FAILED);
+        }
+    }
+
+    private void deliverOtp(String toEmail, String otpCode, OtpPurpose purpose)
+            throws MessagingException, UnsupportedEncodingException {
         String subject;
         String description;
         String preheaderText;
@@ -76,9 +117,13 @@ public class EmailService {
                 preheaderText = String.format("%s là mã xác minh của bạn. Mã có hiệu lực trong 5 phút. Để bảo mật tài khoản, tuyệt đối không chia sẻ mã này.", otpCode);
             }
 
-            default -> throw new IllegalArgumentException(
-                    "Mục đích OTP không hợp lệ"
-            );
+            case CHANGE_PASSWORD -> {
+                subject = "Mã xác minh đổi mật khẩu UniClass";
+                description = "Bạn đã yêu cầu đổi mật khẩu tài khoản UniClass.";
+                preheaderText = "Mã xác minh đổi mật khẩu UniClass có hiệu lực trong 5 phút.";
+            }
+
+            default -> throw new IllegalArgumentException("Mục đích OTP không hợp lệ");
         }
 
         String htmlContent = """
@@ -129,33 +174,11 @@ public class EmailService {
                 </div>
                 """.formatted(preheaderText, description, otpCode);
 
-        try {
-            MimeMessage message = mailSender.createMimeMessage();
-
-            MimeMessageHelper helper =
-                    new MimeMessageHelper(message, true, "UTF-8");
-
-            helper.setFrom(fromEmail, "UniClass");
-            helper.setTo(toEmail);
-            helper.setSubject(subject);
-            helper.setText(htmlContent, true);
-
-            mailSender.send(message);
-
-            log.info("Đã gửi email OTP thành công tới: {}", toEmail);
-
-            if (logOtpCode) {
-                log.warn("[DEVELOPMENT ONLY] OTP của {}: {}",
-                        toEmail, otpCode);
-            }
-
-        } catch (Exception e) {
-            log.error("Không thể gửi email OTP tới {}: {}",
-                    toEmail, e.getMessage());
-            if (logOtpCode) {
-                log.warn("[DEVELOPMENT ONLY - SMTP FALLBACK] OTP ({}) của {}: {}",
-                        purpose, toEmail, otpCode);
-            }
-        }
+        MimeMessageHelper helper = new MimeMessageHelper(mailSender.createMimeMessage(), true, "UTF-8");
+        helper.setFrom(fromEmail, "UniClass");
+        helper.setTo(toEmail);
+        helper.setSubject(subject);
+        helper.setText(htmlContent, true);
+        mailSender.send(helper.getMimeMessage());
     }
 }

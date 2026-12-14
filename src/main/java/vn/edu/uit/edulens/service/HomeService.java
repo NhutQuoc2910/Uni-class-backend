@@ -32,6 +32,7 @@ public class HomeService {
     private final SubmissionRepository submissionRepository;
     private final AttendanceSessionRepository attendanceSessionRepository;
     private final AttendanceRecordRepository attendanceRecordRepository;
+    private final AttendanceSummaryService attendanceSummary;
 
     @Transactional(readOnly = true)
     public HomeSummaryResponse getSummary(UUID userId, Role role) {
@@ -150,13 +151,18 @@ public class HomeService {
                 .limit(5)
                 .collect(Collectors.toList());
 
-        return new HomeSummaryResponse(
+        var summary = attendanceSummary.load(courses.stream().map(CourseClassItem::getId).toList(), now);
+        UUID studentId = role == Role.ROLE_STUDENT ? userId : null;
+        courses.forEach(course -> course.setAttendanceSummary(summary.forStudent(course.getId(), studentId)));
+        var response = new HomeSummaryResponse(
                 courses.size(),
                 pendingCount,
                 overallAttendanceRate,
                 courses,
                 top5DueSoon
         );
+        response.setAttendanceSummary(summary.total(studentId));
+        return response;
     }
 
     @Transactional(readOnly = true)

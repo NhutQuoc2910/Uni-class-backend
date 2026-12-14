@@ -85,7 +85,8 @@ class ClassAndAttendanceNotificationTest {
                 attendanceRecordRepository,
                 classAccess,
                 mock(FileAccessService.class),
-                Clock.systemUTC()
+                Clock.systemUTC(),
+                AttendanceSummaryFixtures.emptyService()
         );
 
         assignmentService = new AssignmentService(
@@ -112,7 +113,8 @@ class ClassAndAttendanceNotificationTest {
                 assignmentRepository,
                 submissionRepository,
                 attendanceSessionRepository,
-                attendanceRecordRepository
+                attendanceRecordRepository,
+                AttendanceSummaryFixtures.emptyService()
         );
 
         lecturerId = UUID.randomUUID();

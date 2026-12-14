@@ -26,6 +26,7 @@ import vn.edu.uit.edulens.entity.Assignment;
 import vn.edu.uit.edulens.entity.AttendanceRecord;
 import vn.edu.uit.edulens.entity.AttendanceSession;
 import vn.edu.uit.edulens.entity.ClassMember;
+import vn.edu.uit.edulens.entity.ClassSchedule;
 import vn.edu.uit.edulens.entity.CourseClass;
 import vn.edu.uit.edulens.entity.Material;
 import vn.edu.uit.edulens.entity.Submission;
@@ -41,6 +42,7 @@ import vn.edu.uit.edulens.repository.AssignmentRepository;
 import vn.edu.uit.edulens.repository.AttendanceRecordRepository;
 import vn.edu.uit.edulens.repository.AttendanceSessionRepository;
 import vn.edu.uit.edulens.repository.ClassMemberRepository;
+import vn.edu.uit.edulens.repository.ClassScheduleRepository;
 import vn.edu.uit.edulens.repository.CourseClassRepository;
 import vn.edu.uit.edulens.repository.MaterialRepository;
 import vn.edu.uit.edulens.repository.SubmissionRepository;
@@ -103,6 +105,7 @@ class AdminAcademicsAndExportPostgresIT {
     @Autowired private CourseClassRepository classes;
     @Autowired private ClassMemberRepository members;
     @Autowired private AttendanceSessionRepository sessions;
+    @Autowired private ClassScheduleRepository schedules;
     @Autowired private AttendanceRecordRepository records;
     @Autowired private AssignmentRepository assignments;
     @Autowired private MaterialRepository materials;
@@ -199,18 +202,13 @@ class AdminAcademicsAndExportPostgresIT {
     }
 
     @Test
-    void exportHighAbsenceStudentsCrosses500BatchBoundaryWithDeterministicOrderAndNoDuplicates() {
+    void exportHighAbsenceStudentsOver500RowsWithDeterministicOrderAndNoDuplicates() {
         User lecturer = saveUser("GV Điểm Danh", "gv.dd@uit.vn", null, "GV9303010", Role.ROLE_LECTURER);
         CourseClass cls = saveClass("IT001", "Nhập môn lập trình", "2026-2027 HK1", lecturer, ClassStatus.ACTIVE);
 
         Instant joinedAt = Instant.parse("2026-09-01T00:00:00Z");
         Instant sessionTime = Instant.parse("2026-09-10T01:00:00Z");
-        AttendanceSession closed = sessions.saveAndFlush(AttendanceSession.builder()
-                .courseClass(cls)
-                .status(SessionStatus.CLOSED)
-                .createdAt(sessionTime)
-                .closedAt(sessionTime.plusSeconds(1800))
-                .build());
+        AttendanceSession closed = closedScheduledLesson(cls, sessionTime);
 
         transactions.executeWithoutResult(status -> {
             List<User> batchUsers = new ArrayList<>(501);
@@ -229,14 +227,18 @@ class AdminAcademicsAndExportPostgresIT {
             }
             List<User> savedUsers = users.saveAll(batchUsers);
             List<ClassMember> batchMembers = new ArrayList<>(501);
+            List<AttendanceRecord> marks = new ArrayList<>(501);
             for (User st : savedUsers) {
                 batchMembers.add(ClassMember.builder()
                         .courseClass(cls)
                         .student(st)
                         .joinedAt(joinedAt)
                         .build());
+                marks.add(AttendanceRecord.builder().student(st).session(closed)
+                        .status(AttendanceStatus.ABSENT).scannedAt(closed.getClosedAt()).build());
             }
             members.saveAll(batchMembers);
+            records.saveAll(marks);
         });
 
         AdminExportService.ExportCsvPayload csv = exportService.exportHighAbsenceStudents(null, null, null);
@@ -328,8 +330,9 @@ class AdminAcademicsAndExportPostgresIT {
 
         Instant older = Instant.parse("2026-10-01T08:00:00Z");
         Instant newer = Instant.parse("2026-10-02T08:00:00Z");
-        sessions.saveAndFlush(AttendanceSession.builder()
-                .courseClass(cls).status(SessionStatus.CLOSED).createdAt(newer).closedAt(newer.plusSeconds(600)).build());
+        var closed = closedScheduledLesson(cls, newer);
+        records.saveAndFlush(AttendanceRecord.builder().session(closed).student(st)
+                .status(AttendanceStatus.ABSENT).scannedAt(closed.getClosedAt()).build());
         sessions.saveAndFlush(AttendanceSession.builder()
                 .courseClass(cls).status(SessionStatus.OPEN).createdAt(older)
                 .occurrenceKey("fixture/" + UUID.randomUUID()).scheduledEndAt(Instant.now().plusSeconds(3600)).build());
@@ -491,6 +494,18 @@ class AdminAcademicsAndExportPostgresIT {
 
     private MockHttpServletRequestBuilder adminGet(String path) {
         return get("/api/v1/admin" + path).with(user("admin").roles("ADMIN"));
+    }
+
+    private AttendanceSession closedScheduledLesson(CourseClass course, Instant startsAt) {
+        var start = startsAt.atZone(ScheduleService.SCHOOL_ZONE);
+        var end = start.plusMinutes(30);
+        var date = start.toLocalDate();
+        var schedule = schedules.saveAndFlush(ClassSchedule.builder().courseClass(course)
+                .dayOfWeek(date.getDayOfWeek().getValue()).startDate(date).endDate(date)
+                .startTime(start.toLocalTime()).endTime(end.toLocalTime()).build());
+        return sessions.saveAndFlush(AttendanceSession.builder().courseClass(course).status(SessionStatus.CLOSED)
+                .occurrenceKey(ScheduleService.regularKey(schedule.getId(), date))
+                .createdAt(startsAt).scheduledEndAt(end.toInstant()).closedAt(end.toInstant()).build());
     }
 
     private User saveUser(String name, String email, String studentId, String lecturerId, Role role) {

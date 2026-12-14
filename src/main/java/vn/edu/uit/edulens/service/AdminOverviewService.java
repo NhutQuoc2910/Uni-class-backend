@@ -1,6 +1,5 @@
 package vn.edu.uit.edulens.service;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -69,8 +68,8 @@ public class AdminOverviewService {
     private final AttendanceRecordRepository records;
     private final ClassScheduleRepository schedules;
     private final Clock clock;
+    private final AttendanceSummaryService attendanceSummary;
 
-    @Autowired
     public AdminOverviewService(
             UserRepository users,
             CourseClassRepository classes,
@@ -80,22 +79,9 @@ public class AdminOverviewService {
             ClassMemberRepository members,
             AttendanceSessionRepository sessions,
             AttendanceRecordRepository records,
-            ClassScheduleRepository schedules
-    ) {
-        this(users, classes, assignments, materials, submissions, members, sessions, records, schedules, Clock.system(VN_ZONE));
-    }
-
-    AdminOverviewService(
-            UserRepository users,
-            CourseClassRepository classes,
-            AssignmentRepository assignments,
-            MaterialRepository materials,
-            SubmissionRepository submissions,
-            ClassMemberRepository members,
-            AttendanceSessionRepository sessions,
-            AttendanceRecordRepository records,
             ClassScheduleRepository schedules,
-            Clock clock
+            Clock clock,
+            AttendanceSummaryService attendanceSummary
     ) {
         this.users = users;
         this.classes = classes;
@@ -107,6 +93,7 @@ public class AdminOverviewService {
         this.records = records;
         this.schedules = schedules;
         this.clock = clock;
+        this.attendanceSummary = attendanceSummary;
     }
 
     @Transactional(readOnly = true)
@@ -122,7 +109,8 @@ public class AdminOverviewService {
     @Transactional(readOnly = true)
     public AdminOverviewResponse getOverview(String semester, UUID semesterId) {
         boolean hasSemesterFilter = semesterId != null || (semester != null && !semester.isBlank());
-        LocalDate today = LocalDate.now(clock.withZone(VN_ZONE));
+        Instant now = clock.instant();
+        LocalDate today = now.atZone(VN_ZONE).toLocalDate();
         LocalDate currentWeekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         LocalDate firstWeekStart = currentWeekStart.minusWeeks(SPARKLINE_WEEKS - 1L);
         Instant firstWeekInstant = firstWeekStart.atStartOfDay(VN_ZONE).toInstant();
@@ -161,8 +149,6 @@ public class AdminOverviewService {
                 .filter(c -> c.getStatus() == ClassStatus.ACTIVE)
                 .map(CourseClass::getId)
                 .toList();
-        Map<UUID, CourseClass> classMap = scopedClasses.stream()
-                .collect(Collectors.toMap(CourseClass::getId, Function.identity()));
         Map<UUID, Long> memberCounts = members.countByClassIds(classIds).stream()
                 .collect(Collectors.toMap(
                         ClassMemberRepository.ClassMemberCount::getClassId,
@@ -202,11 +188,12 @@ public class AdminOverviewService {
         long openSessionCount = sessions.countByCourseClassIdInAndStatus(classIds, SessionStatus.OPEN);
         Double overallAttendanceRate = overallExpectedCount == 0L ? null : roundOneDecimal(overallPresentCount, overallExpectedCount);
 
-        List<LowAttendanceClassSummary> allAlerts = buildLowAttendanceAlerts(closedTotals, classMap);
+        var summary = attendanceSummary.load(classIds, now);
+        List<LowAttendanceClassSummary> allAlerts = AdminAttendanceService.buildLowAttendanceAlerts(scopedClasses, summary);
         long lowAttendanceClassCount = allAlerts.size();
         List<LowAttendanceClassSummary> lowAttendanceClasses = allAlerts.stream().limit(MAX_LIST_ITEMS).toList();
 
-        List<DailyAttendancePoint> attendanceTrend = buildAttendanceTrend(classIds, today);
+        List<DailyAttendancePoint> attendanceTrend = buildAttendanceTrend(classIds, today, summary);
         List<ScheduleHeatmapCell> scheduleHeatmap = buildScheduleHeatmap(activeClassIds, hasSemesterFilter, today);
         List<RecentSessionSummary> recentSessions = buildRecentSessions(classIds, memberCounts);
 
@@ -227,53 +214,12 @@ public class AdminOverviewService {
                 attendanceTrend, scheduleHeatmap,
                 expectedSubmissionCount, enrolledSubmittedCount, onTimeSubmittedCount, lateSubmittedCount, submissionRate,
                 gradedFileSubmissionCount, ungradedSubmissionCount, directGradedCount, gradingRate,
-                recentSessions, lowAttendanceClassCount, lowAttendanceClasses
+                recentSessions, lowAttendanceClassCount, lowAttendanceClasses, summary.total(null)
         );
     }
 
-    private List<LowAttendanceClassSummary> buildLowAttendanceAlerts(
-            List<AttendanceSessionRepository.ClosedAttendanceTotals> closedTotals,
-            Map<UUID, CourseClass> classMap
-    ) {
-        record RankedAlert(LowAttendanceClassSummary summary, double rawAbsenceRatio) {
-        }
-
-        List<RankedAlert> alerts = new ArrayList<>();
-        for (AttendanceSessionRepository.ClosedAttendanceTotals total : closedTotals) {
-            CourseClass course = classMap.get(total.getClassId());
-            if (course == null || course.getStatus() != ClassStatus.ACTIVE) {
-                continue;
-            }
-            long expected = total.getExpectedCount();
-            long present = total.getPresentCount();
-            long absent = Math.max(0L, expected - present);
-            if (total.getClosedSessionCount() < 1L || expected == 0L || 5L * absent <= expected) {
-                continue;
-            }
-            String lecturerName = course.getLecturer() != null ? course.getLecturer().getFullName() : "";
-            LowAttendanceClassSummary summary = new LowAttendanceClassSummary(
-                    course.getId(),
-                    course.getCode(),
-                    course.getName(),
-                    lecturerName,
-                    total.getClosedSessionCount(),
-                    present,
-                    expected,
-                    roundOneDecimal(present, expected),
-                    roundOneDecimal(absent, expected)
-            );
-            alerts.add(new RankedAlert(summary, (double) absent / expected));
-        }
-
-        return alerts.stream()
-                .sorted(Comparator.comparingDouble(RankedAlert::rawAbsenceRatio).reversed()
-                        .thenComparing(Comparator.comparingLong((RankedAlert r) -> r.summary().closedSessionCount()).reversed())
-                        .thenComparing(r -> r.summary().classCode(), String.CASE_INSENSITIVE_ORDER))
-                .map(RankedAlert::summary)
-                .toList();
-    }
-
-    private List<DailyAttendancePoint> buildAttendanceTrend(List<UUID> classIds, LocalDate today) {
+    private List<DailyAttendancePoint> buildAttendanceTrend(List<UUID> classIds, LocalDate today,
+                                                          AttendanceSummaryService.Snapshot summary) {
         LocalDate startDate = today.minusDays(TREND_DAYS - 1L);
         Instant since = startDate.atStartOfDay(VN_ZONE).toInstant();
         List<AttendanceSessionRepository.SessionAttendanceTotals> rows =
@@ -299,7 +245,7 @@ public class AdminOverviewService {
             LocalDate day = startDate.plusDays(i);
             long[] counts = buckets.getOrDefault(day, new long[3]);
             Double rate = counts[2] == 0L ? null : roundOneDecimal(counts[1], counts[2]);
-            trend.add(new DailyAttendancePoint(day.toString(), counts[0], counts[1], counts[2], rate));
+            trend.add(new DailyAttendancePoint(day.toString(), counts[0], counts[1], counts[2], rate, summary.on(day)));
         }
         return trend;
     }

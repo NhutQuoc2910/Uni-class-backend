@@ -62,6 +62,7 @@ public enum ErrorCode {
     INVALID_INPUT(40000, "Dữ liệu gửi lên không hợp lệ", HttpStatus.BAD_REQUEST),
     INTERNAL_SERVER_ERROR(50000, "Hệ thống gặp sự cố, vui lòng thử lại sau", HttpStatus.INTERNAL_SERVER_ERROR),
     OTP_MAX_ATTEMPTS_EXCEEDED(40019, "Bạn đã nhập sai OTP quá số lần cho phép. Vui lòng yêu cầu mã mới", HttpStatus.BAD_REQUEST),
+    PASSWORD_CHANGE_OTP_DELIVERY_FAILED(50301, "Không thể gửi mã OTP đổi mật khẩu. Vui lòng thử lại.", HttpStatus.SERVICE_UNAVAILABLE),
     OTP_RESEND_TOO_SOON(40020, "Bạn cần chờ trước khi yêu cầu gửi OTP mới", HttpStatus.TOO_MANY_REQUESTS),
     REGISTRATION_DATA_NOT_FOUND(40021, "Không tìm thấy thông tin đăng ký. Vui lòng đăng ký lại", HttpStatus.BAD_REQUEST),
     INVALID_OTP_PURPOSE(40022, "Mục đích xác thực OTP không hợp lệ", HttpStatus.BAD_REQUEST),

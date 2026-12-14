@@ -78,9 +78,8 @@ class LecturerFlowServiceTest {
         ClassAccessService classAccess = new ClassAccessService(classMemberRepository);
         classService = new ClassService(courseClassRepository, classMemberRepository,
                 materialRepository, assignmentRepository, submissionRepository, attendanceSessionRepository,
-                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC());
-        org.springframework.test.util.ReflectionTestUtils.setField(classService, "classScheduleRepository", classScheduleRepository);
-        org.springframework.test.util.ReflectionTestUtils.setField(classService, "scheduleExceptions", scheduleExceptionRepository);
+                attendanceRecordRepository, classAccess, fileAccess, Clock.systemUTC(), new AttendanceSummaryService(classScheduleRepository, scheduleExceptionRepository,
+                        classMemberRepository, attendanceSessionRepository, attendanceRecordRepository));
         assignmentService = new AssignmentService(assignmentRepository, submissionRepository, userRepository,
                 courseClassRepository, classMemberRepository, classAccess, fileAccess);
         lecturerId = UUID.randomUUID();
@@ -225,20 +224,23 @@ class LecturerFlowServiceTest {
     @Test
     void classStatisticsBeforeFirstAttendanceUsesScheduledOccurrencesNot100Percent() {
         var first = java.time.LocalDate.of(2026, 1, 5);
-        var schedule = ClassSchedule.builder().id(UUID.randomUUID()).dayOfWeek(1)
+        var schedule = ClassSchedule.builder().id(UUID.randomUUID()).dayOfWeek(1).courseClass(activeClass)
+                .startTime(java.time.LocalTime.of(9, 0)).endTime(java.time.LocalTime.of(11, 0))
                 .startDate(first).endDate(first.plusWeeks(2)).build();
-        var cancelled = ScheduleException.builder().id(UUID.randomUUID()).classSchedule(schedule)
+        var cancelled = ScheduleException.builder().id(UUID.randomUUID()).courseClass(activeClass).classSchedule(schedule)
                 .originalDate(first.plusWeeks(1))
                 .exceptionType(vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.CANCELLED)
                 .status(vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus.PUBLISHED).build();
-        var makeup = ScheduleException.builder().id(UUID.randomUUID()).occurrenceDate(first.plusDays(2))
+        var makeup = ScheduleException.builder().id(UUID.randomUUID()).courseClass(activeClass).occurrenceDate(first.plusDays(2))
+                .startTime(java.time.LocalTime.of(9, 0)).endTime(java.time.LocalTime.of(11, 0))
                 .exceptionType(vn.edu.uit.edulens.entity.enums.ScheduleExceptionType.MAKEUP)
                 .status(vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus.PUBLISHED).build();
         when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
         when(classMemberRepository.findByCourseClassId(classId)).thenReturn(List.of(
                 ClassMember.builder().courseClass(activeClass).student(student1).build()));
-        when(classScheduleRepository.findByCourseClassId(classId)).thenReturn(List.of(schedule));
-        when(scheduleExceptionRepository.findByCourseClassIdOrderByOriginalDateDesc(classId))
+        when(classScheduleRepository.findByCourseClassIdIn(List.of(classId))).thenReturn(List.of(schedule));
+        when(scheduleExceptionRepository.findByCourseClassIdInAndStatusOrderByOriginalDateDesc(List.of(classId),
+                vn.edu.uit.edulens.entity.enums.ScheduleExceptionStatus.PUBLISHED))
                 .thenReturn(List.of(cancelled, makeup));
         var stats = classService.getClassStatistics(classId, lecturerId);
         assertEquals(3, stats.getPlannedSessions());
@@ -255,7 +257,12 @@ class LecturerFlowServiceTest {
         ClassMember cm1 = ClassMember.builder().id(UUID.randomUUID()).courseClass(activeClass).student(student1).build();
         ClassMember cm2 = ClassMember.builder().id(UUID.randomUUID()).courseClass(activeClass).student(student2).build();
 
-        AttendanceSession s1 = AttendanceSession.builder().id(UUID.randomUUID()).courseClass(activeClass).status(SessionStatus.CLOSED).build();
+        var day = java.time.LocalDate.of(2026, 1, 5);
+        var schedule = ClassSchedule.builder().id(UUID.randomUUID()).courseClass(activeClass).dayOfWeek(1)
+                .startDate(day).endDate(day).startTime(java.time.LocalTime.of(9, 0))
+                .endTime(java.time.LocalTime.of(11, 0)).build();
+        AttendanceSession s1 = AttendanceSession.builder().id(UUID.randomUUID()).courseClass(activeClass)
+                .occurrenceKey(ScheduleService.regularKey(schedule.getId(), day)).status(SessionStatus.CLOSED).build();
         AttendanceRecord r1 = AttendanceRecord.builder().session(s1).student(student1).status(AttendanceStatus.PRESENT).build();
 
         Assignment a1 = Assignment.builder().id(UUID.randomUUID()).courseClass(activeClass).title("Lab 1").build();
@@ -268,14 +275,21 @@ class LecturerFlowServiceTest {
         when(assignmentRepository.findByCourseClassIdOrderByDeadlineAsc(classId)).thenReturn(List.of(a1));
 
         when(attendanceRecordRepository.findBySessionIdAndStudentId(s1.getId(), student1Id)).thenReturn(Optional.of(r1));
-        when(attendanceRecordRepository.findBySessionIdAndStudentId(s1.getId(), student2Id)).thenReturn(Optional.empty());
+        when(attendanceRecordRepository.findBySessionIdAndStudentId(s1.getId(), student2Id))
+                .thenReturn(Optional.of(AttendanceRecord.builder().status(AttendanceStatus.ABSENT).build()));
 
         when(submissionRepository.findByAssignmentIdAndStudentId(a1.getId(), student1Id)).thenReturn(Optional.of(sub1));
         when(submissionRepository.findByAssignmentIdAndStudentId(a1.getId(), student2Id)).thenReturn(Optional.of(sub2));
 
-        when(classScheduleRepository.findByCourseClassId(classId)).thenReturn(List.of(ClassSchedule.builder()
-                .id(UUID.randomUUID()).dayOfWeek(1).startDate(java.time.LocalDate.of(2026, 1, 5))
-                .endDate(java.time.LocalDate.of(2026, 1, 5)).build()));
+        when(classScheduleRepository.findByCourseClassIdIn(List.of(classId))).thenReturn(List.of(schedule));
+        when(classMemberRepository.findWithStudentByCourseClassIdIn(List.of(classId))).thenReturn(List.of(cm1, cm2));
+        when(attendanceSessionRepository.findByCourseClassIdInAndStatus(List.of(classId), SessionStatus.CLOSED))
+                .thenReturn(List.of(s1));
+        var absent = mock(AttendanceRecordRepository.ClosedMark.class);
+        when(absent.getSessionId()).thenReturn(s1.getId());
+        when(absent.getStudentId()).thenReturn(student2Id);
+        when(absent.getStatus()).thenReturn(AttendanceStatus.ABSENT);
+        when(attendanceRecordRepository.findClosedMarksByClassIds(List.of(classId))).thenReturn(List.of(absent));
         ClassStatisticsResponse stats = classService.getClassStatistics(classId, lecturerId);
         assertEquals(1, stats.getPlannedSessions());
         assertEquals(1, stats.getCompletedAttendanceSessions());
@@ -373,40 +387,6 @@ class LecturerFlowServiceTest {
     }
 
     @Test
-    void absenceWarningUsesPlannedSessionsAndRequiresMoreThanTwentyPercent() {
-        var start = java.time.LocalDate.of(2026, 1, 5);
-        var schedule = ClassSchedule.builder().id(UUID.randomUUID()).dayOfWeek(1)
-                .startDate(start).endDate(start.plusWeeks(14)).build();
-        var closed = java.util.stream.IntStream.range(0, 4)
-                .mapToObj(index -> AttendanceSession.builder().id(UUID.randomUUID()).status(SessionStatus.CLOSED).build())
-                .toList();
-
-        when(courseClassRepository.findById(classId)).thenReturn(Optional.of(activeClass));
-        when(classScheduleRepository.findByCourseClassId(classId)).thenReturn(List.of(schedule), List.of());
-        when(classMemberRepository.findByCourseClassId(classId)).thenReturn(List.of(
-                ClassMember.builder().student(student1).build(),
-                ClassMember.builder().student(student2).build()));
-        when(attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(classId)).thenReturn(closed);
-        when(attendanceRecordRepository.findBySessionIdAndStudentId(closed.get(0).getId(), student1Id))
-                .thenReturn(Optional.of(AttendanceRecord.builder().status(AttendanceStatus.PRESENT).build()));
-
-        var stats = classService.getClassStatistics(classId, lecturerId);
-        assertEquals(15, stats.getPlannedSessions());
-        assertEquals(List.of(student2Id), stats.getWarningStudents().stream()
-                .map(ClassMemberItemResponse::getStudentId).toList());
-        assertEquals(0, classService.getClassStatistics(classId, lecturerId).getWarningAbsentCount());
-    }
-
-    @Test
-    void longScheduleCountsWeeksWithoutMaterializingOccurrences() {
-        var start = java.time.LocalDate.of(2000, 1, 3);
-        var end = start.plusWeeks(10_000_000);
-        when(classScheduleRepository.findByCourseClassId(classId)).thenReturn(List.of(ClassSchedule.builder()
-                .id(UUID.randomUUID()).dayOfWeek(1).startDate(start).endDate(end).build()));
-        assertEquals(10_000_001, classService.plannedSessionCount(classId));
-    }
-
-    @Test
     void closedSessionOutsideCurrentPlanStillCountsInClassStatistics() {
         var session = AttendanceSession.builder().id(UUID.randomUUID()).courseClass(activeClass)
                 .status(SessionStatus.CLOSED).occurrenceKey("schedule/old/2026-01-01").build();
@@ -416,14 +396,19 @@ class LecturerFlowServiceTest {
         when(attendanceSessionRepository.findByCourseClassIdOrderByCreatedAtDesc(classId)).thenReturn(List.of(session));
         when(attendanceRecordRepository.findBySessionIdAndStudentId(session.getId(), student1Id)).thenReturn(Optional.of(
                 AttendanceRecord.builder().session(session).student(student1).status(AttendanceStatus.PRESENT).build()));
-        when(classScheduleRepository.findByCourseClassId(classId)).thenReturn(List.of(ClassSchedule.builder()
-                .id(UUID.randomUUID()).dayOfWeek(1).startDate(java.time.LocalDate.of(2026, 1, 5))
-                .endDate(java.time.LocalDate.of(2026, 1, 5)).build()));
+        when(classScheduleRepository.findByCourseClassIdIn(List.of(classId))).thenReturn(List.of(ClassSchedule.builder()
+                .id(UUID.randomUUID()).courseClass(activeClass).dayOfWeek(1).startDate(java.time.LocalDate.of(2026, 1, 5))
+                .endDate(java.time.LocalDate.of(2026, 1, 5)).startTime(java.time.LocalTime.of(9, 0))
+                .endTime(java.time.LocalTime.of(11, 0)).build()));
+        when(attendanceSessionRepository.findByCourseClassIdInAndStatus(List.of(classId), SessionStatus.CLOSED))
+                .thenReturn(List.of(session));
         var stats = classService.getClassStatistics(classId, lecturerId);
         assertEquals(1, stats.getPlannedSessions());
         assertEquals(1, stats.getCompletedAttendanceSessions());
         assertEquals(1, stats.getRecordedAttendanceCount());
         assertEquals(100, stats.getAttendanceRate());
+        assertEquals(0, stats.getAttendanceSummary().presentCount());
+        assertEquals(1, stats.getAttendanceSummary().closedSessionCount());
     }
 
     @Test

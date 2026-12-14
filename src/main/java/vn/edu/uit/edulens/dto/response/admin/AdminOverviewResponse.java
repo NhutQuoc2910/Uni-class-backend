@@ -1,6 +1,7 @@
 package vn.edu.uit.edulens.dto.response.admin;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import vn.edu.uit.edulens.dto.response.AttendanceSummaryResponse;
 
 import java.util.List;
 
@@ -36,6 +37,49 @@ public record AdminOverviewResponse(
         @JsonInclude(JsonInclude.Include.ALWAYS) Double gradingRate,
         List<RecentSessionSummary> recentSessions,
         long lowAttendanceClassCount,
-        List<LowAttendanceClassSummary> lowAttendanceClasses
+        List<LowAttendanceClassSummary> lowAttendanceClasses,
+        AttendanceSummaryResponse attendanceSummary
 ) {
+    public AdminOverviewResponse(
+        long userCount,
+        long classCount,
+        long assignmentCount,
+        long submissionCount,
+        long studentCount,
+        long lecturerCount,
+        long activeUserCount,
+        long lockedUserCount,
+        long activeClassCount,
+        long archivedClassCount,
+        long materialCount,
+        List<WeeklyCountPoint> weeklyNewUsers,
+        List<WeeklyCountPoint> weeklyActivities,
+        Double overallAttendanceRate,
+        long overallPresentCount,
+        long overallExpectedCount,
+        long closedSessionCount,
+        long openSessionCount,
+        List<DailyAttendancePoint> attendanceTrend,
+        List<ScheduleHeatmapCell> scheduleHeatmap,
+        long expectedSubmissionCount,
+        long enrolledSubmittedCount,
+        long onTimeSubmittedCount,
+        long lateSubmittedCount,
+        Double submissionRate,
+        long gradedFileSubmissionCount,
+        long ungradedSubmissionCount,
+        long directGradedCount,
+        Double gradingRate,
+        List<RecentSessionSummary> recentSessions,
+        long lowAttendanceClassCount,
+        List<LowAttendanceClassSummary> lowAttendanceClasses
+    ) {
+        this(userCount, classCount, assignmentCount, submissionCount, studentCount, lecturerCount, activeUserCount,
+                lockedUserCount, activeClassCount, archivedClassCount, materialCount, weeklyNewUsers,
+                weeklyActivities, overallAttendanceRate, overallPresentCount, overallExpectedCount,
+                closedSessionCount, openSessionCount, attendanceTrend, scheduleHeatmap, expectedSubmissionCount,
+                enrolledSubmittedCount, onTimeSubmittedCount, lateSubmittedCount, submissionRate,
+                gradedFileSubmissionCount, ungradedSubmissionCount, directGradedCount, gradingRate, recentSessions,
+                lowAttendanceClassCount, lowAttendanceClasses, AttendanceSummaryResponse.EMPTY);
+    }
 }
